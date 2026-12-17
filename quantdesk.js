@@ -22,6 +22,7 @@
     sector_reversion: ['Stat-arb (Medallion family)', 'fades a stock\'s 10-minute move against its sector ETF (beta-adjusted, z ≥ 2.5)', '≤ 30 min'],
     etf_arb: ['ETF arbitrage (Jane Street family)', 'trades a sector ETF toward its own holdings when it lags them by > 2.5× the round-trip cost', '≤ 10 min'],
     opening_range: ['Intraday momentum', 'a clean break of the first 15 minutes\' range before 1130 ET', 'to the close'],
+    event_reversal: ['Day-after events (z217)', 'the quant signal library\'s events of the last close (a 4–5σ day, a climax, an RSI(2) washout …) - entered 0945–1030 ET their way, stop 1.5σ, target 1σ (daily σ)', 'to the close'],
   };
 
   async function gh(path) { try { const r = await fetch(`${RAW()}/TRAPP2-QUANT/main/${path}?_=${Math.floor(Date.now() / 60000)}`, { cache: 'no-cache' }); return r.ok ? await r.json() : null; } catch (e) { return null; } }
@@ -137,7 +138,12 @@
                       tod: { open: 'the open (to 1030)', mid: 'midday (1030–1430)', late: 'late (after 1430)' }, side: { long: 'longs', short: 'shorts' },
                       // z202: the market tape (quant/tape.py)
                       mkt: { calm: 'calm market (read at the open)', pressure: 'market under pressure (read at the open)', selloff: 'market in a sell-off (read at the open)' },
-                      spx: { dn: 'S&P down 0.75 %+ on the day', flat: 'S&P within ±0.75 % on the day', up: 'S&P up 0.75 %+ on the day' } };
+                      spx: { dn: 'S&P down 0.75 %+ on the day', flat: 'S&P within ±0.75 % on the day', up: 'S&P up 0.75 %+ on the day' },
+                      // z217: event_reversal's signal (TRAPP2-ANALYTICS data/signals)
+                      sig: { sigma_puke: 'the day after a 4σ down day', sigma_spike: 'the day after a 4σ up day', capitulation_volume: 'the day after a selling climax',
+                             climax_top: 'the day after a buying climax', rsi2_washout: 'the day after an RSI(2) washout', rsi2_exhaustion: 'the day after an RSI(2) exhaustion',
+                             five_down: 'the day after five down closes', stretch_below: 'the day after a stretch below the 50-day', stretch_above: 'the day after a stretch above the 50-day',
+                             vix_spike: 'the day after a VIX spike', vix_term_inversion: 'the day after a VIX term inversion', panic_breadth: 'the day after a 90 % down day' } };
   function segWords(key) {
     if (key === 'all') return 'every name, all day';
     return key.split('|').map(part => { const [d, v] = part.split(':'); return d === 'sector' ? (v === 'none' ? 'no sector' : `${v} names`) : d === 'quad' ? `official ${v.replace('Q', 'Quad ')}` : ((SEG_WORDS[d] || {})[v] || part); }).join(' · ');
@@ -148,6 +154,7 @@
     if (strategy === 'sector_reversion') return `z ≥ ${p.z_in} · hold ≤ ${p.max_hold} min${p.vol_spike_max ? ` · skip volume spikes > ${p.vol_spike_max}×` : ''}`;
     if (strategy === 'etf_arb') return `gap ≥ ${p.thr_mult}× cost · hold ≤ ${p.max_hold} min${p.persist ? ' · 2 minutes running' : ''}`;
     if (strategy === 'opening_range') return `${p.range_min}-min range · target ${p.target_mult}× risk · entries to ${hm(p.last_entry)} ET`;
+    if (strategy === 'event_reversal') return `stop ${p.stop_sigma}σ · target ${p.target_sigma}σ (daily σ) · in 0945–1030 ET, flat by 1555`;   // z217
     return Object.entries(p).map(([k, v]) => `${k} ${v}`).join(' · ');
   }
   // z180: lab v2 - judged by SESSION (trades on one day share one market), so each half shows trades, sessions, net and

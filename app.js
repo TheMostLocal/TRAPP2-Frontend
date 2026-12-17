@@ -6088,12 +6088,12 @@ function recalculate() {
 
 function fmt$(n, dec = 2) {
   if (n == null || !isFinite(n)) return '—';
-  let $s = '$';
-  if (_CCY_LENS) { n = n * _CCY_LENS.factor; $s = _CCY_LENS.symbol; }   // z123: valuation in a local currency
+  let $s = '$', $x = '';
+  if (_CCY_LENS) { n = n * _CCY_LENS.factor; $s = _CCY_LENS.symbol; $x = _CCY_LENS.suffix || ''; }   // z123: valuation in a local currency · z217: in an asset (numeraire.js)
   const abs = Math.abs(n);
-  if (abs >= 1e12) return $s + (n/1e12).toFixed(2) + 'T';
-  if (abs >= 1e9)  return $s + (n/1e9).toFixed(2)  + 'B';
-  if (abs >= 1e6)  return $s + (n/1e6).toFixed(2)  + 'M';
+  if (abs >= 1e12) return $s + (n/1e12).toFixed(2) + 'T' + $x;
+  if (abs >= 1e9)  return $s + (n/1e9).toFixed(2)  + 'B' + $x;
+  if (abs >= 1e6)  return $s + (n/1e6).toFixed(2)  + 'M' + $x;
   // Sub-million values: locale-aware grouping commas + fixed decimals.
   // Sub-dollar values get more precision so they don't round to $0.00.
   // Caller can override with explicit dec.
@@ -6102,11 +6102,12 @@ function fmt$(n, dec = 2) {
     // Show enough digits to see the first non-zero digit + 2 more
     effectiveDec = Math.min(8, Math.max(2, -Math.floor(Math.log10(abs)) + 2));
   }
+  if (_CCY_LENS && _CCY_LENS.numeraire && dec === 2 && abs >= 1 && abs < 10) effectiveDec = 4;   // z217: 1.6272 MSFT, not 1.63
   const sign  = n < 0 ? '-' : '';
   const num   = Math.abs(n).toLocaleString(undefined, {
     minimumFractionDigits: effectiveDec, maximumFractionDigits: effectiveDec,
   });
-  return sign + $s + num;
+  return sign + $s + num + $x;
 }
 
 function fmtPct(n, dec = 2) {
@@ -6137,7 +6138,7 @@ function exactValue(n, withDollar = false) {
     minimumFractionDigits: Math.abs(n) < 1 ? 4 : 2,
     maximumFractionDigits: Math.abs(n) < 1 ? 6 : 2,
   });
-  return withDollar ? (_CCY_LENS ? _CCY_LENS.symbol : '$') + formatted : formatted;
+  return withDollar ? (_CCY_LENS ? _CCY_LENS.symbol : '$') + formatted + ((_CCY_LENS && _CCY_LENS.suffix) || '') : formatted;
 }
 
 // Wraps any formatted number in a span with the exact-value tooltip.
@@ -13659,13 +13660,22 @@ function _renderPriceChartShared() {
   let mount = document.getElementById('price-vchart');
   if (!mount) { mount = document.createElement('div'); mount.id = 'price-vchart'; mount.style.cssText = 'padding:4px 2px'; wrap.appendChild(mount); }
   ['price-chart-canvas', 'price-chart-tooltip', 'price-range-control'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
-  const fmt = _priceChartFormat(tk, inv), axisFmt = _priceChartFormat(tk, inv, true);
+  let fmt = _priceChartFormat(tk, inv), axisFmt = _priceChartFormat(tk, inv, true);
   const row = (typeof getStockbookRow === 'function') ? getStockbookRow(tk) : null;
+  let title = `${tk}${row && row.name ? ' · ' + row.name : ''}${inv ? ' · inverted (value vs the dollar)' : ''}`;
+  let series = daily, live = _priceChartLive(tk, tx, daily[daily.length - 1].d), note = '', key = 'valuation-price';
+  let ranges = ['1D', '1W', '1M', '3M', '6M', 'YTD', '1Y', '5Y', 'ALL'];
+  // z217: UNITS - each close over the chosen asset's close that day (numeraire.js); its history loads first
+  let NUM = null;
+  try { NUM = (!isFx && window.Numeraire && window.Numeraire.active()) ? window.Numeraire.chart(tk, daily, live) : null; } catch (e) { NUM = null; }
+  if (NUM && NUM.pending) NUM.pending.then(() => { try { if (String(state.priceChart.ticker || '').toUpperCase() === tk) renderPriceChart(); } catch (e) {} });
+  const inUnits = !!(NUM && NUM.daily && NUM.daily.length >= 2);
+  if (inUnits) { series = NUM.daily; live = NUM.live; fmt = NUM.fmt; axisFmt = NUM.axisFmt; title = NUM.title; ranges = NUM.ranges; note = NUM.note; key = 'valuation-price-units'; }
   window.VChart.mountSeriesChart(mount, {
-    key: 'valuation-price', ticker: tk, title: `${tk}${row && row.name ? ' · ' + row.name : ''}${inv ? ' · inverted (value vs the dollar)' : ''}`,
-    daily, range: '1Y', ranges: ['1D', '1W', '1M', '3M', '6M', 'YTD', '1Y', '5Y', 'ALL'],
-    live: _priceChartLive(tk, tx, daily[daily.length - 1].d), fmt, axisFmt, tx: inv ? tx : null,
-    onWindow: pts => { try { if (pts && pts.length >= 2) renderPriceChartStats(pts.map(p => ({ date: p.t, price: p.v })), inv, fmt); } catch (e) {} },
+    key, ticker: tk, title, note,
+    daily: series, range: '1Y', ranges, bars: inUnits ? false : undefined,
+    live, fmt, axisFmt, tx: inv && !inUnits ? tx : null,
+    onWindow: pts => { try { if (pts && pts.length >= 2) renderPriceChartStats(pts.map(p => ({ date: p.t, price: p.v })), inv && !inUnits, fmt); } catch (e) {} },
   });
   return true;
 }
@@ -14606,6 +14616,7 @@ async function fetchRepoFinancials(ticker) {
   return null;
 }
 
+let _NUM_FA = null;   // z217: the UNITS conversion while the Financials overlay renders (numeraire.js forStatements)
 async function fnFA(ticker) {
   openFnOverlay('FA', ticker);
   if (!state.stock || state.stock.ticker !== ticker) {
@@ -14613,6 +14624,7 @@ async function fnFA(ticker) {
     try { await loadValuation(); } catch {}
   }
   const s = state.stock;
+  try { _NUM_FA = (window.Numeraire && window.Numeraire.active()) ? await window.Numeraire.forStatements() : null; } catch (e) { _NUM_FA = null; }
 
   // Financial statements: REPO FIRST, then FMP fallback.
   // The pipeline (fetch_financials.py) commits multi-year statements to
@@ -14659,19 +14671,29 @@ async function fnFA(ticker) {
     // income and cash flow at the year's average rate, the balance sheet at the year-end close
     // (rates from the books' daily FX histories; spot only if no history exists).
     const finCcy = String((repoFinMeta && (repoFinMeta.financialCurrency || repoFinMeta.currency)) || ((fmpData.income || [])[0] || {}).reportedCurrency || 'USD').toUpperCase();
-    const faUsd = finCcy !== 'USD' && ((state.ccyLens || {})[ticker] || 'USD') !== 'LOCAL';
+    // z217: UNITS (numeraire.js) - after USD, on to the chosen asset: a balance sheet at its period-end close,
+    // income and cash flow at the average of 1 / its price over the period
+    const NUMFA = _NUM_FA;
+    const faUsd = finCcy !== 'USD' && (!!NUMFA || ((state.ccyLens || {})[ticker] || 'USD') !== 'LOCAL');
     const faHist = faUsd ? await fxHistoryUsdPer(finCcy) : null;
     const faSpot = finCcy === 'USD' ? 1 : _fxRateToUSD(finCcy);
     const FA_NOT_MONEY = /shares|shs|ratio|margin|percent|pct|calendarYear|^date$|period|employees/i;
     const faC = (y, key, kind) => {
-      const v = y[key];
-      if (!faUsd || v == null || !isFinite(v) || FA_NOT_MONEY.test(key)) return v;
-      const r = (faHist && y.date) ? fxRateAt(faHist, y.date, kind === 'flow' ? 365 : 0) : null;
-      const k = r || faSpot;
-      return k ? v * k : null;
+      let v = y[key];
+      if (v == null || !isFinite(v) || FA_NOT_MONEY.test(key)) return v;
+      if (faUsd) {
+        const r = (faHist && y.date) ? fxRateAt(faHist, y.date, kind === 'flow' ? 365 : 0) : null;
+        const k = r || faSpot;
+        if (!k) return null;
+        v = v * k;
+      }
+      if (NUMFA) { const m = y.date ? NUMFA.at(y.date, kind) : null; return m != null ? v * m : null; }
+      return v;
     };
-    const fmt = (n) => n != null && isFinite(n) ? formatHumanNumber(n) : '—';
-    if (finCcy !== 'USD') {
+    const fmt = (n) => n != null && isFinite(n) ? (NUMFA ? NUMFA.fmt(n) : formatHumanNumber(n)) : '—';
+    if (NUMFA) {
+      fmpHtml += `<div class="fn-section" style="font-family:var(--mono);font-size:10.5px;line-height:1.55">Statements in <strong>${escapeHtml(NUMFA.label)}</strong>${finCcy !== 'USD' ? ` (from ${escapeHtml(finCcy)} through USD at each period's own rate)` : ''} — ${escapeHtml(NUMFA.method)}</div>`;
+    } else if (finCcy !== 'USD') {
       const tq = escapeHtml(ticker);
       fmpHtml += `<div class="fn-section" style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-family:var(--mono);font-size:10.5px">
         <span>Statements in <strong>${faUsd ? 'USD' : escapeHtml(finCcy)}</strong>${faUsd ? ` — converted from ${escapeHtml(finCcy)}: income & cash flow at each year's average rate, balance sheet at the year-end rate${faHist ? '' : ' (no FX history found: spot rate)'}` : ' (reporting currency)'}</span>
@@ -14769,10 +14791,10 @@ async function fnFA(ticker) {
       <div class="fn-section">
         <h3>TTM Snapshot · Valuation Ratios</h3>
         <div class="fn-kv-grid">
-          <div><div class="l">Revenue (TTM)</div><div class="v">${formatHumanNumber(s.revenue)}</div></div>
-          <div><div class="l">EBITDA (TTM)</div><div class="v">${formatHumanNumber(s.ebitda)}</div></div>
-          <div><div class="l">Net Income (TTM)</div><div class="v">${formatHumanNumber(s.netIncome)}</div></div>
-          <div><div class="l">Free Cash Flow (TTM)</div><div class="v">${formatHumanNumber(s.freeCashFlow)}</div></div>
+          <div><div class="l">Revenue (TTM)</div><div class="v">${_NUM_FA ? _NUM_FA.show(s.revenue, null, 'flow') : formatHumanNumber(s.revenue)}</div></div>
+          <div><div class="l">EBITDA (TTM)</div><div class="v">${_NUM_FA ? _NUM_FA.show(s.ebitda, null, 'flow') : formatHumanNumber(s.ebitda)}</div></div>
+          <div><div class="l">Net Income (TTM)</div><div class="v">${_NUM_FA ? _NUM_FA.show(s.netIncome, null, 'flow') : formatHumanNumber(s.netIncome)}</div></div>
+          <div><div class="l">Free Cash Flow (TTM)</div><div class="v">${_NUM_FA ? _NUM_FA.show(s.freeCashFlow, null, 'flow') : formatHumanNumber(s.freeCashFlow)}</div></div>
           <div><div class="l">P/E</div><div class="v">${s.pe != null ? s.pe.toFixed(2) : '—'}</div></div>
           <div><div class="l">EV/Revenue</div><div class="v">${evToRev != null ? evToRev.toFixed(2) + 'x' : '—'}</div></div>
           <div><div class="l">EV/EBITDA</div><div class="v">${evToEbitda != null ? evToEbitda.toFixed(2) + 'x' : '—'}</div></div>
@@ -14802,6 +14824,7 @@ async function fnFA(ticker) {
   const gradeHtml = renderFinancialGrade(s, fmpData);
 
   setFnOverlayBody(gradeHtml + ttmHtml + fmpHtml + noFmpNote);
+  _NUM_FA = null;   // z217: only while this overlay renders
 }
 
 // ============================================================
@@ -14910,7 +14933,7 @@ function renderFinancialGrade(s, fmpData) {
   let fcfMargin = null, ocfToNI = null;
   if (fcf != null && rev > 0) { fcfMargin = fcf / rev; cashNotes.push(`FCF Margin ${(fcfMargin*100).toFixed(1)}%`); }
   if (ocf != null && ni > 0)  { ocfToNI = ocf / ni; cashNotes.push(`OCF/NI ${ocfToNI.toFixed(2)}`); }
-  if (fcf != null) cashNotes.push(`FCF ${formatHumanNumber(fcf)}`);
+  if (fcf != null) cashNotes.push(`FCF ${_NUM_FA ? _NUM_FA.show(fcf, cf && cf.date ? cf.date : null, 'flow') : formatHumanNumber(fcf)}`);   // z217: in the UNITS asset
   if (fcfMargin != null || ocfToNI != null || fcf != null) {
     let p = 0, n = 0;
     if (fcfMargin != null) { p += scoreThreshold(fcfMargin, [-0.05, 0, 0.05, 0.12, 0.20]); n++; }
@@ -48301,6 +48324,8 @@ function valuationLocalCcy(stock) {
   return row && row._usdNormalized && row._localCurrency && row._localCurrency !== 'USD' ? row._localCurrency : null;
 }
 function valuationLens(stock) {
+  // z217: UNITS - an asset or currency picked in the top-right pill (numeraire.js) wins: today's price of the unit
+  try { const nl = (window.Numeraire && window.Numeraire.active()) ? window.Numeraire.lens(stock) : null; if (nl) return nl; } catch (e) {}
   const local = valuationLocalCcy(stock);
   if (!local || ((state.ccyLens || {})[stock.ticker] || 'USD') !== 'LOCAL') return null;
   const usdPer = _fxRateToUSD(local);
