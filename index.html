@@ -7542,7 +7542,7 @@
           <button type="button" data-val="price" class="seg-btn active">$ Price</button>
           <button type="button" data-val="log"   class="seg-btn" title="Log10 scale — TradingView-style logarithmic Y axis">Log10</button>
           <button type="button" data-val="pct"   class="seg-btn">% Change</button>
-          <button type="button" data-val="real"  class="seg-btn" title="Inflation-adjusted: every historical price converted to today's purchasing power using CPI. $200 in 2005 buys what ~$320 buys today — this shows the REAL value of a blue chip over the years.">I/A</button>
+          <button type="button" data-val="real"  class="seg-btn" title="Inflation-adjusted: every price redrawn in today's dollars with the official CPI (CPI-U, BLS): price × CPI(latest month) ÷ CPI(month of the price). The last point is today's price; $1.00 in Dec 2020 = $1.29 in Nov 2026 dollars.">I/A</button>
         </div>
       </div>
     </div>
@@ -7553,7 +7553,7 @@
         <button class="ta-tool" data-tool="cursor" title="Cursor (default)">
           <span class="ta-tool-icon">⊹</span><span class="ta-tool-name">Cursor</span>
         </button>
-        <button class="ta-tool" data-tool="fib" title="Fibonacci retracement — click & drag from low to high">
+        <button class="ta-tool" data-tool="fib" title="Fibonacci retracement — click where a move STARTED, then where it ENDED (points snap to the price line). Lines show how far a pullback has gone: 38.2% / 50% / 61.8%.">
           <span class="ta-tool-icon">⌬</span><span class="ta-tool-name">Fibonacci</span>
         </button>
         <button class="ta-tool" data-tool="ma100" title="Toggle 100-day moving average">
@@ -7565,7 +7565,7 @@
         <button class="ta-tool" data-tool="ma200" title="Toggle 200-day moving average">
           <span class="ta-tool-icon">∼</span><span class="ta-tool-name">MA 200</span>
         </button>
-        <button class="ta-tool" data-tool="trendline" title="Draw a trendline — click 2 points">
+        <button class="ta-tool" data-tool="trendline" title="Draw a trendline — click 2 points (they snap to the price line); it is projected to today">
           <span class="ta-tool-icon">╲</span><span class="ta-tool-name">Trendline</span>
         </button>
         <button class="ta-tool" data-tool="vwap" title="Volume-weighted average price">
@@ -7577,13 +7577,13 @@
         <button class="ta-tool" data-tool="rsi" title="Relative Strength Index (14) — momentum oscillator in a sub-panel">
           <span class="ta-tool-icon">⊢</span><span class="ta-tool-name">RSI</span>
         </button>
-        <button class="ta-tool" data-tool="volume" title="Volume bars in a sub-panel below price">
+        <button class="ta-tool" data-tool="volume" title="Volume: shares traded each day in its own pane, with the 50-day average">
           <span class="ta-tool-icon">▮</span><span class="ta-tool-name">Volume</span>
         </button>
-        <button class="ta-tool" data-tool="pe" title="Live Price/Earnings — shows current P/E and marks the EPS-implied price band on the chart">
+        <button class="ta-tool" data-tool="pe" title="P/E history in its own pane: price ÷ the last 12 months' earnings per share as filed with the SEC (split-adjusted), with its median and usual range - cheap or expensive vs its own past">
           <span class="ta-tool-icon">⊙</span><span class="ta-tool-name">P/E</span>
         </button>
-        <button class="ta-tool" data-tool="infl" title="I/A — Inflation-Adjusted. Adds the today's-dollars value to the hover readout, so you see purchasing power alongside the nominal price without switching the whole chart. (Use the I/A display button to redraw the whole line in real dollars.)">
+        <button class="ta-tool" data-tool="infl" title="I/A — Inflation-Adjusted readout: the hover shows what $1.00 of that day is worth today (and today's $1.00 back then), from the official CPI. (The I/A display button redraws the whole line in today's dollars.)">
           <span class="ta-tool-icon">≈</span><span class="ta-tool-name">I/A</span>
         </button>
         <div style="margin-left:auto;display:flex;gap:6px">
@@ -9013,7 +9013,7 @@
 </script>
 <!-- z220: what the Financials page shows - SEC as filed, Yahoo in the gaps, your Review fixes (the pipeline audit's rules) -->
 <script src="finmerge.js?v=20260615z221"></script>
-<script src="app.js?v=20260615z221"></script>
+<script src="app.js?v=20260615z222"></script>
 <script>
   // z192: the app.js this page runs must be the build it was shipped with - else say so on screen (11-16 20:43 ET an
   // older app.js was committed over z191 and the app ran on it unnoticed). A stale cached copy shows the same bar.
@@ -9032,8 +9032,11 @@
     if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
   })();
 </script>
-<!-- Patterns & Templates (TA tool + overview pattern read) - z87 WIP; standalone, loads after app.js -->
-<script src="patterns.js?v=20260615z185"></script>
+<!-- z222: the Technical Analysis chart - panes with their own axes, I/A from real CPI, volume, the P/E history (SEC EPS),
+     Fibonacci / trendline snapped to the line, Patterns drawn on it, a plain-English read. Replaces app.js taRenderChart. -->
+<script src="tachart.js?v=20260615z222"></script>
+<!-- Patterns & Templates (TA tool + overview pattern read) - z87 WIP; z222: drawn on the TA chart; loads after tachart.js -->
+<script src="patterns.js?v=20260615z222"></script>
 <!-- UX: tickers clickable everywhere -> Valuation (z88) -->
 <script src="ux.js?v=20260615z88"></script>
 <!-- price-history charts (GoodGlobe index; bot + portfolio next) - z89 -->
