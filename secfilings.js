@@ -1,0 +1,136 @@
+/* ==========================================================================
+   >>> FILE PATH: secfilings.js   (index.html loads it after marketextras.js)
+   z219 - WHAT THE FILINGS SAY, beyond the 10-K (owner 12-17: "read form 144s, form 4s, 10-Qs … who sold shares …
+   8-Ks should be the main source for changes … Good management should be followed, bad management shown").
+   Data: TRAPP2-ANALYTICS data/sec/<T>.json (pipeline/fetch_sec.py + sec_more.py, twice a day):
+     leadership  - the company's leadership timeline: 8-K Item 5.02 (who left / was appointed / elected / reinstated,
+                   effective when; primary), Form 4 titles, Form 144 relationships, the 10-Q's 10b5-1 table
+     form144     - notices of planned insider sales (seller, shares, $, date, broker, the 10b5-1 plan's date)
+     periodic    - the newest 10-Q / 10-K read from its XBRL: the quarter, revenue by segment / product / region,
+                   customer concentration, buybacks and what's left, 10b5-1 plans, subsequent events
+     k502Review  - 5.02 filings where no change was recognised (read them on EDGAR; nothing is guessed)
+   data/sec/people/<letter>.json - each person's roles across companies (the profile).
+   · Valuation → 'Filings · insiders · short' card: SecFilings.cardHtml(tk, doc) (marketextras.js calls it)
+   · CEO / Leadership tool: SecFilings.mountLeaders(tk) puts 'From SEC filings' at the top (app.js fnCEO calls it)
+   ========================================================================== */
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || window.SecFilings) return;
+  const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const money = v => v == null || !isFinite(v) ? '—' : (v < 0 ? '−' : '') + '$' + (Math.abs(v) >= 1e12 ? (Math.abs(v) / 1e12).toFixed(2) + 'T' : Math.abs(v) >= 1e9 ? (Math.abs(v) / 1e9).toFixed(2) + 'B' : Math.abs(v) >= 1e6 ? (Math.abs(v) / 1e6).toFixed(2) + 'M' : Math.abs(v) >= 1e3 ? (Math.abs(v) / 1e3).toFixed(1) + 'K' : Math.abs(v).toFixed(0));
+  const num = (v, d = 0) => v == null || !isFinite(v) ? '—' : Number(v).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
+  const pc = v => v == null || !isFinite(v) ? '—' : `<span style="color:${v < 0 ? 'var(--neg)' : v > 0 ? 'var(--pos)' : 'inherit'}">${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}%</span>`;
+  const H = t => `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:.08em;margin:12px 0 4px">${t}</div>`;
+  const ROW = 'font-family:var(--mono);font-size:10.5px;padding:3px 0;border-bottom:1px solid var(--rule);line-height:1.5;overflow-wrap:anywhere';
+  const DIM = 'color:var(--ink-faint)';
+  const edgar = (cik, acc) => cik && acc ? `https://www.sec.gov/Archives/edgar/data/${cik}/${String(acc).replace(/-/g, '')}/` : null;
+  const link = (u, t) => u ? `<a href="${esc(u)}" target="_blank" rel="noopener" style="color:var(--ink-dim)">${t}</a>` : t;
+  const ACT = { appointed: ['appointed', 'var(--pos)'], elected: ['elected', 'var(--pos)'], reinstated: ['reinstated', 'var(--amber)'],
+                resigned: ['left', 'var(--neg)'], terminated: ['removed', 'var(--neg)'], 'not standing': ['not standing again', 'var(--amber)'] };
+  const C = {};
+  async function J(path, ttlMin = 10) {
+    if (C[path] && Date.now() - C[path].t < ttlMin * 60000) return C[path].v;
+    let v = null;
+    try { const r = await fetch(`${RAW()}/TRAPP2-ANALYTICS/main/${path}?_=${Math.floor(Date.now() / 600000)}`, { cache: 'no-cache' }); if (r.ok) v = await r.json(); } catch (e) {}
+    C[path] = { t: Date.now(), v };
+    return v;
+  }
+  const doc = tk => J(`data/sec/${encodeURIComponent(tk)}.json`);
+
+  function roleLine(r) {
+    const when = r.start || r.end ? `${r.start || '…'} → ${r.end || (r.status === 'former' ? '?' : 'now')}` : (r.asOf ? `as of ${r.asOf}` : '');
+    const st = r.status === 'former' ? `<span style="${DIM}">former</span>` : r.status === 'interim' ? '<span style="color:var(--amber)">interim</span>' : r.status === 'reported' ? `<span style="${DIM}">reported</span>` : '<span style="color:var(--pos)">current</span>';
+    return `${esc(r.title)} · ${st}${when ? ` <span style="${DIM}">${esc(when)}</span>` : ''} <span style="${DIM}">(${esc(r.source)}${r.endInferred ? ', end inferred: successor appointed' : ''})</span>`;
+  }
+
+  // ------------------------------------------------------------------------------- the Valuation card's sections
+  function changesHtml(d, n = 8) {
+    const ch = ((d.leadership || {}).changes) || [];
+    const rv = d.k502Review || [];
+    if (!ch.length && !rv.length) return H('LEADERSHIP CHANGES · 8-K ITEM 5.02') + `<div style="${ROW};${DIM}">none read yet (8-Ks with Item 5.02 from the last 3 years are read as the SEC run reaches this company)</div>`;
+    return H('LEADERSHIP CHANGES · 8-K ITEM 5.02') + ch.slice(0, n).map(c => {
+      const a = ACT[c.action] || [c.action, 'inherit'];
+      return `<div style="${ROW}"><span style="${DIM}">${esc(c.date || '')}</span> <b>${esc(c.name)}</b> <span style="color:${a[1]}">${esc(a[0])}</span> ${esc((c.titles || []).join(', ') || '(role not stated)')} ${link(edgar(d.cik, c.acc), '8-K ↗')}</div>`;
+    }).join('') + (rv.length ? `<div style="${ROW};color:var(--amber)">${rv.length} Item 5.02 filing${rv.length === 1 ? '' : 's'} with no change recognised: ${rv.slice(-3).map(x => link(edgar(d.cik, x.acc), esc(x.filed))).join(' · ')} - read on EDGAR</div>` : '');
+  }
+
+  function f144Html(d, n = 8) {
+    const f = d.form144 || [];
+    const head = H('FORM 144 · PLANNED INSIDER SALES · 12 MONTHS');
+    if (!f.length) return head + `<div style="${ROW};${DIM}">none on file</div>`;
+    const tot = f.filter(x => (x.filed || '') >= new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10));
+    return head + `<div style="font-family:var(--mono);font-size:10px;${DIM};margin-bottom:3px">90 days: ${tot.length} notice${tot.length === 1 ? '' : 's'} · ${money(tot.reduce((s, x) => s + (x.value || 0), 0))} · ${new Set(tot.map(x => x.seller)).size} seller(s)</div>`
+      + f.slice(0, n).map(x => `<div style="${ROW}"><span style="${DIM}">${esc(x.saleDate || x.filed)}</span> <b>${esc(x.seller)}</b> <span style="${DIM}">(${esc((x.relationship || []).join(', ') || '—')})</span> · ${num(x.shares)} sh · ${money(x.value)}${x.price ? ` <span style="${DIM}">≈ $${num(x.price, 2)}</span>` : ''}${x.planDate ? ` · <span title="Rule 10b5-1 plan adopted">10b5-1 plan ${esc(x.planDate)}</span>` : ''}${(x.acquired || [])[0] ? ` <span style="${DIM}">· from ${esc(x.acquired[0].nature)}</span>` : ''} ${link(edgar(d.cik, x.acc), '↗')}</div>`).join('');
+  }
+
+  function periodicHtml(d) {
+    const p = d.periodic;
+    if (!p || !p.period) return H('LATEST 10-Q / 10-K · READ') + `<div style="${ROW};${DIM}">not read yet</div>`;
+    const q = p.quarter || {}, b = p.balance || {};
+    const len = /10-K/i.test(p.formFiled || p.form || '') ? 'year' : 'quarter';
+    const split = Object.entries(p.split || {}).map(([k, rows]) => `<div style="${ROW}"><span style="${DIM}">by ${esc(k)}:</span> ${rows.slice(0, 6).map(r => `${esc(r.label)} ${money(r.value)}${r.yoy != null ? ' ' + pc(r.yoy) : ''}${r.share != null ? ` <span style="${DIM}">${r.share.toFixed(0)}%</span>` : ''}`).join(' · ')}</div>`).join('');
+    const conc = (p.concentration || []).length ? `<div style="${ROW}"><span style="${DIM}">customer concentration:</span> ${(p.concentration || []).slice(0, 6).map(c => `${esc(c.customer || 'customer')} ${c.pct}% <span style="${DIM}">of ${esc(/receiv/i.test(c.of) ? 'receivables' : /revenue/i.test(c.of) ? 'revenue' : c.of)}</span>`).join(' · ')}</div>` : '';
+    const plans = (p.plans || []).length ? `<div style="${ROW}"><span style="${DIM}">trading plans (Item 5):</span> ${p.plans.map(x => `${esc(x.name)} <span style="${DIM}">${esc(x.title || '')}</span> ${esc(x.action)} ${esc(x.adopted || x.terminated || '')}${x.shares ? ` · ${num(x.shares)} sh` : ''}${x.expires ? ` <span style="${DIM}">to ${esc(x.expires)}</span>` : ''}`).join(' · ')}</div>` : '';
+    const txt = Object.entries(p.text || {}).map(([k, v]) => `<details style="${ROW}"><summary style="cursor:pointer">${esc(k.replace(/([A-Z])/g, ' $1').toLowerCase())}</summary><div style="${DIM};margin-top:3px">${esc(v)}</div></details>`).join('');
+    return H(`LATEST ${esc(p.formFiled || p.form)} · ${esc(p.fp || '')} FY${esc(p.fy || '')} · PERIOD ${esc(p.period)} · FILED ${esc(p.filed || '')} ${link(p.url, '↗')}`)
+      + `<div style="${ROW}">revenue ${money(q.revenue)} ${q.revenueYoY != null ? pc(q.revenueYoY) + ` <span style="${DIM}">y/y</span>` : ''} · gross margin ${q.grossMargin != null ? q.grossMargin.toFixed(1) + '%' : '—'} · operating margin ${q.operatingMargin != null ? q.operatingMargin.toFixed(1) + '%' : '—'} · net income ${money(q.netIncome)} · EPS ${q.epsDiluted != null ? '$' + num(q.epsDiluted, 2) : '—'} <span style="${DIM}">(the ${len})</span></div>`
+      + `<div style="${ROW}">cash ${money(b.cash)} · long-term debt ${money(b.longTermDebt)}${q.buybackValue != null ? ` · bought back ${money(q.buybackValue)}${q.buybackShares ? ` (${num(q.buybackShares / 1e6, 1)}M sh)` : ''}` : ''}${b.buybackLeft != null ? ` · authorisation left ${money(b.buybackLeft)}` : ''}${q.dps != null ? ` · dividend $${num(q.dps, 2)}/sh` : ''}${q.operatingCashFlowYtd != null ? ` · operating cash flow YTD ${money(q.operatingCashFlowYtd)}` : ''}</div>`
+      + split + conc + plans + txt;
+  }
+
+  function cardHtml(tk, d) {
+    if (!d) return '';
+    return `<div id="secf-card-${esc(tk)}">${changesHtml(d)}${f144Html(d)}${periodicHtml(d)}<div style="font-family:var(--mono);font-size:9px;${DIM};margin-top:6px;line-height:1.5">Read from SEC EDGAR by TRAPP2-ANALYTICS (8-K Item 5.02, Form 144, Form 4, the 10-Q / 10-K's XBRL) twice a day. Leadership history and profiles: the CEO / Leadership tool.</div></div>`;
+  }
+
+  // ------------------------------------------------------------------------------------- the Leadership tool
+  async function profile(key) {
+    const sh = await J(`data/sec/people/${encodeURIComponent((key || '_')[0].match(/[a-z]/) ? key[0] : '_')}.json`, 30);
+    return ((sh && sh.people) || {})[key] || null;
+  }
+
+  function leadersHtml(tk, d) {
+    const L = (d && d.leadership) || {};
+    const P = Object.entries(L.people || {}).filter(([, p]) => (p.roles || []).length || p.sold144);
+    const rank = p => { const r = p.roles || []; return r.some(x => /^(CEO|Interim CEO)$/.test(x.title) && x.status !== 'former') ? 0 : r.some(x => /CFO|Chair|President/.test(x.title) && x.status !== 'former') ? 1 : r.some(x => x.status !== 'former' && x.kind === 'officer') ? 2 : r.some(x => x.status !== 'former') ? 3 : 4; };
+    P.sort((a, b) => rank(a[1]) - rank(b[1]) || String(a[1].name).localeCompare(String(b[1].name)));
+    const ppl = P.map(([k, p]) => {
+      const cur = (p.roles || []).filter(r => r.status !== 'former'), past = (p.roles || []).filter(r => r.status === 'former');
+      const ev = (p.events || []).slice(-6).reverse().map(e => `<div style="${DIM}">${esc(e.effective || e.filed || '')} ${esc((ACT[e.action] || [e.action])[0])} ${esc((e.titles || []).join(', '))} ${link(edgar(d.cik, e.acc), '8-K ↗')}</div>`).join('');
+      const s = p.sold144 ? `<div>Form 144: ${p.sold144.n} notice${p.sold144.n === 1 ? '' : 's'} · ${num(p.sold144.shares)} sh · ${money(p.sold144.value)} <span style="${DIM}">last ${esc(p.sold144.last || '')}</span></div>` : '';
+      const f4 = p.form4 ? `<div style="${DIM}">Form 4 filer ${esc(p.form4.first || '')} → ${esc(p.form4.last || '')}${p.form4.tenPct ? ' · 10 % owner' : ''}</div>` : '';
+      const pl = (p.plans || []).map(x => `<div style="${DIM}">10b5-1 plan ${esc(x.action)} ${esc(x.adopted || x.terminated || '')}${x.shares ? ` · ${num(x.shares)} sh` : ''}</div>`).join('');
+      return `<details class="secf-person" data-key="${esc(k)}" style="${ROW}"><summary style="cursor:pointer"><b>${esc(p.name)}</b>${p.cik ? ` <span style="${DIM}">CIK ${esc(p.cik)}</span>` : ''} — ${cur.length ? cur.map(roleLine).join(' · ') : '<span style="' + DIM + '">no current role on file</span>'}</summary>
+        <div style="padding:4px 0 2px 10px">${past.map(r => `<div>${roleLine(r)}</div>`).join('')}${ev}${s}${f4}${pl}<div class="secf-elsewhere" style="${DIM}">other companies: …</div></div></details>`;
+    }).join('');
+    const ch = (L.changes || []).slice(0, 12).map(c => { const a = ACT[c.action] || [c.action, 'inherit']; return `<div style="${ROW}"><span style="${DIM}">${esc(c.date || '')}</span> <b>${esc(c.name)}</b> <span style="color:${a[1]}">${esc(a[0])}</span> ${esc((c.titles || []).join(', ') || '(role not stated)')} ${link(edgar(d.cik, c.acc), '8-K ↗')}</div>`; }).join('');
+    return `<div id="secf-leaders" class="company-card" style="margin:0 0 14px">
+      <div style="font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--ink-dim);text-transform:uppercase">From SEC filings · ${esc(tk)}</div>
+      <div style="font-family:var(--mono);font-size:9.5px;${DIM};margin-top:3px;line-height:1.5">8-K Item 5.02 is the source for changes (who left, who was appointed, effective when); Form 4 / Form 144 titles fill in where no 8-K said ('reported'). An interim role ends when a successor is appointed ('end inferred'). Tap a person for their history here and at other companies.</div>
+      ${ch ? H('CHANGES') + ch : ''}${H('PEOPLE')}${ppl || `<div style="${ROW};${DIM}">no filings read yet for ${esc(tk)}</div>`}
+      ${(d.k502Review || []).length ? `<div style="${ROW};color:var(--amber)">${d.k502Review.length} Item 5.02 filing(s) with no change recognised - ${d.k502Review.slice(-3).map(x => link(edgar(d.cik, x.acc), esc(x.filed))).join(' · ')}</div>` : ''}
+    </div>`;
+  }
+
+  async function mountLeaders(tk) {
+    tk = String(tk || '').toUpperCase();
+    const body = document.getElementById('fn-overlay-body');
+    if (!body || !tk) return;
+    const d = await doc(tk);
+    if (!d || !document.getElementById('fn-overlay-body')) return;
+    const old = document.getElementById('secf-leaders');
+    if (old) old.remove();
+    body.insertAdjacentHTML('afterbegin', leadersHtml(tk, d));
+    body.querySelectorAll('#secf-leaders details.secf-person').forEach(el => el.addEventListener('toggle', async () => {
+      if (!el.open || el.dataset.loaded) return;
+      el.dataset.loaded = '1';
+      const pr = await profile(el.dataset.key), box = el.querySelector('.secf-elsewhere');
+      const other = ((pr && pr.r) || []).filter(r => r[0] !== tk);
+      const s144 = ((pr && pr.s144) || []).filter(r => r[0] !== tk);
+      if (box) box.innerHTML = other.length || s144.length ? 'other companies: ' + other.map(r => `<a href="#" onclick="if(window.fnCEO){fnCEO('${esc(r[0])}')};return false" style="color:var(--ink-dim)">${esc(r[0])}</a> ${esc(r[1])} <span>(${esc(r[2])}${r[3] || r[4] ? ' ' + esc(r[3] || '…') + ' → ' + esc(r[4] || 'now') : ''})</span>`).join(' · ') + s144.map(r => ` · ${esc(r[0])} Form 144 ×${r[1]} ${money(r[2])}`).join('') : 'other companies: none on file';
+    }));
+  }
+
+  window.SecFilings = { cardHtml, mountLeaders, doc, _leadersHtml: leadersHtml };
+})();
