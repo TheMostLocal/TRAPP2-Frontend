@@ -321,7 +321,7 @@
     const host = document.getElementById('gg-hist-mount');
     if (!host || !GG.daily) return;
     const priceEl = document.getElementById('gg-price-readout'), pctEl = document.getElementById('gg-pct-readout'), subEl = document.getElementById('gg-sub-readout');
-    // z226: UNITS - the index level in the unit, each close at its day's price of the unit ($20 at inception = that day's units)
+    // z227: UNITS - the index level in the unit, each close at its day's price of the unit ($20 at inception = that day's units)
     const NU = unitNow();
     if (!NU && window.Numeraire && window.Numeraire.active && window.Numeraire.active()) window.Numeraire.ready().then(() => { if (document.getElementById('gg-hist-mount')) render(); }).catch(() => {});
     const all = NU ? unitDaily(NU, GG.daily.points) : GG.daily.points;
@@ -487,7 +487,7 @@
   }
   // z122: time-weighted return and market P/L carried on every point (from the window's
   // first point), so a weekly / monthly point still reads exactly - flows never count as P/L.
-  // z226: UNITS (the master switch, numeraire.js) - a dollar series in the unit: each daily point at ITS day's price of the
+  // z227: UNITS (the master switch, numeraire.js) - a dollar series in the unit: each daily point at ITS day's price of the
   // unit, each flow on its day; the latest session's intraday points at today's, its base (the previous close) at that
   // close's day. null = the switch is off or the unit's history isn't in yet (the caller draws dollars and re-renders).
   function unitNow() { const N = window.Numeraire; return N && typeof N.active === 'function' && N.active() && typeof N.loaded === 'function' && N.loaded() ? N : null; }
@@ -507,7 +507,7 @@
     let f = 1, cf = 0;
     return pts.map((p, i) => {
       if (i > 0) { const prev = pts[i - 1].v; if (prev > 0) f *= (p.v - (p.flow || 0)) / prev; cf += p.flow || 0; }
-      return Object.assign({}, p, { twr: f, cumFlow: raw ? cf : +cf.toFixed(2) }, i === 0 ? { _base: true } : {});   // z226: raw in a unit (0.8159 oz is not 0.82)
+      return Object.assign({}, p, { twr: f, cumFlow: raw ? cf : +cf.toFixed(2) }, i === 0 ? { _base: true } : {});   // z227: raw in a unit (0.8159 oz is not 0.82)
     });
   }
   // 1D: today's positions x the books' 15-min tape + today's cash; the base is the previous close
@@ -555,7 +555,7 @@
   async function renderAccount() {
     const host = document.getElementById('acct-value-mount'), s0 = ACC.series;
     if (!host || !s0) return;
-    // z226: UNITS - the account in the unit (each close at its day's price of the unit, each deposit on its day)
+    // z227: UNITS - the account in the unit (each close at its day's price of the unit, each deposit on its day)
     const NU = unitNow();
     if (!NU && window.Numeraire && window.Numeraire.active && window.Numeraire.active()) window.Numeraire.ready().then(() => { if (document.getElementById('acct-value-mount')) renderAccount(); }).catch(() => {});
     const s = NU ? Object.assign({}, s0, { points: unitDaily(NU, s0.points), flows: s0.flows.map(f => { const k = NU.u(f.t); return k != null ? Object.assign({}, f, { amount: f.amount * k }) : null; }).filter(Boolean), opening: null }) : s0;
@@ -623,7 +623,7 @@
     const all = (s.points || []).filter(p => p && p.t && isFinite(p.v));
     if (all.length < 2) { host.innerHTML = '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);padding:16px 0">Not enough history yet.</div>'; return; }
     const flows = (s.flows || []).filter(f => f && f.t && f.amount);
-    const NU = cfg.unit ? unitNow() : null;           // z226: the caller converted the series to the unit
+    const NU = cfg.unit ? unitNow() : null;           // z227: the caller converted the series to the unit
     const money2 = NU ? unitMoney(NU).m2 : v => '$' + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const moneyS = NU ? unitMoney(NU).mS : v => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const draw = async () => {
