@@ -35,10 +35,14 @@ function renderFinancials() {
     return;
   }
   const periodLabel = state.financials.period === 'annual' ? 'Annual' : 'Quarterly';
+  // z220: the real source - the SEC statements as filed / the book's Yahoo file / your Review fixes (finmerge.js);
+  // each cell's own source is in its hover, a marker shows what isn't the SEC's figure
+  const M = data._merged;
+  const srcText = data._source === 'fmp' ? 'Financial Modeling Prep (live)' : (M && window.FinMerge ? window.FinMerge.sourceLabel(M) : 'the books\' Yahoo files');
   el.innerHTML = `
     ${table}
     <div class="financials-meta">
-      ${periodLabel} · ${rows.length} periods · Source: Financial Modeling Prep · Reported in millions unless noted
+      ${periodLabel} · ${rows.length} periods · Source: ${escapeHtml(srcText)} · Hover a figure for its exact value and source${M ? ' · <span style="color:var(--data-amber)">ʸ</span> Yahoo fills · <span style="color:var(--pos)">✎</span> your fix · <span style="color:var(--neg)">≠</span> SEC and Yahoo differ >2%' : ''}
     </div>
   `;
 }
@@ -634,6 +638,41 @@ function renderFinancialsOverview(el, data, stock) {
     return;
   }
   const { metrics, topLine, asOf, periodCount, ccyNote } = result;
+  // z220: the snapshot is NOW - the newest balance sheet either table has (a 10-Q is newer than the 10-K most of the
+  // year) and the trailing twelve months to the newest quarter; the ratio cards below stay on the period you picked.
+  // Before this the annual view showed the fiscal year's figures labelled "(TTM)" and the balance sheet of the year end.
+  const M = data._merged || null, FM = window.FinMerge;
+  const conv = v => (v == null || !isFinite(v)) ? null : (_finCcy === 'USD' ? v : (_finRate ? v * _finRate : v));
+  const Q = state.financials.period === 'quarter';
+  const cardSub = {}, cardSrc = {};
+  const snap = Object.assign({}, topLine);     // the cards' own values: the pies and ratios below keep the period's figures
+  let ttmLabel = Q ? 'TTM' : 'FY' + (((data.income || [])[0] || {}).calendarYear || '');
+  if (M) {
+    const lb = [(M.balance || [])[0], (M.balanceQuarterly || [])[0]].filter(Boolean).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+    if (lb) {
+      const map = { totalAssets: 'totalAssets', totalLiabilities: 'totalLiabilities', totalEquity: 'totalStockholdersEquity', totalCurrentAssets: 'totalCurrentAssets',
+        totalCurrentLiab: 'totalCurrentLiabilities', cash: 'cashAndCashEquivalents', totalDebt: 'totalDebt' };
+      const when = `${FM ? FM.periodLabel(lb) : lb.period || ''} · ${FM ? FM.dlabel(lb.date) : lb.date}`;
+      for (const [k, f] of Object.entries(map)) {
+        snap[k] = conv(lb[f]);
+        cardSub[k] = when;
+        cardSrc[k] = (lb._na || {})[f] ? 'not applicable (your review): ' + lb._na[f] : (lb._src || {})[f] ? (FM ? FM.srcLabel(lb._src[f]) : lb._src[f]) : null;
+      }
+    }
+    const T = M.ttm;
+    if (T && T.through) {
+      ttmLabel = 'TTM';
+      const fcf = T.freeCashFlow != null ? T.freeCashFlow : (T.operatingCashFlow != null && T.capitalExpenditure != null ? T.operatingCashFlow + T.capitalExpenditure : null);
+      if (T.revenue != null) snap.revenueTTM = conv(T.revenue);
+      if (T.netIncome != null) snap.netIncomeTTM = conv(T.netIncome);
+      if (fcf != null) snap.freeCashFlow = conv(fcf);
+      const when = `4 quarters to ${FM ? FM.dlabel(T.through) : T.through}`;
+      for (const k of ['revenueTTM', 'netIncomeTTM', 'freeCashFlow']) { cardSub[k] = when; cardSrc[k] = String(M.source || '').startsWith('sec') ? 'SEC filings: the sum of the four newest quarters (a 10-Q reports year-to-date - the quarter is derived)' : 'the sum of the four newest quarters'; }
+    } else {
+      const r0 = (Q ? (M.incomeQuarterly || []) : (M.income || []))[0];
+      for (const k of ['revenueTTM', 'netIncomeTTM', 'freeCashFlow']) cardSub[k] = Q ? 'no 4 consecutive quarters' : (r0 ? `${FM ? FM.periodLabel(r0) : ''} · ${FM ? FM.dlabel(r0.date) : r0.date}` : '');
+    }
+  }
 
   // Group metrics by group
   const groups = {};
@@ -644,25 +683,28 @@ function renderFinancialsOverview(el, data, stock) {
 
   // Top-line cards (level-1 framework)
   const topLineCards = [
-    { label: 'Total Assets',         value: topLine.totalAssets,          format: formatLargeCurrency, tooltip: 'Everything the company owns — cash, receivables, inventory, property, equipment, intangibles, goodwill.' },
-    { label: 'Total Liabilities',    value: topLine.totalLiabilities,     format: formatLargeCurrency, tooltip: 'Everything the company owes — debt, payables, deferred revenue, lease obligations.' },
-    { label: 'Total Equity',         value: topLine.totalEquity,          format: formatLargeCurrency, tooltip: 'Assets minus liabilities — the residual value belonging to shareholders.' },
-    { label: 'Current Assets',       value: topLine.totalCurrentAssets,   format: formatLargeCurrency, tooltip: 'Assets convertible to cash within 12 months — cash, receivables, inventory.' },
-    { label: 'Current Liabilities',  value: topLine.totalCurrentLiab,     format: formatLargeCurrency, tooltip: 'Obligations due within 12 months — short-term debt, payables, accrued expenses.' },
-    { label: 'Cash & Equivalents',   value: topLine.cash,                 format: formatLargeCurrency, tooltip: 'Most liquid assets — physical cash, demand deposits, money market funds.' },
-    { label: 'Total Debt',           value: topLine.totalDebt,            format: formatLargeCurrency, tooltip: 'All interest-bearing obligations — short-term + long-term debt.' },
-    { label: 'Revenue (TTM)',        value: topLine.revenueTTM,           format: formatLargeCurrency, tooltip: 'Top-line sales over the trailing twelve months.' },
-    { label: 'Net Income (TTM)',     value: topLine.netIncomeTTM,         format: formatLargeCurrency, tooltip: 'Bottom-line profit after all expenses, interest, and taxes.' },
-    { label: 'Free Cash Flow (TTM)', value: topLine.freeCashFlow,         format: formatLargeCurrency, tooltip: 'Operating cash flow minus capital expenditures — cash available for dividends, buybacks, debt paydown, M&A.' },
+    { k: 'totalAssets',        label: 'Total Assets',         value: snap.totalAssets,          format: formatLargeCurrency, tooltip: 'Everything the company owns — cash, receivables, inventory, property, equipment, intangibles, goodwill.' },
+    { k: 'totalLiabilities',   label: 'Total Liabilities',    value: snap.totalLiabilities,     format: formatLargeCurrency, tooltip: 'Everything the company owes — debt, payables, deferred revenue, lease obligations.' },
+    { k: 'totalEquity',        label: 'Total Equity',         value: snap.totalEquity,          format: formatLargeCurrency, tooltip: 'Assets minus liabilities — the residual value belonging to shareholders.' },
+    { k: 'totalCurrentAssets', label: 'Current Assets',       value: snap.totalCurrentAssets,   format: formatLargeCurrency, tooltip: 'Assets convertible to cash within 12 months — cash, receivables, inventory.' },
+    { k: 'totalCurrentLiab',   label: 'Current Liabilities',  value: snap.totalCurrentLiab,     format: formatLargeCurrency, tooltip: 'Obligations due within 12 months — short-term debt, payables, accrued expenses.' },
+    { k: 'cash',               label: 'Cash & Equivalents',   value: snap.cash,                 format: formatLargeCurrency, tooltip: 'Most liquid assets — physical cash, demand deposits, money market funds.' },
+    { k: 'totalDebt',          label: 'Total Debt',           value: snap.totalDebt,            format: formatLargeCurrency, tooltip: 'All interest-bearing obligations — short-term + long-term debt.' },
+    { k: 'revenueTTM',         label: `Revenue (${ttmLabel})`,        value: snap.revenueTTM,   format: formatLargeCurrency, tooltip: ttmLabel === 'TTM' ? 'Top-line sales over the trailing twelve months.' : 'Top-line sales over the fiscal year (no four consecutive quarters to sum).' },
+    { k: 'netIncomeTTM',       label: `Net Income (${ttmLabel})`,     value: snap.netIncomeTTM, format: formatLargeCurrency, tooltip: 'Bottom-line profit after all expenses, interest, and taxes.' },
+    { k: 'freeCashFlow',       label: `Free Cash Flow (${ttmLabel})`, value: snap.freeCashFlow, format: formatLargeCurrency, tooltip: 'Operating cash flow minus capital expenditures — cash available for dividends, buybacks, debt paydown, M&A.' },
   ];
   const topLineHtml = topLineCards.map(c => {
     const v = c.value;
     const valColor = v == null ? 'var(--ink-faint)' : v < 0 ? 'var(--neg)' : 'var(--ink)';
-    const tipHtml = `<div class="ttip-title">${escapeHtml(c.label)}</div><div class="ttip-desc">${escapeHtml(c.tooltip)}</div>`;
+    const miss = v == null && M;                 // z220: no source has it for this period - the audit sends it to Review
+    const srcLine = cardSrc[c.k] ? `<div class="ttip-desc" style="margin-top:6px">Source: ${escapeHtml(cardSrc[c.k])}</div>` : (miss ? '<div class="ttip-desc" style="margin-top:6px">No source has this for the period - it is a data check in Review (enter it from the filing or mark it not applicable).</div>' : '');
+    const tipHtml = `<div class="ttip-title">${escapeHtml(c.label)}</div><div class="ttip-desc">${escapeHtml(c.tooltip)}</div>${srcLine}`;
     return `
       <div class="top-line-card" data-tip-full="${escapeHtml(tipHtml)}">
         <div class="top-line-label">${escapeHtml(c.label)}</div>
         <div class="top-line-value" style="color:${valColor}">${c.format(v)}</div>
+        ${cardSub[c.k] ? `<div class="top-line-sub">${escapeHtml(cardSub[c.k])}${miss ? ' · <span style="color:var(--neg)">missing</span>' : ''}</div>` : ''}
       </div>
     `;
   }).join('');
@@ -761,10 +803,13 @@ function renderFinancialsOverview(el, data, stock) {
     centerSubtitle: 'Total Revenue',
   });
 
+  // z220: the pies are one period's statements - say which (the snapshot cards above may be newer)
+  const _p0 = ((Q ? (M && M.balanceQuarterly) : (M && M.balance)) || data.balance || [])[0] || (data.balance || [])[0];
+  const pieWhen = _p0 ? `${FM ? FM.periodLabel(_p0) : (_p0.calendarYear || '')} · ${FM ? FM.dlabel(_p0.date) : _p0.date}${Q ? ' (the quarter)' : ''}` : '';
   const piesSectionHtml = `
     <div>
       <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px;flex-wrap:wrap;gap:10px">
-        <div style="font-family:var(--mono);font-size:11px;color:var(--amber);letter-spacing:0.12em;text-transform:uppercase">Visual Composition</div>
+        <div style="font-family:var(--mono);font-size:11px;color:var(--amber);letter-spacing:0.12em;text-transform:uppercase">Visual Composition${pieWhen ? ` <span style="color:var(--ink-faint);letter-spacing:0.04em;text-transform:none">· ${escapeHtml(pieWhen)}</span>` : ''}</div>
         <div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">Hover slices for exact values</div>
       </div>
       <div class="pie-grid">
@@ -825,6 +870,7 @@ function renderFinancialsOverview(el, data, stock) {
         text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;
       }
       .top-line-value { font-family: var(--mono); font-size: 18px; font-weight: 700; }
+      .top-line-sub { font-family: var(--mono); font-size: 9px; color: var(--ink-faint); margin-top: 4px; letter-spacing: 0.02em; }
       .ratio-group { display: flex; flex-direction: column; gap: 10px; }
       .ratio-group-title {
         font-family: var(--mono); font-size: 11px; color: var(--amber);
@@ -934,25 +980,23 @@ function renderFinancialsOverview(el, data, stock) {
           <div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim)">${growthHtml}</div>
         </div>
         <div class="top-line-section">${topLineHtml}</div>
+        ${(window.DataReview && M) ? window.DataReview.crossCheck(stock, M).html : ''}
       </div>
       ${groupHtml}
       <div class="financials-meta">
-        Computed from FMP statements · ${periodCount} period${periodCount === 1 ? '' : 's'} available · As of ${asOf || 'unknown'}${ccyNote || ''} · Hover any card for the full formula + description
+        Computed from ${escapeHtml(data._source === 'fmp' ? 'Financial Modeling Prep (live)' : (M && FM ? FM.sourceLabel(M) : "the books' Yahoo files"))} · ${periodCount} period${periodCount === 1 ? '' : 's'} available · Ratio cards: ${Q ? 'quarterly view (flows = the four newest quarters)' : 'the fiscal year'} to ${asOf || 'unknown'}${ccyNote || ''} · Hover any card for the full formula + description
       </div>
     </div>
   `;
 }
 
 function renderStatementTable(rows, rowSpec) {
+  // z220: the SEC's fiscal label (Q3 FY2027 / FY2026) with the period-end date under it - Yahoo's "Q3 2026" was a
+  // calendar quarter printed with the year twice, and a fiscal year ending in January read as the next calendar year
+  const FM = window.FinMerge;
   const cols = rows.map(r => {
-    if (state.financials.period === 'quarter') {
-      // e.g. "Q3 2024"
-      const date = r.date || '';
-      const period = r.period || '';
-      const yr = date.slice(0, 4);
-      return period ? `${period} ${yr}` : date.slice(0, 7);
-    }
-    return r.calendarYear || r.date?.slice(0, 4) || '—';
+    const top = FM ? FM.periodLabel(r) : (state.financials.period === 'quarter' ? (r.period || (r.date || '').slice(0, 7)) : (r.calendarYear || r.date?.slice(0, 4) || '—'));
+    return `${escapeHtml(top)}<div style="font-size:8.5px;color:var(--ink-faint);font-weight:400">${escapeHtml(r.date || '')}</div>`;
   });
 
   // Compact display + exact hover. Sub-thousand values (EPS, share counts in
@@ -970,6 +1014,21 @@ function renderStatementTable(rows, rowSpec) {
     return `<span title="${exact}" style="cursor:help">${display}</span>`;
   };
 
+  // z220: hover = exact value + its source; markers for what isn't the SEC's own figure
+  const cell = (r, key) => {
+    if (key === '_section') return '';
+    const na = (r._na || {})[key];
+    if (na) return `<span title="${escapeHtml(na)}" style="color:var(--ink-faint);cursor:help">n/a</span>`;
+    const n = r[key];
+    if (n == null || !isFinite(n)) return fmt(n);
+    const src = (r._src || {})[key], chk = (r._chk || {})[key];
+    const exact = n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+    const tip = [exact, src && FM ? FM.srcLabel(src) : null, chk ? `Yahoo ${chk.yahoo.toLocaleString(undefined, { maximumFractionDigits: 2 })} (${chk.pct}% apart)` : null,
+      r._ydate ? `Yahoo dated this period ${r._ydate}` : null].filter(Boolean).join(' · ');
+    const mark = src === 'fixed (XTRAPP)' ? '<span style="color:var(--pos)">✎</span>' : src === 'yahoo' && r._src && Object.values(r._src).some(v => v !== 'yahoo') ? '<span style="color:var(--data-amber)">ʸ</span>' : '';
+    const warn = chk ? '<span style="color:var(--neg)">≠</span>' : '';
+    return fmt(n).replace(/title="[^"]*"/, `title="${escapeHtml(tip)}"`) + mark + warn;
+  };
   return `
     <table class="financials-table">
       <thead>
@@ -982,7 +1041,7 @@ function renderStatementTable(rows, rowSpec) {
         ${rowSpec.map(spec => `
           <tr class="${spec.subtotal ? 'subtotal' : spec.indent ? 'indent' : ''}">
             <td>${spec.label}</td>
-            ${rows.map(r => `<td>${fmt(r[spec.key])}</td>`).join('')}
+            ${rows.map(r => `<td>${cell(r, spec.key)}</td>`).join('')}
           </tr>
         `).join('')}
       </tbody>
