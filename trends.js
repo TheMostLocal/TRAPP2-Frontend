@@ -90,7 +90,7 @@
   function runLine(doc, now) {
     const c = ((doc || {}).indices || {})[SPX] || {};
     const s = c.streak, nx = c.next || c.provisional || null;
-    if (!s) return '';
+    if (!s) return c.runNote ? `<span style="color:var(--ink-faint)">Run not counted: ${esc(c.runNote)}.</span>` : '';   // z218
     const word = s.dir === 'down' ? 'lower' : 'higher';
     const ctx = s.context || {};
     let t = `<strong>${s.n} straight ${word} close${s.n === 1 ? '' : 's'}</strong> (${esc(range(s.from, s.through))})`;
@@ -272,11 +272,11 @@
   function boardCard(doc) {
     const runTxt = c => {
       const s = c.streak;
-      if (!s) return '—';
+      if (!s) return c.runNote ? `<span title="${esc(c.runNote)}" style="color:var(--ink-faint)">gap</span>` : '—';   // z218
       return `<span style="color:${s.dir === 'down' ? 'var(--neg)' : 'var(--pos)'}">${s.dir === 'down' ? '▼' : '▲'}${s.n}</span>`;
     };
     const head = th('', true) + th('Last') + th('Today') + th('Gap') + th('From open') + th('Run (closes)') + th('Week') + th('vs 52w high') + th('vs 50-day') + th('vs 200-day');
-    const rowOf = c => !c ? '' : `<tr>${td(`<span title="${esc(c.sym)}">${esc(c.name)}</span>`, true, 'white-space:nowrap')}${td(fmt(c.close))}${td(`<span style="color:${col(c.chg)}">${pc(c.chg)}</span>${c.final ? '' : ' <span style="color:var(--ink-faint)">·</span>'}`)}
+    const rowOf = c => !c ? '' : `<tr>${td(`<span title="${esc(c.sym)}">${esc(c.name)}</span>`, true, 'white-space:nowrap')}${td(fmt(c.close))}${td(`<span style="color:${col(c.chg)}">${pc(c.chg)}</span>${c.chgSessions ? ` <span title="over ${c.chgSessions} sessions - the history lacks the previous session" style="color:var(--neg)">⚠</span>` : ''}${c.final ? '' : ' <span style="color:var(--ink-faint)">·</span>'}`)}
       ${td(pc(c.gap))}${td(pc(c.fromOpen))}${td(runTxt(c))}${td(c.week ? `<span style="color:${col(c.week.chg)}">${pc(c.week.chg)}</span>` : '—')}${td(c.high52 ? pc(c.high52.dd, 1) : '—')}${td(((c.ma || {})['50'] || {}).pct != null ? pc(c.ma['50'].pct, 1) : '—')}${td(((c.ma || {})['200'] || {}).pct != null ? pc(c.ma['200'].pct, 1) : '—')}</tr>`;
     const grp = (title, obj) => `<tr><td colspan="10" style="text-align:left;${small};text-transform:uppercase;letter-spacing:.08em;padding-top:8px">${title}</td></tr>` + Object.values(obj || {}).map(rowOf).join('');
     return card('board', 'Markets board', table(860, head, grp('Indices', doc.indices) + grp('Volatility', doc.vol) + grp('Sectors (SPDR ETFs)', doc.sectors) + grp('Rates, dollar, commodities, crypto, credit', doc.cross)),
