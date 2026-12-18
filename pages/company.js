@@ -42,7 +42,7 @@ function renderFinancials() {
   el.innerHTML = `
     ${table}
     <div class="financials-meta">
-      ${periodLabel} · ${rows.length} periods · Source: ${escapeHtml(srcText)} · Hover a figure for its exact value and source${M ? ' · <span style="color:var(--data-amber)">ʸ</span> Yahoo fills · <span style="color:var(--pos)">✎</span> your fix · <span style="color:var(--neg)">≠</span> SEC and Yahoo differ >2%' : ''}
+      ${periodLabel} · ${rows.length} periods · Source: ${escapeHtml(srcText)}${String(data._ccy || 'USD').toUpperCase() !== 'USD' ? ` · <strong>amounts in ${escapeHtml(String(data._ccy).toUpperCase())}, as reported</strong>` : ''} · Hover a figure for its exact value and source${M ? ' · <span style="color:var(--data-amber)">ʸ</span> Yahoo fills · <span style="color:var(--pos)">✎</span> your fix · <span style="color:var(--neg)">≠</span> SEC and Yahoo differ >2%' : ''}
     </div>
   `;
 }
