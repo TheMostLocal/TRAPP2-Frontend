@@ -73,7 +73,7 @@ function updatePortfolioEntry(id, patch) {
   savePortfolio(arr);
 }
 
-// z224: UNITS (the master switch, numeraire.js) - a position's cost in the unit: each buy / short sale in the ledger at
+// z226: UNITS (the master switch, numeraire.js) - a position's cost in the unit: each buy / short sale in the ledger at
 // ITS day's price of the unit, average cost through the sells / covers; a position older than the ledger (or one its
 // ledger rows don't add up to) at its added date and cost - the rule the account chart uses for such positions.
 // Fees on their days. null = no unit price on a needed day (the row shows '—').
@@ -97,7 +97,7 @@ function _portUnitCost(e, txns, N) {
 }
 const _txIsOcc = tic => /^[A-Z]+\d{6}[CP]\d{8}$/.test(String(tic || '').toUpperCase());
 const _txMult = tx => (_txIsOcc(tx.ticker) || /^(buy|sell)-to-(open|close)$/.test(tx.type || '') ? 100 : 1);
-// z224: a closing trade (sell / cover / -to-close) in the unit: its proceeds on its day − its cost on its entry day,
+// z226: a closing trade (sell / cover / -to-close) in the unit: its proceeds on its day − its cost on its entry day,
 // and what the dollar record books beyond the prices (fees, carry) on its day. Long or short: the direction whose
 // price move reproduces the recorded P/L (the record has no side field). null: no entry day, or no unit price.
 function _txRplUnit(tx, N) {
@@ -216,7 +216,7 @@ function renderStockBookPortfolio(content) {
     if (e.position === 'Avoid')    avoidCount++;
   });
   const totalPLPct = totalCost > 0 ? totalPL / totalCost : null;
-  // z224: UNITS - cost, fees and P/L from converted parts (each lot on its day); market value, cash and equity are
+  // z226: UNITS - cost, fees and P/L from converted parts (each lot on its day); market value, cash and equity are
   // today's (fmt$ follows the switch at today's price of the unit)
   const _N = (window.Numeraire && window.Numeraire.active && window.Numeraire.active()) ? window.Numeraire : null;
   if (_N && !_N.loaded()) _N.ready().then(() => { if (document.getElementById('stockbook-content')) renderStockBook(); }).catch(() => {});
@@ -1404,7 +1404,7 @@ function renderGoodGlobeIndexView(content, summary, subTabs) {
   // Per-member live return % since each was added (equal-weight index members).
   // Built once here so each row can show its contribution to the index.
   let _memberReturns = {};
-  // z224: UNITS - the members' P/L and since-added return in the unit (each trade / entry on its own day)
+  // z226: UNITS - the members' P/L and since-added return in the unit (each trade / entry on its own day)
   const _N = (window.Numeraire && window.Numeraire.active && window.Numeraire.active()) ? window.Numeraire : null;
   if (_N && !_N.loaded()) _N.ready().then(() => { if (document.getElementById('stockbook-content')) renderStockBook(); }).catch(() => {});
   const NU = _N && _N.loaded() ? _N : null;
@@ -1508,7 +1508,7 @@ function renderGoodGlobeIndexView(content, summary, subTabs) {
     // Live "% since added" — this member's contribution to the equal-weighted
     // index, measured from its entry price to the current price.
     let mr = _memberReturns[e.ticker];
-    if (mr && NU) {   // z224: since added, in the unit - the entry on its day, the price today
+    if (mr && NU) {   // z226: since added, in the unit - the entry on its day, the price today
       const k0 = mr.since ? NU.u(String(mr.since).slice(0, 10)) : null, kn = NU.uNow(), dir = mr.direction === 'short' ? -1 : 1;
       mr = Object.assign({}, mr, k0 != null && kn > 0 && mr.entryPrice > 0 ? { returnPct: +((((mr.current * kn) / (mr.entryPrice * k0)) - 1) * 100 * dir).toFixed(2), _eU: mr.entryPrice * k0, _cU: mr.current * kn } : { returnPct: null });
     }
@@ -1906,7 +1906,7 @@ function renderTransactionsLedger(content, summary, subTabs) {
     return pl;
   };
 
-  // z224: UNITS - every row at ITS day's price of the unit (numeraire.js): price, fee and cash flow on the trade's day;
+  // z226: UNITS - every row at ITS day's price of the unit (numeraire.js): price, fee and cash flow on the trade's day;
   // a sell's P/L = what it sold for in units − what it cost in units on its entry day; an open trade's paper P/L =
   // its value today in units − its cost in units on its day. The totals add the converted rows.
   const _N = (window.Numeraire && window.Numeraire.active && window.Numeraire.active()) ? window.Numeraire : null;
@@ -1940,7 +1940,7 @@ function renderTransactionsLedger(content, summary, subTabs) {
     const u = NU ? uplUnit(tx) : txUnrealizedPL(tx);
     if (u != null) { totalUnrealizedPL += u; openTradeCount++; }
   }
-  // z224: the summary's totals in the unit - each row on its day
+  // z226: the summary's totals in the unit - each row on its day
   const UL = NU ? (() => {
     let flow = 0, realized = 0, fees = 0, shortProc = 0, miss = 0;
     for (const tx of transactions) {
@@ -2198,7 +2198,7 @@ function openSellModal(entryId) {
     const proceeds = qty * price - fee;
     const grossPL = (price - (entry.costBasis || 0)) * qty - fee;
     const plPct = entry.costBasis ? ((price - entry.costBasis) / entry.costBasis) * 100 : 0;
-    // z224: UNITS - the sale today in the unit, the cost on the day the position was added
+    // z226: UNITS - the sale today in the unit, the cost on the day the position was added
     const _N = (window.Numeraire && window.Numeraire.active && window.Numeraire.active() && window.Numeraire.loaded()) ? window.Numeraire : null;
     const _k0 = _N ? _N.u(String(entry.addedAt || '').slice(0, 10)) : null, _kn = _N ? _N.uNow() : null;
     const _plU = _N && _k0 != null ? qty * (price * _kn - (entry.costBasis || 0) * _k0) - fee * _kn : null;
@@ -2270,7 +2270,7 @@ function openSellModal(entryId) {
     const noteText = (document.getElementById('sell-note')?.value || '').trim();
     const soldAt = new Date().toISOString();
     const todayStr = soldAt.slice(0, 10);
-    const autoNote = `Sold ${qty} @ ${fmtUSD(price)} on ${todayStr}${noteText ? ` · ${noteText}` : ''}`;   // z224: saved text - dollars
+    const autoNote = `Sold ${qty} @ ${fmtUSD(price)} on ${todayStr}${noteText ? ` · ${noteText}` : ''}`;   // z226: saved text - dollars
     const existing = findPortfolioEntry(entry.id);
     if (existing) {
       const updatedNotes = [

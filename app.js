@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z224';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z224: UNITS master switch
+var APP_JS_BUILD = '20260615z226';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z226: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z224';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z224: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot)
+const VALUATIO_BUILD = '20260615z226';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z226: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -6089,7 +6089,7 @@ function recalculate() {
 function fmt$(n, dec = 2, at) {
   if (n == null || !isFinite(n)) return '—';
   let $s = '$', $x = '';
-  // z123: valuation in a local currency · z217: in an asset (numeraire.js) · z224: the UNITS MASTER SWITCH - with a unit
+  // z123: valuation in a local currency · z217: in an asset (numeraire.js) · z226: the UNITS MASTER SWITCH - with a unit
   // picked, every fmt$ in the app is in it: an amount with no date at today's price, fmt$(v, dec, day) at that day's
   // (a fill, a close, a saved valuation) - before the unit's history: '—'. Saved text uses fmtUSD (always dollars).
   const L = _CCY_LENS || ((typeof window !== 'undefined' && window.Numeraire && window.Numeraire.active()) ? window.Numeraire.lensNow() : null);
@@ -6097,7 +6097,7 @@ function fmt$(n, dec = 2, at) {
     let k = L.factor;
     if (at != null && L.at) { k = L.at(at); if (k == null) return '—'; }
     n = n * k; $s = L.symbol; $x = L.suffix || '';
-    // z224: an amount in a UNIT prints the way every unit figure does (Numeraire.fmtUnits: 4 significant digits below 1)
+    // z226: an amount in a UNIT prints the way every unit figure does (Numeraire.fmtUnits: 4 significant digits below 1)
     if (L.numeraire && typeof window !== 'undefined' && window.Numeraire && window.Numeraire.fmtUnits) return (n < 0 ? '-' : '') + $s + window.Numeraire.fmtUnits(Math.abs(n)) + $x;
   }
   const abs = Math.abs(n);
@@ -6120,14 +6120,14 @@ function fmt$(n, dec = 2, at) {
   return sign + $s + num + $x;
 }
 
-// z224: dollars, whatever the UNITS switch says - for text that is SAVED (notes, ledger memos), so a note written
+// z226: dollars, whatever the UNITS switch says - for text that is SAVED (notes, ledger memos), so a note written
 // while gold is the unit still reads '@ $123.45' tomorrow
 function fmtUSD(n, dec = 2) {
   const save = _CCY_LENS; _CCY_LENS = { factor: 1, symbol: '$', suffix: '' };
   try { return fmt$(n, dec); } finally { _CCY_LENS = save; }
 }
 if (typeof window !== 'undefined') window.fmtUSD = fmtUSD;
-// z224: a quarter's EPS in the UNITS switch = a flow over that quarter (the mean of 1 / unit price across it)
+// z226: a quarter's EPS in the UNITS switch = a flow over that quarter (the mean of 1 / unit price across it)
 function _epsQ(v, periodEnd) {
   const N = (typeof window !== 'undefined' && window.Numeraire && window.Numeraire.active()) ? window.Numeraire : null;
   if (!N || !/^\d{4}-\d{2}-\d{2}/.test(String(periodEnd || ''))) return fmt$(v);
@@ -6607,7 +6607,7 @@ function renderValuationPositionBar(stock) {
           position: posLabel,
           notes: [{
             ts: new Date().toISOString(),
-            text: `Added to ${posLabel} from Valuation tab @ ${fmtUSD(stock.price || 0)}`,   // z224: saved text - dollars
+            text: `Added to ${posLabel} from Valuation tab @ ${fmtUSD(stock.price || 0)}`,   // z226: saved text - dollars
             priceAtNote: stock.price || null,
           }],
         });
@@ -6681,7 +6681,7 @@ function renderPositionBarCard(pos, stock) {
     const plPct = (pl / Math.abs(cost)) * 100;
     cardClass += pl >= 0 ? ' profit' : ' loss';
     lineHtml = `${pos.qty} @ ${fmt$(pos.costBasis, 2, pos.addedAt || pos.createdAt)} → ${fmt$(stock.price)}`;
-    // z224: in a UNIT the gain is today's value in units less the cost in units on the day it was bought
+    // z226: in a UNIT the gain is today's value in units less the cost in units on the day it was bought
     const _N = (window.Numeraire && window.Numeraire.active()) ? window.Numeraire : null;
     const _cU = _N ? _N.toU(cost, pos.addedAt || pos.createdAt) : null, _vU = _N ? _N.toU(currentValue, null) : null;
     if (_N && _cU != null && _vU != null) {
@@ -6702,7 +6702,7 @@ function renderPositionBarCard(pos, stock) {
     const priceAtAdd = pos.notes?.[0]?.priceAtNote;
     if (priceAtAdd && stock.price) {
       const _addDay = pos.notes?.[0]?.ts || pos.addedAt || pos.createdAt;
-      const _N2 = (window.Numeraire && window.Numeraire.active()) ? window.Numeraire : null;   // z224: % in the unit
+      const _N2 = (window.Numeraire && window.Numeraire.active()) ? window.Numeraire : null;   // z226: % in the unit
       const _a = _N2 ? _N2.toU(priceAtAdd, _addDay) : null, _b = _N2 ? _N2.toU(stock.price, null) : null;
       const pctChange = (_a != null && _b != null) ? (_b / _a - 1) * 100 : ((stock.price - priceAtAdd) / priceAtAdd) * 100;
       lineHtml = `${fmt$(priceAtAdd, 2, _addDay)} → ${fmt$(stock.price)}`;
@@ -14734,7 +14734,7 @@ async function fnFA(ticker) {
     const faC = (y, key, kind) => {
       let v = y[key];
       if (v == null || !isFinite(v) || FA_NOT_MONEY.test(key)) return v;
-      // z224: UNITS - one combined rate per day (the statement's currency -> USD -> the unit), over the row's OWN period
+      // z226: UNITS - one combined rate per day (the statement's currency -> USD -> the unit), over the row's OWN period
       // (a quarter ~91 days, a year 365); a balance at the period-end close
       if (NUMFA && window.Numeraire && window.Numeraire.stmtAt) {
         const days = /^Q/i.test(String(y.period || '')) ? 91 : 365;
@@ -38676,9 +38676,9 @@ function showBotReceipt(betId) {
   const bet = (bot.bets || []).find(b => b.id === betId);
   if (!bet) return;
   const r = bet.decisionReceipt || {};
-  // z224: fmtPnl was never defined in this scope - a receipt with an outcome or an open P/L threw (ReferenceError)
+  // z226: fmtPnl was never defined in this scope - a receipt with an outcome or an open P/L threw (ReferenceError)
   const fmtPnl = v => (v == null || !isFinite(v) ? '—' : `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-  // z224: UNITS - this trade in the unit (each leg on its day; _botUnitBet); the decision text stays as the bot wrote it
+  // z226: UNITS - this trade in the unit (each leg on its day; _botUnitBet); the decision text stays as the bot wrote it
   const _N = _botUnitNow(), _ub = _N ? _botUnitBet(bet, d => _N.u(d), _N.uNow()) : null;
   const _pnlU = v => (_N ? (_ub ? _N.fmtU(_ub.pnl, { sign: true }) : '—') : fmtPnl(v));
   const won = (bet.pnl || 0) > 0;
@@ -38795,7 +38795,7 @@ function renderPositionChart(pos) {
     const r = pos.fxRateToUsd;
     series = series.map(p => ({ ...p, close: (p.close != null && isFinite(p.close)) ? p.close * r : p.close }));
   }
-  // z224: UNITS - the position's own chart in the unit: each close at its day's price of the unit (the position's
+  // z226: UNITS - the position's own chart in the unit: each close at its day's price of the unit (the position's
   // figures - entry, last, target, stop - come in converted from _botUnitView)
   const _N = _botUnitNow();
   if (_N && series) series = series.map(p => { const k = _N.u(String(p.date || p.d || '').slice(0, 10)); return k != null && p.close != null ? Object.assign({}, p, { close: p.close * k }) : null; }).filter(Boolean);
@@ -40614,7 +40614,7 @@ function _betLegs(b) {
 if (typeof window !== 'undefined') { window._betLegs = _betLegs; window._betSellList = _betSellList; }
 function botTickerLedger(bets, priceOf, raw) {
   priceOf = priceOf || (() => null);
-  // z224: raw = no cent rounding (the UNITS view: 0.0046 oz is a real gain, not $0.00)
+  // z226: raw = no cent rounding (the UNITS view: 0.0046 oz is a real gain, not $0.00)
   const R = (v, d) => (raw ? v : +(+v).toFixed(d));
   const num = (v) => { const n = Number(v); return isFinite(n) ? n : null; };
   const _noFill = [];
@@ -41054,7 +41054,7 @@ if (typeof window !== 'undefined') { window._betTrimEvents = _betTrimEvents; win
 // price, or with no exit fill). Win rate = W / (W + L). The Bets cards, the training insights,
 // the confidence factor and the runner all read this - they used to disagree (per position /
 // realizedPL-only / per trade).
-function botTradePl(b, raw) { const v = _betExitRealized(b) + _betTrimEvents(b).reduce((s, x) => s + x.realized, 0); return raw ? v : +v.toFixed(2); }   // z224: raw for the UNITS view
+function botTradePl(b, raw) { const v = _betExitRealized(b) + _betTrimEvents(b).reduce((s, x) => s + x.realized, 0); return raw ? v : +v.toFixed(2); }   // z226: raw for the UNITS view
 function botSettledStats(bets, raw) {
   const closed = (bets || []).filter(b => b && b.status === 'closed');
   const pl = new Map(closed.map(b => [b, botTradePl(b, raw)]));
@@ -41638,7 +41638,7 @@ function botRiskMetrics(UV) {
   let acct = botTickerLedger(bot.bets || [], _botPriceOf);
   const startBank = (bot.capitalBase != null && isFinite(bot.capitalBase) && bot.capitalBase > 0) ? bot.capitalBase
     : ((bot.startingBankroll != null && isFinite(bot.startingBankroll)) ? bot.startingBankroll : BOT_STARTING_BANKROLL);
-  // z224: UNITS - each day's value at that day's price of the unit, the ledger on the unit trades (_botUnitView),
+  // z226: UNITS - each day's value at that day's price of the unit, the ledger on the unit trades (_botUnitView),
   // SPY in the unit too; risk-free 0 (the unit itself is the yardstick)
   const _uv = UV && UV.u && UV.conv ? UV : null;
   if (_uv) {
@@ -41656,7 +41656,7 @@ function botRiskMetrics(UV) {
   const varc = n > 1 ? rets.reduce((x, y) => x + (y - mean) ** 2, 0) / (n - 1) : 0;
   const dailyVol = Math.sqrt(varc);
   const annVol = dailyVol * Math.sqrt(252);
-  const rfDaily = _uv ? 0 : 0.044 / 252;               // ~4.4% risk-free (z224: 0 in a unit)
+  const rfDaily = _uv ? 0 : 0.044 / 252;               // ~4.4% risk-free (z226: 0 in a unit)
   const sharpe = (n >= 5 && dailyVol > 0) ? ((mean - rfDaily) / dailyVol) * Math.sqrt(252) : null;
   const dn = rets.filter(r => r < 0);
   const ddev = dn.length ? Math.sqrt(dn.reduce((x, y) => x + y * y, 0) / dn.length) : 0;
@@ -41873,7 +41873,7 @@ async function _botIntraday() {
   const t0 = new Date(Date.parse(pts[0].t) - 60000).toISOString();
   return { points: [{ t: t0, v: base, twr: 1, cumFlow: 0, _base: true }, ...pts.map(p => ({ t: p.t, v: p.v, twr: p.v / base, cumFlow: 0 }))], date: day, base };
 }
-// z224: UNITS - the equity curve in the unit: each close at that day's price of the unit, each deposit on its day; the
+// z226: UNITS - the equity curve in the unit: each close at that day's price of the unit, each deposit on its day; the
 // latest session's 30-min marks at today's (the time-weighted % and the market P/L then come out in the unit)
 function _botUnitNow() { const N = window.Numeraire; return N && typeof N.active === 'function' && N.active() && N.loaded() ? N : null; }
 async function _botIntradayU() {
@@ -41904,7 +41904,7 @@ function _mountBotEquityChart() {
   });
 }
 // ============================================================
-//   z224: THE BOT IN A UNIT (the UNITS master switch, numeraire.js)
+//   z226: THE BOT IN A UNIT (the UNITS master switch, numeraire.js)
 //   Every transaction at ITS OWN day's price of the unit: a fill, trim or exit = its price x the unit's
 //   units-per-dollar that day; a live mark = today's; the opening balance and each deposit / withdrawal /
 //   adjustment on its own day. A trade's P/L in the unit = what it sold for in units less what it cost in units -
@@ -42137,7 +42137,7 @@ function renderBetsTab() {
   const filter = (document.getElementById('bets-filter')?.value || '').trim().toUpperCase() || null;
   let perf = botPerformance(filter);
   const today = new Date().toISOString().slice(0, 10);
-  // z224: UNITS - the whole tab in the unit (each transaction on its own day; _botUnitView), set below once `book` is in
+  // z226: UNITS - the whole tab in the unit (each transaction on its own day; _botUnitView), set below once `book` is in
   let _UV = null;
   const _m2 = v => (_UV ? _UV.fmt(v) : '$' + (+v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const _m0 = v => (_UV ? _UV.fmt(v) : '$' + (+v).toLocaleString(undefined, { maximumFractionDigits: 0 }));

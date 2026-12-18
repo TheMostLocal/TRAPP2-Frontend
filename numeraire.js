@@ -21,7 +21,7 @@
 //  A unit's price older than ~1.5 sessions is flagged on the pill and under the price. Stores one preference
 //  (localStorage valuatio.units).
 //
-//  z224 - THE MASTER SWITCH (owner 12-18 1105 ET: "It needs to also consider the price of something like gold per
+//  z226 - THE MASTER SWITCH (owner 12-18 1105 ET: "It needs to also consider the price of something like gold per
 //  ounce during the time of comparison, especially on a price chart but also financial data. If I'm looking at a price
 //  point 3 years ago it needs to consider gold from 3 years ago. Again it needs to apply to everything when switched.
 //  Consider this a master switch. Even the Bot trader should be in gold per ounce."). The rule, everywhere:
@@ -42,7 +42,7 @@
   'use strict';
   if (typeof window === 'undefined' || window.Numeraire) return;
 
-  const VER = 'z224';
+  const VER = 'z226';
   const KEY = 'valuatio.units';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   // Futures: what one unit of the contract's PRICE is (USD per troy ounce, per barrel ...), so value / price = that unit
@@ -243,7 +243,7 @@
     return n >= 0.45 * perYear * days / 365 ? s / n : null;
   }
 
-  // ------------------------------------------------------------------ z224: the master switch ----
+  // ------------------------------------------------------------------ z226: the master switch ----
   const etDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   const dayOf = x => (x == null ? null : String(typeof x === 'number' ? new Date(x).toISOString() : x).slice(0, 10));
   // units per USD NOW (the latest quote of the unit), or null
@@ -428,7 +428,7 @@
     await loadSeries(d);
     const today = new Date().toISOString().slice(0, 10);
     const label = d.kind === 'ccy' ? d.ccy : d.unit;
-    const at = (date, kind, days) => perUsdAt(date, kind === 'flow' ? 'flow' : 'stock', days || 365);   // z224: days = the period's length
+    const at = (date, kind, days) => perUsdAt(date, kind === 'flow' ? 'flow' : 'stock', days || 365);   // z226: days = the period's length
     const show = (v, date, kind) => {
       if (!fin(v)) return '—';
       const m = date ? at(date, kind) : perUsdAt(today, 'flow', 365);
@@ -559,7 +559,7 @@
   function visible(id) { const e = $(id); return !!(e && e.offsetParent !== null); }
   function rerender() {
     try { window.dispatchEvent(new CustomEvent('numeraire:change', { detail: { code: st.code } })); } catch (e) {}
-    // z224: the master switch - every view on screen that shows amounts redraws
+    // z226: the master switch - every view on screen that shows amounts redraws
     const call = (name, ...a) => { try { const f = window[name]; if (typeof f === 'function') f(...a); } catch (e) { console.warn('[units] ' + name, e); } };
     if (visible('ta-chart-svg')) call('taRenderChart');
     if (visible('bets-body')) call('renderBetsTab');
@@ -716,7 +716,7 @@
   window.Numeraire = {
     active, lens, chart, forStatements, set, fmtUnits, describe, usdNow: () => usdNow(), perUsdAt,
     code: () => st.code, version: VER, _state: st,
-    // z224: the master switch
+    // z226: the master switch
     u: uAt, uNow, uOver, toU, fmtU, moneyAt, convSeries, ready, loaded, serLen, listingUsd, ccyLoad, ccyReady, stmtAt, lensNow, label, short,
     unit: () => st.d
   };

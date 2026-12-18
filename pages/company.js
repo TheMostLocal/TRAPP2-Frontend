@@ -3,7 +3,7 @@
    (app.js keeps a stub for renderCompanyOverview, renderFinancials that loads this file, then calls the real function).
    Every function here is used only by this page (checked against app.js, every other script and index.html).
    ========================================================================== */
-// z224: the UNITS master switch on the Financials page (numeraire.js) - every amount at ITS OWN period's price of the
+// z226: the UNITS master switch on the Financials page (numeraire.js) - every amount at ITS OWN period's price of the
 // unit: a balance-sheet line at the unit's close on the period-end date; income, cash flow and EPS at the average of
 // (USD per 1 of the statement's currency x units per USD) over the period's sessions - a quarter ~91 days, a year 365,
 // a TTM the 365 days to its end. Share counts and ratios don't change. While a render runs _FIN_UNIT is set, and the
@@ -95,7 +95,7 @@ function computeFinancialRatios(income, balance, cashflow, currentPrice, marketC
   const K = finCcy === 'USD' ? 1 : (opts.finRate != null && isFinite(opts.finRate) && opts.finRate > 0 ? opts.finRate : null);
   const usd = v => (v == null || !isFinite(v) || K == null) ? null : v * K;
   const money = v => (K == null ? safe(v) : usd(v));          // USD when the rate is known, else the statements' own
-  // z224: UNITS - the displayed amounts at their own period's price of the unit (opts.unitAt: units per 1 of the statements'
+  // z226: UNITS - the displayed amounts at their own period's price of the unit (opts.unitAt: units per 1 of the statements'
   // currency): a balance at its date, the period's flow over its length, a TTM over the 365 days to its end
   const UA = typeof opts.unitAt === 'function' ? opts.unitAt : null, PD = Q ? 91 : 365;
   const conv = (v, date, kind, days) => { v = safe(v); if (v == null) return null; if (!UA) return money(v); const k = date ? UA(date, kind, days) : null; return k != null ? v * k : null; };
@@ -320,7 +320,7 @@ function computeFinancialRatios(income, balance, cashflow, currentPrice, marketC
     formula: 'Operating Cash Flow − Capital Expenditures',
     description: 'Cash available after maintaining/growing the business. The lifeblood of a healthy company. In USD (converted from the reporting currency at the current rate).' + basisNote,
     value: UA ? mT(fcfT, (cashflow[0] || {}).date) : money(fcfT),
-    gradeValue: money(fcfT),                                   // z224: graded in dollars whatever the display unit
+    gradeValue: money(fcfT),                                   // z226: graded in dollars whatever the display unit
     history: series(p => (UA ? mF(fcfOf(p), p.date) : money(fcfOf(p)))),
     format: v => formatLargeCurrency(v),
     gradeFn: v => v == null ? null : v > 1e10 ? 'strong' : v > 1e9 ? 'good' : v > 0 ? 'neutral' : v > -1e9 ? 'weak' : 'poor',
@@ -520,7 +520,7 @@ function computeFinancialRatios(income, balance, cashflow, currentPrice, marketC
 
 function formatLargeCurrency(v) {
   if (v == null) return '—';
-  if (_FIN_UNIT && _FIN_UNIT.N) return _FIN_UNIT.N.fmtU(v);       // z224: the value is already in the unit
+  if (_FIN_UNIT && _FIN_UNIT.N) return _FIN_UNIT.N.fmtU(v);       // z226: the value is already in the unit
   const abs = Math.abs(v);
   const sign = v < 0 ? '-' : '';
   if (abs >= 1e12) return `${sign}$${(abs/1e12).toFixed(2)}T`;
@@ -560,7 +560,7 @@ function renderSparkline(data, gradeColor) {
 }
 
 function renderMetricCard(key, m) {
-  const gv = m.gradeValue !== undefined ? m.gradeValue : m.value, g = m.gradeFn ? m.gradeFn(gv) : null;   // z224: dollar thresholds grade the dollar value
+  const gv = m.gradeValue !== undefined ? m.gradeValue : m.value, g = m.gradeFn ? m.gradeFn(gv) : null;   // z226: dollar thresholds grade the dollar value
   const grade = m.gradeFn ? gradeFromScore(g === 'strong' ? 90 : g === 'good' ? 70 : g === 'neutral' ? 50 : g === 'weak' ? 30 : g === 'poor' ? 15 : null) : null;
   const color = grade?.color || 'var(--ink)';
   const valueStr = m.value == null ? '—' : (m.format ? m.format(m.value) : String(m.value));
@@ -671,7 +671,7 @@ function renderFinancialsOverview(el, data, stock) {
   const _finCcy = String(data._ccy || ((data.income || [])[0] || {}).reportedCurrency || _row.financialCurrency || _row._finCurrency || 'USD').toUpperCase();
   const _finRate = _finCcy === 'USD' ? 1 : (typeof _fxRateToUSD === 'function' ? _fxRateToUSD(_finCcy) : null);
   const _vm = (typeof valuationMultiples === 'function') ? valuationMultiples(_row) : null;
-  // z224: UNITS - this page's currency may come from the row (an ADR): make sure ITS history is in before converting
+  // z226: UNITS - this page's currency may come from the row (an ADR): make sure ITS history is in before converting
   const FU = _FIN_UNIT ? _finUnit(_finCcy) : null;
   if (FU && FU.pending) { el.innerHTML = `<div class="empty" style="padding:40px;text-align:center;color:var(--ink-dim)">Loading ${escapeHtml(FU.label)} prices for the statements…</div>`; return; }
   const result = computeFinancialRatios(data.income, data.balance, data.cashflow, stock.price, stock.marketCap,
@@ -686,7 +686,7 @@ function renderFinancialsOverview(el, data, stock) {
   // Before this the annual view showed the fiscal year's figures labelled "(TTM)" and the balance sheet of the year end.
   const M = data._merged || null, FM = window.FinMerge;
   const conv0 = v => (v == null || !isFinite(v)) ? null : (_finCcy === 'USD' ? v : (_finRate ? v * _finRate : v));
-  // z224: in UNITS a balance at the unit's close on its date, a TTM over the 365 days to its end
+  // z226: in UNITS a balance at the unit's close on its date, a TTM over the 365 days to its end
   const conv = (v, date, kind) => { if (!FU) return conv0(v); if (v == null || !isFinite(v) || !date) return null; const k = FU.at(date, kind || 'stock', kind === 'flow' ? 365 : undefined); return k != null ? v * k : null; };
   const Q = state.financials.period === 'quarter';
   const cardSub = {}, cardSrc = {};
@@ -1047,7 +1047,7 @@ function renderStatementTable(rows, rowSpec, kind) {
   // Compact display + exact hover. Sub-thousand values (EPS, share counts in
   // billions are different beasts so use the magnitude check) get fixed decimals
   // with no thousands sep; thousands and above use grouping commas.
-  // z224: UNITS - each money cell at its period's price of the unit (a balance at the period-end close, a flow over the period)
+  // z226: UNITS - each money cell at its period's price of the unit (a balance at the period-end close, a flow over the period)
   const FU = _FIN_UNIT, NOT_MONEY = /shs|shares/i, STOCK_KEY = /^cashAtEndOfPeriod$/;
   const pDays = state.financials.period === 'annual' ? 365 : 91;
   const toU = (r, key, n) => {

@@ -9013,12 +9013,12 @@
 </script>
 <!-- z220: what the Financials page shows - SEC as filed, Yahoo in the gaps, your Review fixes (the pipeline audit's rules) -->
 <script src="finmerge.js?v=20260615z221"></script>
-<script src="app.js?v=20260615z224"></script>
+<script src="app.js?v=20260615z226"></script>
 <script>
   // z192: the app.js this page runs must be the build it was shipped with - else say so on screen (11-16 20:43 ET an
   // older app.js was committed over z191 and the app ran on it unnoticed). A stale cached copy shows the same bar.
   (function () {
-    var want = '20260615z224', got = window.APP_JS_BUILD;   // z223: = app.js APP_JS_BUILD = the ?v= above
+    var want = '20260615z226', got = window.APP_JS_BUILD;   // z223: = app.js APP_JS_BUILD = the ?v= above
     if (got === want) return;
     try { console.error('[valuatio] app.js build ' + (got || 'unknown (pre-z192)') + ' - this page expects ' + want); } catch (e) {}
     function show() {
@@ -9034,13 +9034,13 @@
 </script>
 <!-- z222: the Technical Analysis chart - panes with their own axes, I/A from real CPI, volume, the P/E history (SEC EPS),
      Fibonacci / trendline snapped to the line, Patterns drawn on it, a plain-English read. Replaces app.js taRenderChart. -->
-<script src="tachart.js?v=20260615z224"></script>
+<script src="tachart.js?v=20260615z226"></script>
 <!-- Patterns & Templates (TA tool + overview pattern read) - z87 WIP; z222: drawn on the TA chart; loads after tachart.js -->
 <script src="patterns.js?v=20260615z222"></script>
 <!-- UX: tickers clickable everywhere -> Valuation (z88) -->
 <script src="ux.js?v=20260615z88"></script>
 <!-- price-history charts (GoodGlobe index; bot + portfolio next) - z89 -->
-<script src="charts.js?v=20260615z224"></script>
+<script src="charts.js?v=20260615z226"></script>
 <!-- options finder (target price & date) + on-demand coverage - z90 -->
 <script src="options.js?v=20260615z208"></script>
 <!-- Fed tab: QE/QT + FOMC + speeches + NY Fed monitor - z92 -->
@@ -9054,7 +9054,7 @@
 <script src="datatab.js?v=20260615z196"></script>
 <!-- bot: app ↔ runner action outbox - z100 -->
 <script src="botsync.js?v=20260615z122"></script>
-<script src="botmirror.js?v=20260615z224"></script>
+<script src="botmirror.js?v=20260615z226"></script>
 <script src="optionshub.js?v=20260615z208"></script>
 <script src="credit.js?v=20260615z132"></script>
 <script src="earnings.js?v=20260615z136"></script>
@@ -9078,8 +9078,8 @@
 <script src="wrap.js?v=20260615z223"></script>
 <!-- z220: the data checks in Review - the Market Wrap's checks + the financial statements audit (data/review/open.json) -->
 <script src="datareview.js?v=20260615z220"></script>
-<!-- z217: UNITS - the pill top right: every valuation figure, the price chart and the statements in any asset of the books (gold, bitcoin, SPY, MSFT, a currency) · z224: the MASTER switch - every amount at ITS OWN day's price of the unit: the TA chart, statements, the bot, the portfolio, the account / GoodGlobe / bot equity charts -->
-<script src="numeraire.js?v=20260615z224"></script>
+<!-- z217: UNITS - the pill top right: every valuation figure, the price chart and the statements in any asset of the books (gold, bitcoin, SPY, MSFT, a currency) · z226: the MASTER switch - every amount at ITS OWN day's price of the unit: the TA chart, statements, the bot, the portfolio, the account / GoodGlobe / bot equity charts -->
+<script src="numeraire.js?v=20260615z226"></script>
 <!-- z217: the quant signal library on the Quant tab - the buy / sell signals, their 2006-2026 verdicts and what fired today (TRAPP2-ANALYTICS data/signals) -->
 <script src="signals.js?v=20260615z217"></script>
 </body>
