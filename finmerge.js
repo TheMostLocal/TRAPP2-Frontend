@@ -7,7 +7,8 @@
 //    1. the SEC statements as filed (TRAPP2-ANALYTICS data/fin/<T>.json - every line's XBRL concept or formula kept)
 //    2. the book's Yahoo file (TRAPP2..-4 data/financials/<T>.json) fills the fields the SEC rows lack and the
 //       periods they don't have (Yahoo dates a quarter at the month end: a row within 20 days is the same period;
-//       Yahoo in another currency than the SEC's USD fills nothing)
+//       z221: the SEC statements are in the company's reporting currency - TSM's IFRS in TWD - and Yahoo in another
+//       currency fills nothing; a period with no figures is dropped)
 //    3. your fixes from Review on top (XTRAPP finFixes - "stmt|date|field" -> {value} or {na})
 //  Each row keeps _src (field -> concept / 'derived: …' / 'yahoo' / 'fixed (XTRAPP)'), _chk (SEC vs Yahoo more than
 //  2 % apart) and _na (fields you marked not applicable). Plus ttm (four consecutive quarters) and latestBalance.
@@ -80,11 +81,13 @@
   function merge(yahoo, sec, fixes) {
     yahoo = empty(yahoo) ? null : yahoo; sec = empty(sec) ? null : sec; fixes = fixes || {};
     const yccy = String((yahoo || {}).financialCurrency || (yahoo || {}).currency || 'USD').toUpperCase();
-    const usdOk = !sec || yccy === 'USD';
+    // z221: the SEC statements are in the company's reporting currency (TSM: TWD) - Yahoo fills only in the same one
+    const sccy = String((sec || {}).financialCurrency || (sec || {}).currency || 'USD').toUpperCase();
+    const usdOk = !sec || yccy === sccy;
     const upd = [(sec || {}).updated || '', (yahoo || {}).updated || ''].sort().pop();
     const out = {
       ticker: (sec || yahoo || {}).ticker, source: sec && yahoo ? 'sec+yahoo' : sec ? 'sec' : yahoo ? 'yahoo' : null,
-      currency: sec ? 'USD' : (yahoo || {}).currency, financialCurrency: sec ? 'USD' : (yahoo || {}).financialCurrency,
+      currency: sec ? ((sec || {}).currency || 'USD') : (yahoo || {}).currency, financialCurrency: sec ? sccy : (yahoo || {}).financialCurrency,
       updated: upd || null, unclassified: !!(sec || {}).unclassified,
     };
     const secDates = {};
@@ -96,7 +99,7 @@
     for (const [stmt, suf] of STMTS) {
       const key = stmt + suf;
       const S = byDateDesc((sec || {})[key]);
-      const Y = (usdOk || !S.length) ? byDateDesc((yahoo || {})[key]) : [];
+      const Y = usdOk ? byDateDesc((yahoo || {})[key]) : [];             // one currency per company (z221)
       let rows = []; const used = new Set();
       for (const s of S) {
         const r = clone(s);
@@ -136,6 +139,8 @@
         rows.push(r);
         have.add(r.date);
       });
+      // z221: a period with no figures isn't a period (Yahoo's fifth annual column is often all blank)
+      rows = rows.filter(r => Object.entries(r).some(([k, v]) => !META.has(k) && num(v)));
       rows = byDateDesc(rows).slice(0, CAP[suf]);
       for (const r of rows) {
         for (const [f, fx] of Object.entries(fixes)) {
@@ -172,6 +177,7 @@
     if (!r) return '—';
     if (/^Q[1-4]$/.test(r.period || '') && r.calendarYear) return `${r.period} FY${r.calendarYear}`;
     if (r.period === 'FY' && r.calendarYear) return `FY${r.calendarYear}`;
+    if (!r.period && r.calendarYear) return `FY${r.calendarYear}`;        // a book's annual row (its quarters carry 'Q3 2026')
     const t = day(r._ydate || r.date);
     if (t == null) return r.date || '—';
     const x = new Date(t * 864e5);
