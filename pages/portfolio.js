@@ -23,11 +23,11 @@ function _ledgerCheckBannerHtml() {
   const rows = over.map(o => {
     const t = o.tx, proceeds = (t.proceeds != null) ? +t.proceeds : (+t.qty || 0) * (+t.price || 0) - (+t.fee || 0);
     return `<div style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-top:6px">
-      <span><strong>${escapeHtml(o.ticker)}</strong> — SELL ${t.qty} on ${d(t.ts)} @ ${fmt$(+t.price || 0)}, but the ledger held ${o.heldBefore} (over by ${o.excess}).</span>
-      <button class="btn btn-ghost" style="padding:4px 10px;font-size:10px" onclick="if(confirm('Void this SELL and reverse ${fmt$(proceeds)} from cash? The row stays in the ledger, marked VOID.')){voidTransaction('${t.id}','oversell: sold ${o.excess} more than the ledger held');}">Void sale · reverse ${fmt$(proceeds)}</button>
+      <span><strong>${escapeHtml(o.ticker)}</strong> — SELL ${t.qty} on ${d(t.ts)} @ ${fmt$(+t.price || 0, 2, t.ts)}, but the ledger held ${o.heldBefore} (over by ${o.excess}).</span>
+      <button class="btn btn-ghost" style="padding:4px 10px;font-size:10px" onclick="if(confirm('Void this SELL and reverse ${fmtUSD(proceeds)} from cash? The row stays in the ledger, marked VOID.')){voidTransaction('${t.id}','oversell: sold ${o.excess} more than the ledger held');}">Void sale · reverse ${fmt$(proceeds)}</button>
     </div>`;
   }).join('');
-  const vrows = voided.map(t => `<div style="margin-top:4px;color:var(--ink-faint)"><s>${escapeHtml((t.type || '').toUpperCase())} ${escapeHtml(t.ticker || '')} ${t.qty} @ ${fmt$(+t.price || 0)} · ${d(t.ts)}</s> — VOID ${d(t.voidedAt)} (${escapeHtml(t.voidReason || '')}${t.cashReversed ? ', cash ' + fmt$(t.cashReversed) : ''})</div>`).join('');
+  const vrows = voided.map(t => `<div style="margin-top:4px;color:var(--ink-faint)"><s>${escapeHtml((t.type || '').toUpperCase())} ${escapeHtml(t.ticker || '')} ${t.qty} @ ${fmt$(+t.price || 0, 2, t.ts)} · ${d(t.ts)}</s> — VOID ${d(t.voidedAt)} (${escapeHtml(t.voidReason || '')}${t.cashReversed ? ', cash ' + fmt$(t.cashReversed) : ''})</div>`).join('');
   return `<div style="padding:10px 14px;background:var(--bg-elev);font-family:var(--mono);font-size:10.5px;color:var(--ink-dim);line-height:1.6;border-left:2px solid ${over.length ? 'var(--red)' : 'var(--ink-faint)'};margin-bottom:14px">
     <strong style="color:${over.length ? 'var(--red)' : 'var(--ink-dim)'}">LEDGER CHECK</strong>${over.length ? ` · ${over.length} sale${over.length > 1 ? 's exceed' : ' exceeds'} what the ledger held` : ''}${rows}${vrows ? `<div style="margin-top:8px">Voided rows (kept for audit, excluded from all totals):</div>${vrows}` : ''}
   </div>`;
@@ -60,7 +60,7 @@ function _cashReconHtml() {
     ${row('Stored cash', fmt$(r.stored))}
     ${row('Difference', signed(r.diff), ok ? '' : 'color:var(--red);font-weight:700')}
     ${r.adjusted ? row('Corrections already posted', signed(r.adjusted), 'color:var(--ink-faint)') : ''}
-    ${ok ? '' : `<div style="margin-top:6px"><button class="btn" style="padding:5px 12px;font-size:10px" onclick="if(confirm('Set cash to ${fmt$(r.expected)} and record a ${signed(r.expected - r.stored)} ADJUSTMENT row?')){postCashCorrection();}">Post correction → ${fmt$(r.expected)}</button>
+    ${ok ? '' : `<div style="margin-top:6px"><button class="btn" style="padding:5px 12px;font-size:10px" onclick="if(confirm('Set cash to ${fmtUSD(r.expected)} and record a ${signed(r.expected - r.stored)} ADJUSTMENT row?')){postCashCorrection();}">Post correction → ${fmt$(r.expected)}</button>
       <span style="color:var(--ink-faint);margin-left:8px">records an ADJUSTMENT row; nothing is deleted</span></div>`}
   </div>`;
 }
@@ -73,6 +73,42 @@ function updatePortfolioEntry(id, patch) {
   savePortfolio(arr);
 }
 
+// z227: UNITS (the master switch, numeraire.js) - a position's cost in the unit: each buy / short sale in the ledger at
+// ITS day's price of the unit, average cost through the sells / covers; a position older than the ledger (or one its
+// ledger rows don't add up to) at its added date and cost - the rule the account chart uses for such positions.
+// Fees on their days. null = no unit price on a needed day (the row shows '—').
+function _portUnitCost(e, txns, N) {
+  const mult = positionMultiplier(e), qty = +e.qty || 0, d10 = x => String(x || '').slice(0, 10);
+  const tic = String(e.ticker || '').toUpperCase();
+  const mine = (txns || []).filter(t => t && t.ts && /^(buy|sell|short|cover)$/.test(t.type) && +t.qty > 0 && +t.price > 0
+    && (t.entryId ? t.entryId === e.id : String(t.ticker || '').toUpperCase() === tic)).sort((a, b) => (a.ts < b.ts ? -1 : 1));
+  let sh = 0, costU = 0, feeUsd = 0, feesU = 0, ok = mine.length > 0;
+  for (const t of mine) {
+    const k = N.u(d10(t.ts));
+    if (k == null) { ok = false; break; }
+    const q = +t.qty;
+    if (t.type === 'buy' || t.type === 'short') { costU += q * +t.price * mult * k; sh += q; feeUsd += +t.fee || 0; feesU += (+t.fee || 0) * k; }
+    else if (sh > 0) { costU -= costU * Math.min(1, q / sh); sh = Math.max(0, sh - q); }
+  }
+  const feesE = parseFloat(e.fees) || 0, k0 = N.u(d10(e.addedAt));
+  if (ok && Math.abs(sh - qty) <= 1e-6 * Math.max(1, qty)) return { costU, feesU: Math.abs(feeUsd - feesE) < 0.01 ? feesU : (k0 != null ? feesE * k0 : null), ledger: true };
+  if (k0 == null) return null;
+  return { costU: qty * (+e.costBasis) * mult * k0, feesU: feesE * k0, ledger: false };
+}
+const _txIsOcc = tic => /^[A-Z]+\d{6}[CP]\d{8}$/.test(String(tic || '').toUpperCase());
+const _txMult = tx => (_txIsOcc(tx.ticker) || /^(buy|sell)-to-(open|close)$/.test(tx.type || '') ? 100 : 1);
+// z227: a closing trade (sell / cover / -to-close) in the unit: its proceeds on its day − its cost on its entry day,
+// and what the dollar record books beyond the prices (fees, carry) on its day. Long or short: the direction whose
+// price move reproduces the recorded P/L (the record has no side field). null: no entry day, or no unit price.
+function _txRplUnit(tx, N) {
+  if (!N || !tx || !/^(sell|cover|sell-to-close|buy-to-close)$/.test(tx.type || '') || tx.entryPrice == null || !tx.qty) return null;
+  const r = (tx.realizedPL != null && isFinite(tx.realizedPL)) ? +tx.realizedPL : (tx.price - tx.entryPrice) * tx.qty * _txMult(tx) - (tx.fee || 0);
+  const k1 = N.u(String(tx.ts || '').slice(0, 10)), k0 = N.u(String(tx.entryDate || '').slice(0, 10));
+  if (k1 == null || k0 == null) return null;
+  const m = _txMult(tx), mv = (tx.price - tx.entryPrice) * tx.qty * m, f = tx.fee || 0;
+  const dir = Math.abs(r - (-mv - f)) < Math.abs(r - (mv - f)) ? -1 : 1;
+  return dir * tx.qty * m * (tx.price * k1 - tx.entryPrice * k0) + (r - dir * mv) * k1;
+}
 function renderStockBookPortfolio(content) {
   const portfolio = loadPortfolio();
   const sbRows = state.stockbook?.rows || [];
@@ -180,6 +216,29 @@ function renderStockBookPortfolio(content) {
     if (e.position === 'Avoid')    avoidCount++;
   });
   const totalPLPct = totalCost > 0 ? totalPL / totalCost : null;
+  // z227: UNITS - cost, fees and P/L from converted parts (each lot on its day); market value, cash and equity are
+  // today's (fmt$ follows the switch at today's price of the unit)
+  const _N = (window.Numeraire && window.Numeraire.active && window.Numeraire.active()) ? window.Numeraire : null;
+  if (_N && !_N.loaded()) _N.ready().then(() => { if (document.getElementById('stockbook-content')) renderStockBook(); }).catch(() => {});
+  const NU = _N && _N.loaded() ? _N : null;
+  let UT = null;
+  if (NU) {
+    const txns = (typeof loadTransactions === 'function') ? loadTransactions() : [], kNow = NU.uNow();
+    UT = { cost: 0, pl: 0, fees: 0, shortProceeds: 0, missing: 0, fallback: 0 };
+    for (const e of enriched) {
+      if (!ACTIVE_POSITIONS.includes(e.position) || !e.qty || !e.costBasis) continue;
+      const c = _portUnitCost(e, txns, NU);
+      if (!c || c.feesU == null) { UT.missing++; e._u = null; continue; }
+      const mult = positionMultiplier(e), dir = e.position === 'Short' ? -1 : 1;
+      const valueU = e.qty * (e.livePrice || e.costBasis) * mult * kNow;
+      e._u = { costU: c.costU, avgU: c.costU / (e.qty * mult), plU: dir * (valueU - c.costU) - c.feesU, plPctU: c.costU > 0 ? dir * (valueU / c.costU - 1) : null, ledger: c.ledger };
+      if (!c.ledger) UT.fallback++;
+      UT.cost += c.costU; UT.pl += e._u.plU; UT.fees += c.feesU;
+      if (e.position === 'Short') UT.shortProceeds += c.costU;
+    }
+    UT.plPct = UT.cost > 0 ? UT.pl / UT.cost : null;
+  }
+  const _uf = v => NU.fmtU(v), _ufS = v => NU.fmtU(v, { sign: true });
 
   // Use the global fmt$ which adds commas under $1M and compact notation above.
   // Local fmtPct keeps direction prefix (used for P/L percentages).
@@ -265,8 +324,8 @@ function renderStockBookPortfolio(content) {
       ${activeCount > 0 ? `
       <div class="portfolio-stat">
         <div class="portfolio-stat-label">Cost Basis</div>
-        <div class="portfolio-stat-value">${fmt$(totalCost)}</div>
-        <div class="portfolio-stat-sub">across ${activeCount} active</div>
+        <div class="portfolio-stat-value">${UT ? (UT.missing ? '—' : _uf(UT.cost)) : fmt$(totalCost)}</div>
+        <div class="portfolio-stat-sub">across ${activeCount} active${UT ? ` · each lot at its day's ${escapeHtml(NU.short())}` : ''}</div>
       </div>
       <div class="portfolio-stat">
         <div class="portfolio-stat-label">Market Value</div>
@@ -275,14 +334,16 @@ function renderStockBookPortfolio(content) {
       </div>
       <div class="portfolio-stat">
         <div class="portfolio-stat-label">Unrealized P/L</div>
-        <div class="portfolio-stat-value" style="color:${totalPL >= 0 ? 'var(--pos)' : 'var(--neg)'}">${totalPL >= 0 ? '+' : ''}${fmt$(totalPL)}</div>
-        <div class="portfolio-stat-sub" style="color:${totalPL >= 0 ? 'var(--pos)' : 'var(--neg)'}">${totalPLPct != null ? (totalPLPct >= 0 ? '+' : '') + (totalPLPct * 100).toFixed(2) + '%' : ''}${totalFees > 0 ? ` · net of ${fmt$(totalFees)} fees` : ''}</div>
+        ${UT ? `<div class="portfolio-stat-value" style="color:${UT.pl >= 0 ? 'var(--pos)' : 'var(--neg)'}">${UT.missing ? '—' : _ufS(UT.pl)}</div>
+        <div class="portfolio-stat-sub" style="color:${UT.pl >= 0 ? 'var(--pos)' : 'var(--neg)'}">${UT.plPct != null && !UT.missing ? (UT.plPct >= 0 ? '+' : '') + (UT.plPct * 100).toFixed(2) + '%' : ''}${UT.fees > 0 ? ` · net of ${_uf(UT.fees)} fees` : ''} · in ${escapeHtml(NU.short())}: value today − cost on its days</div>`
+        : `<div class="portfolio-stat-value" style="color:${totalPL >= 0 ? 'var(--pos)' : 'var(--neg)'}">${totalPL >= 0 ? '+' : ''}${fmt$(totalPL)}</div>
+        <div class="portfolio-stat-sub" style="color:${totalPL >= 0 ? 'var(--pos)' : 'var(--neg)'}">${totalPLPct != null ? (totalPLPct >= 0 ? '+' : '') + (totalPLPct * 100).toFixed(2) + '%' : ''}${totalFees > 0 ? ` · net of ${fmt$(totalFees)} fees` : ''}</div>`}
       </div>
       ` : ''}
       <div class="portfolio-stat" style="border-left:3px solid var(--amber)">
         <div class="portfolio-stat-label">Cash Position</div>
         <div class="portfolio-stat-value" style="color:var(--amber)">${fmt$(cashPosition)}</div>
-        <div class="portfolio-stat-sub">${totalShortProceeds > 0 ? `incl. ${fmt$(totalShortProceeds)} short proceeds <span style="color:#a85a3a">(collateral · not free cash)</span>` : 'net of all transactions'}</div>
+        <div class="portfolio-stat-sub">${totalShortProceeds > 0 ? `incl. ${UT ? _uf(UT.shortProceeds) : fmt$(totalShortProceeds)} short proceeds <span style="color:#a85a3a">(collateral · not free cash)</span>` : 'net of all transactions'}</div>
       </div>
       ${totalShortLiability > 0 ? `
       <div class="portfolio-stat" style="border-left:3px solid #a85a3a" title="Current market value of all open short positions — what it would cost to buy back and close them now">
@@ -440,9 +501,9 @@ function renderStockBookPortfolio(content) {
         <td>${e.livePrice != null ? fmt$(e.livePrice) : '—'}</td>
         <td style="font-family:var(--mono);font-size:11px">${isPassive ? `<span style="color:${todayPct > 0 ? 'var(--pos)' : todayPct < 0 ? 'var(--neg)' : 'var(--ink-dim)'}">${fmtPct(todayPct)}</span>` : (e.qty != null ? e.qty : '—')}</td>
         <td style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);white-space:nowrap" title="${e.addedAt || ''}">${entryDateDisplay}</td>
-        <td style="font-family:var(--mono);font-size:11px">${e.costBasis != null && isActive ? fmt$(e.costBasis) : '—'}</td>
-        <td style="color:${e.plPct == null ? 'var(--ink-faint)' : e.plPct > 0 ? 'var(--pos)' : 'var(--neg)'};font-weight:${e.plPct != null ? '600' : '400'}">${fmtPct(e.plPct)}</td>
-        <td style="color:${e.plDollar == null ? 'var(--ink-faint)' : e.plDollar > 0 ? 'var(--pos)' : 'var(--neg)'};font-weight:${e.plDollar != null ? '600' : '400'}">${e.plDollar == null ? '—' : (e.plDollar >= 0 ? '+' : '') + fmt$(e.plDollar)}</td>
+        <td style="font-family:var(--mono);font-size:11px"${UT && e._u ? ` title="${escapeHtml(`${fmtUSD(e.costBasis)} a share, in ${NU.label()} on ${e._u.ledger ? 'each buy\'s day (the ledger)' : 'the day it was added'}`)}"` : ''}>${e.costBasis != null && isActive ? (UT ? (e._u ? _uf(e._u.avgU) : '—') : fmt$(e.costBasis)) : '—'}</td>
+        ${(() => { const pp = UT && isActive ? (e._u ? e._u.plPctU : null) : e.plPct; return `<td style="color:${pp == null ? 'var(--ink-faint)' : pp > 0 ? 'var(--pos)' : 'var(--neg)'};font-weight:${pp != null ? '600' : '400'}">${fmtPct(pp)}</td>`; })()}
+        ${(() => { const pd = UT && isActive ? (e._u && e.plDollar != null ? e._u.plU : null) : e.plDollar; return `<td style="color:${pd == null ? 'var(--ink-faint)' : pd > 0 ? 'var(--pos)' : 'var(--neg)'};font-weight:${pd != null ? '600' : '400'}">${pd == null ? '—' : UT ? _ufS(pd) : (pd >= 0 ? '+' : '') + fmt$(pd)}</td>`; })()}
         <td>
           <button class="sb-icon-btn portfolio-notes-btn" data-id="${e.id}" title="${noteCount === 0 ? 'No notes' : `${noteCount} note${noteCount === 1 ? '' : 's'}\nLast: ${lastNote ? lastNote.text.slice(0, 100) : ''}`}">
             ${noteCount === 0 ? '+ Note' : `📝 ${noteCount}`}
@@ -1343,6 +1404,19 @@ function renderGoodGlobeIndexView(content, summary, subTabs) {
   // Per-member live return % since each was added (equal-weight index members).
   // Built once here so each row can show its contribution to the index.
   let _memberReturns = {};
+  // z227: UNITS - the members' P/L and since-added return in the unit (each trade / entry on its own day)
+  const _N = (window.Numeraire && window.Numeraire.active && window.Numeraire.active()) ? window.Numeraire : null;
+  if (_N && !_N.loaded()) _N.ready().then(() => { if (document.getElementById('stockbook-content')) renderStockBook(); }).catch(() => {});
+  const NU = _N && _N.loaded() ? _N : null;
+  const _ggTx = NU && typeof loadTransactions === 'function' ? loadTransactions() : [];
+  const _cumU = tk => {
+    if (!NU) return null;
+    const sells = _ggTx.filter(t => t && String(t.ticker || '').toUpperCase() === String(tk).toUpperCase() && /^(sell|cover|sell-to-close|buy-to-close)$/.test(t.type || ''));
+    if (!sells.length) return null;
+    let v = 0;
+    for (const t of sells) { const r = _txRplUnit(t, NU); if (r == null) return null; v += r; }
+    return v;
+  };
   try {
     const _perf = (typeof goodGlobeIndexPerformance === 'function') ? goodGlobeIndexPerformance(state.goodglobeView?.perfWindow || 'all') : null;
     if (_perf && Array.isArray(_perf.perMember)) {
@@ -1417,27 +1491,33 @@ function renderGoodGlobeIndexView(content, summary, subTabs) {
     const hasTradePL = e.realizedPL != null && e.tradeCount > 0;
     let plCell;
     if (hasTxPL) {
-      const v = cumPL.totalPL;
-      const plColor = v >= 0 ? 'var(--pos)' : 'var(--neg)';
-      plCell = `<span style="color:${plColor};font-weight:600">${v >= 0 ? '+' : ''}$${Math.abs(v) >= 1000 ? (v/1000).toFixed(1) + 'k' : v.toFixed(2)}</span>`
+      const vU = NU ? _cumU(e.ticker) : null, v = NU ? vU : cumPL.totalPL;
+      const plColor = (v || 0) >= 0 ? 'var(--pos)' : 'var(--neg)';
+      plCell = NU ? `<span style="color:${plColor};font-weight:600">${v == null ? '—' : NU.fmtU(v, { sign: true })}</span>`
+        : `<span style="color:${plColor};font-weight:600">${v >= 0 ? '+' : ''}$${Math.abs(v) >= 1000 ? (v/1000).toFixed(1) + 'k' : v.toFixed(2)}</span>`
         + (cumPL.pctOfCost != null ? ` <span style="color:${plColor};font-size:9px">(${cumPL.pctOfCost >= 0 ? '+' : ''}${cumPL.pctOfCost}%)</span>` : '')
         + `<br><span style="font-size:8px;color:var(--ink-faint)">${cumPL.trades} trade${cumPL.trades === 1 ? '' : 's'} cumulative${cumPL.winRate != null ? ` · ${Math.round(cumPL.winRate * 100)}% win` : ''}</span>`;
     } else if (hasTradePL) {
       const plColor = e.realizedPL >= 0 ? 'var(--pos)' : 'var(--neg)';
-      plCell = `<span style="color:${plColor};font-weight:600">${e.realizedPL >= 0 ? '+' : ''}$${Math.abs(e.realizedPL) >= 1000 ? (e.realizedPL/1000).toFixed(1) + 'k' : e.realizedPL.toFixed(2)}</span>`
+      plCell = NU ? `<span style="color:${plColor};font-weight:600" title="the index journal keeps no trade dates - dollars">${e.realizedPL >= 0 ? '+' : ''}${fmtUSD(e.realizedPL)} USD</span>`
+        : `<span style="color:${plColor};font-weight:600">${e.realizedPL >= 0 ? '+' : ''}$${Math.abs(e.realizedPL) >= 1000 ? (e.realizedPL/1000).toFixed(1) + 'k' : e.realizedPL.toFixed(2)}</span>`
         + `<br><span style="font-size:8px;color:var(--ink-faint)">${e.tradeCount} trade${e.tradeCount === 1 ? '' : 's'}${e.winRate != null ? ` · ${Math.round(e.winRate * 100)}% win` : ''}</span>`;
     } else {
       plCell = '<span style="color:var(--ink-faint)">—</span>';
     }
     // Live "% since added" — this member's contribution to the equal-weighted
     // index, measured from its entry price to the current price.
-    const mr = _memberReturns[e.ticker];
-    const sinceColor = !mr ? 'var(--ink-faint)' : mr.returnPct >= 0 ? 'var(--pos)' : 'var(--neg)';
+    let mr = _memberReturns[e.ticker];
+    if (mr && NU) {   // z227: since added, in the unit - the entry on its day, the price today
+      const k0 = mr.since ? NU.u(String(mr.since).slice(0, 10)) : null, kn = NU.uNow(), dir = mr.direction === 'short' ? -1 : 1;
+      mr = Object.assign({}, mr, k0 != null && kn > 0 && mr.entryPrice > 0 ? { returnPct: +((((mr.current * kn) / (mr.entryPrice * k0)) - 1) * 100 * dir).toFixed(2), _eU: mr.entryPrice * k0, _cU: mr.current * kn } : { returnPct: null });
+    }
+    const sinceColor = !mr || mr.returnPct == null ? 'var(--ink-faint)' : mr.returnPct >= 0 ? 'var(--pos)' : 'var(--neg)';
     const isShortRow = mr && mr.direction === 'short';
-    const sinceCell = mr
+    const sinceCell = mr && mr.returnPct != null
       ? `<span style="color:${sinceColor};font-weight:700">${mr.returnPct >= 0 ? '+' : ''}${mr.returnPct}%</span>`
         + (isShortRow ? `<span style="font-size:8px;color:#a85a3a;font-weight:700"> SHORT</span>` : '')
-        + `<br><span style="font-size:8px;color:var(--ink-faint)">$${mr.entryPrice} → $${mr.current}${isShortRow ? ' (inv)' : ''}</span>`
+        + `<br><span style="font-size:8px;color:var(--ink-faint)">${NU && mr._eU != null ? `${NU.fmtU(mr._eU)} → ${NU.fmtU(mr._cU)}` : `$${mr.entryPrice} → $${mr.current}`}${isShortRow ? ' (inv)' : ''}</span>`
       : '<span style="color:var(--ink-faint)">—</span>';
     return `
       <tr>
@@ -1508,7 +1588,7 @@ function renderGoodGlobeIndexView(content, summary, subTabs) {
           <div>
             <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">GoodGlobe Index · ${weightLabel} · ${perf.memberCount} member${perf.memberCount===1?'':'s'}</div>
             <div style="display:flex;align-items:baseline;gap:10px;margin-top:3px">
-              <span id="gg-price-readout" style="font-family:var(--mono);font-size:30px;font-weight:800;color:${c};line-height:1">$${perf.indexValue}</span>
+              <span id="gg-price-readout" style="font-family:var(--mono);font-size:30px;font-weight:800;color:${c};line-height:1">${NU ? NU.fmtU(+perf.indexValue * NU.uNow()) : '$' + perf.indexValue}</span>
               <span id="gg-pct-readout" style="font-family:var(--mono);font-size:14px;font-weight:700;color:${c}">${allTimePct >= 0 ? '+' : ''}${allTimePct}%</span>
             </div>
             <div id="gg-sub-readout" style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin-top:2px">since inception · hover to scrub</div>
@@ -1537,7 +1617,7 @@ function renderGoodGlobeIndexView(content, summary, subTabs) {
         const totalPL = traded.reduce((s, e) => s + (e.realizedPL || 0), 0);
         const totalTrades = traded.reduce((s, e) => s + (e.tradeCount || 0), 0);
         const c = totalPL >= 0 ? 'var(--pos)' : 'var(--neg)';
-        return ` · <strong style="color:${c}">${totalPL >= 0 ? '+' : ''}$${totalPL.toFixed(2)}</strong> realized across ${totalTrades} trade${totalTrades === 1 ? '' : 's'} on ${traded.length} ticker${traded.length === 1 ? '' : 's'}`;
+        return ` · <strong style="color:${c}">${totalPL >= 0 ? '+' : ''}${NU ? fmtUSD(totalPL) + ' USD' : '$' + totalPL.toFixed(2)}</strong> realized across ${totalTrades} trade${totalTrades === 1 ? '' : 's'} on ${traded.length} ticker${traded.length === 1 ? '' : 's'}`;
       })()}</div>
       <div style="color:var(--ink-faint);font-family:var(--mono);font-size:10px">Auto-recorded whenever you add a position · trade P/L (incl. shorts + options ×100) tracked on close · Manual import only adds to this list (no portfolio impact)</div>
     </div>
@@ -1826,13 +1906,52 @@ function renderTransactionsLedger(content, summary, subTabs) {
     return pl;
   };
 
+  // z227: UNITS - every row at ITS day's price of the unit (numeraire.js): price, fee and cash flow on the trade's day;
+  // a sell's P/L = what it sold for in units − what it cost in units on its entry day; an open trade's paper P/L =
+  // its value today in units − its cost in units on its day. The totals add the converted rows.
+  const _N = (window.Numeraire && window.Numeraire.active && window.Numeraire.active()) ? window.Numeraire : null;
+  if (_N && !_N.loaded()) _N.ready().then(() => { if (document.getElementById('stockbook-content')) renderStockBook(); }).catch(() => {});
+  const NU = _N && _N.loaded() ? _N : null;
+  const d10 = x => String(x || '').slice(0, 10);
+  const uAt = d => (NU && d ? NU.u(d10(d)) : null);
+  const cashFlowOf = tx => tx.type === 'buy' ? -((tx.cost) || (tx.qty * tx.price + (tx.fee || 0)))
+    : tx.type === 'short' ? tx.qty * tx.price - (tx.fee || 0)
+    : tx.type === 'sell' ? (tx.proceeds || (tx.qty * tx.price - (tx.fee || 0)))
+    : (tx.type === 'deposit' || tx.type === 'withdrawal' || tx.type === 'adjustment') ? (+tx.amount || 0) : 0;
+  const rplUsd = tx => (tx.realizedPL != null && isFinite(tx.realizedPL)) ? tx.realizedPL : (tx.type === 'sell' && tx.entryPrice != null && tx.qty ? (tx.price - tx.entryPrice) * tx.qty * txMultiplier(tx) - (tx.fee || 0) : null);
+  // a sell in units: proceeds on the sell day − cost on the entry day; what the dollar record books beyond the prices
+  // (fees, carry) on the sell day. null: no entry day on the record, or no unit price on a needed day.
+  const rplUnit = tx => (tx.type === 'sell' ? _txRplUnit(tx, NU) : null);
+  const uplUnit = tx => {
+    const u = txUnrealizedPL(tx);
+    if (!NU || u == null) return null;
+    const k0 = uAt(tx.ts), kn = NU.uNow(), live = sbPriceFor(tx.ticker);
+    if (k0 == null || !(kn > 0)) return null;
+    const isShort = tx.type === 'short' || tx.type === 'sell-to-open', dir = isShort ? -1 : 1, m = txMultiplier(tx);
+    const px = dir * (live - tx.price) * tx.qty * m;
+    return dir * tx.qty * m * (live * kn - tx.price * k0) + (u - px) * k0;   // fees / carry on the trade's day
+  };
+  const _uf = v => NU.fmtU(v), _ufS = v => NU.fmtU(v, { sign: true });
+
   // Sum unrealized P/L across all open trades for the summary stat
   let totalUnrealizedPL = 0;
   let openTradeCount = 0;
   for (const tx of transactions) {
-    const u = txUnrealizedPL(tx);
+    const u = NU ? uplUnit(tx) : txUnrealizedPL(tx);
     if (u != null) { totalUnrealizedPL += u; openTradeCount++; }
   }
+  // z227: the summary's totals in the unit - each row on its day
+  const UL = NU ? (() => {
+    let flow = 0, realized = 0, fees = 0, shortProc = 0, miss = 0;
+    for (const tx of transactions) {
+      const k = uAt(tx.ts);
+      if (k == null) { miss++; continue; }
+      flow += cashFlowOf(tx) * k; fees += (tx.fee || 0) * k;
+      if (tx.type === 'short') shortProc += tx.qty * tx.price * k;
+      if (tx.type === 'sell') { const r = rplUnit(tx); if (r != null) realized += r; else if (rplUsd(tx) != null) miss++; }
+    }
+    return { flow, realized, fees, shortProc, miss };
+  })() : null;
 
   // Each row is now a "receipt" — for sells, it shows the full ledger with notes.
   // BUYs and SHORTs are compact; SELLs expand to show entry, sell, and notes.
@@ -1850,7 +1969,8 @@ function renderTransactionsLedger(content, summary, subTabs) {
     else if (tx.type === 'sell')  cashFlow = tx.proceeds || (tx.qty * tx.price - (tx.fee || 0));
     else if (tx.type === 'deposit' || tx.type === 'withdrawal' || tx.type === 'adjustment') cashFlow = +tx.amount || 0;
     const cashColor = cashFlow >= 0 ? 'var(--pos)' : 'var(--neg)';
-    const _rpl = (tx.realizedPL != null && isFinite(tx.realizedPL)) ? tx.realizedPL : (tx.type === 'sell' && tx.entryPrice != null && tx.qty ? (tx.price - tx.entryPrice) * tx.qty * txMultiplier(tx) - (tx.fee || 0) : null);
+    const _rpl = NU ? rplUnit(tx) : (tx.realizedPL != null && isFinite(tx.realizedPL)) ? tx.realizedPL : (tx.type === 'sell' && tx.entryPrice != null && tx.qty ? (tx.price - tx.entryPrice) * tx.qty * txMultiplier(tx) - (tx.fee || 0) : null);
+    if (NU) { const k = uAt(tx.ts); cashFlow = k != null ? cashFlow * k : null; }
     const showPL = tx.type === 'sell' && _rpl != null;
     const plColor = (_rpl || 0) >= 0 ? 'var(--pos)' : 'var(--neg)';
     const plPct = tx.realizedPLPct != null ? tx.realizedPLPct
@@ -1859,7 +1979,7 @@ function renderTransactionsLedger(content, summary, subTabs) {
     // Unrealized P/L for OPEN entry-side transactions (paper P/L if you marked
     // to market right now). Skipped for sells/covers (those have realized P/L
     // already), and skipped if no live price is available.
-    const unrealizedPL = txUnrealizedPL(tx);
+    const unrealizedPL = NU ? uplUnit(tx) : txUnrealizedPL(tx);
     const showUPL = unrealizedPL != null;
     const uplColor = (unrealizedPL || 0) >= 0 ? 'var(--pos)' : 'var(--neg)';
 
@@ -1871,7 +1991,7 @@ function renderTransactionsLedger(content, summary, subTabs) {
         ? `<div style="margin-top:10px"><div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase;margin-bottom:4px">Position notes</div>${notesArr.map(n => `
           <div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);padding:4px 0;border-bottom:1px dashed var(--rule)">
             <span style="color:var(--ink-faint)">${(n.ts || '').slice(0, 10)}</span>
-            ${n.priceAtNote != null ? ` <span style="color:var(--ink-faint)">@ ${fmt$(n.priceAtNote)}</span>` : ''}
+            ${n.priceAtNote != null ? ` <span style="color:var(--ink-faint)">@ ${fmt$(n.priceAtNote, 2, n.ts)}</span>` : ''}
             <span style="margin-left:6px">${escapeHtml(n.text || '')}</span>
           </div>`).join('')}</div>`
         : '';
@@ -1880,9 +2000,9 @@ function renderTransactionsLedger(content, summary, subTabs) {
           <td colspan="10" style="padding:0;background:var(--bg-elev);border-bottom:2px solid var(--rule)">
             <div style="padding:14px 18px;font-family:var(--mono);font-size:11px;line-height:1.7">
               <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:14px;margin-bottom:10px">
-                <div><span style="color:var(--ink-faint);font-size:9px;letter-spacing:0.08em">COST BASIS</span><br><strong style="color:var(--ink)">${fmt$(tx.entryPrice)}</strong></div>
-                <div><span style="color:var(--ink-faint);font-size:9px;letter-spacing:0.08em">SELL PRICE</span><br><strong style="color:var(--ink)">${fmt$(tx.price)}</strong></div>
-                <div><span style="color:var(--ink-faint);font-size:9px;letter-spacing:0.08em">PROFIT / LOSS</span><br><strong style="color:${plColor}">${(_rpl || 0) >= 0 ? '+' : ''}${fmt$(_rpl || 0)}${plPct != null ? ` (${plPct >= 0 ? '+' : ''}${plPct.toFixed(2)}%)` : ''}</strong></div>
+                <div><span style="color:var(--ink-faint);font-size:9px;letter-spacing:0.08em">COST BASIS</span><br><strong style="color:var(--ink)">${fmt$(tx.entryPrice, 2, tx.entryDate)}</strong></div>
+                <div><span style="color:var(--ink-faint);font-size:9px;letter-spacing:0.08em">SELL PRICE</span><br><strong style="color:var(--ink)">${fmt$(tx.price, 2, tx.ts)}</strong></div>
+                <div><span style="color:var(--ink-faint);font-size:9px;letter-spacing:0.08em">PROFIT / LOSS</span><br><strong style="color:${plColor}">${NU ? (_rpl == null ? '—' : _ufS(_rpl)) : ((_rpl || 0) >= 0 ? '+' : '') + fmt$(_rpl || 0)}${plPct != null && !NU ? ` (${plPct >= 0 ? '+' : ''}${plPct.toFixed(2)}%)` : ''}</strong></div>
                 <div><span style="color:var(--ink-faint);font-size:9px;letter-spacing:0.08em">DATE PURCHASED</span><br><strong style="color:var(--ink-dim)">${tx.entryDate?.slice(0, 10) || '—'}</strong></div>
                 <div><span style="color:var(--ink-faint);font-size:9px;letter-spacing:0.08em">DATE SOLD</span><br><strong style="color:var(--ink-dim)">${(tx.soldDate || tx.ts).slice(0, 10)}</strong></div>
               </div>
@@ -1900,12 +2020,12 @@ function renderTransactionsLedger(content, summary, subTabs) {
         <td><span style="display:inline-block;padding:2px 8px;border-radius:2px;font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:0.1em;color:${typeColor};background:${typeBg}">${tx.type.toUpperCase()}</span></td>
         <td class="sb-tic">${tx.ticker}</td>
         <td style="font-family:var(--mono);font-size:11px">${tx.qty}</td>
-        <td style="font-family:var(--mono);font-size:11px">${fmt$(tx.price || 0)}</td>
-        <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${tx.fee ? fmt$(tx.fee) : '—'}</td>
-        <td style="font-family:var(--mono);font-size:11px;color:${cashColor};font-weight:600">${cashFlow >= 0 ? '+' : ''}${fmt$(cashFlow)}</td>
-        <td style="font-family:var(--mono);font-size:11px;color:${showPL ? plColor : 'var(--ink-faint)'};font-weight:${showPL ? '600' : '400'}">${showPL ? ((_rpl || 0) >= 0 ? '+' : '') + fmt$(_rpl || 0) : '—'}</td>
-        <td style="font-family:var(--mono);font-size:11px;color:${showUPL ? uplColor : 'var(--ink-faint)'};font-weight:${showUPL ? '600' : '400'}" title="${showUPL ? `Mark-to-market vs entry @ ${fmt$(tx.price)} · live ${fmt$(sbPriceFor(tx.ticker))}${txMultiplier(tx) > 1 ? ` · ${txMultiplier(tx)}× contract` : ''}` : 'No live price · or position already closed'}">${showUPL ? ((unrealizedPL || 0) >= 0 ? '+' : '') + fmt$(unrealizedPL) : '—'}</td>
-        <td style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">${tx.entryPrice != null && tx.type === 'sell' ? fmt$(tx.entryPrice) + ' @ ' + (tx.entryDate?.slice(0,10) || '—') : '—'}</td>
+        <td style="font-family:var(--mono);font-size:11px">${fmt$(tx.price || 0, 2, tx.ts)}</td>
+        <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${tx.fee ? fmt$(tx.fee, 2, tx.ts) : '—'}</td>
+        <td style="font-family:var(--mono);font-size:11px;color:${cashColor};font-weight:600">${cashFlow == null ? '—' : NU ? _ufS(cashFlow) : (cashFlow >= 0 ? '+' : '') + fmt$(cashFlow)}</td>
+        <td style="font-family:var(--mono);font-size:11px;color:${showPL ? plColor : 'var(--ink-faint)'};font-weight:${showPL ? '600' : '400'}">${showPL ? (NU ? _ufS(_rpl) : ((_rpl || 0) >= 0 ? '+' : '') + fmt$(_rpl || 0)) : '—'}</td>
+        <td style="font-family:var(--mono);font-size:11px;color:${showUPL ? uplColor : 'var(--ink-faint)'};font-weight:${showUPL ? '600' : '400'}" title="${showUPL ? `Mark-to-market vs entry @ ${fmt$(tx.price, 2, tx.ts)} · live ${fmt$(sbPriceFor(tx.ticker))}${txMultiplier(tx) > 1 ? ` · ${txMultiplier(tx)}× contract` : ''}` : 'No live price · or position already closed'}">${showUPL ? (NU ? _ufS(unrealizedPL) : ((unrealizedPL || 0) >= 0 ? '+' : '') + fmt$(unrealizedPL)) : '—'}</td>
+        <td style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">${tx.entryPrice != null && tx.type === 'sell' ? fmt$(tx.entryPrice, 2, tx.entryDate) + ' @ ' + (tx.entryDate?.slice(0,10) || '—') : '—'}</td>
       </tr>
       ${receiptDetail}
     `;
@@ -1923,25 +2043,25 @@ function renderTransactionsLedger(content, summary, subTabs) {
       </div>
       <div class="portfolio-stat" title="Sum of all cash deltas across every transaction. Shorts ADD to this number because broker credits proceeds — but those proceeds are pledged collateral, not free profit. Look at Realized P/L for actual gains.">
         <div class="portfolio-stat-label">Total Cash Flow</div>
-        <div class="portfolio-stat-value" style="color:${totalCashFlow >= 0 ? 'var(--pos)' : 'var(--neg)'}">${totalCashFlow >= 0 ? '+' : ''}${fmt$(totalCashFlow)}</div>
+        <div class="portfolio-stat-value" style="color:${totalCashFlow >= 0 ? 'var(--pos)' : 'var(--neg)'}">${UL ? _ufS(UL.flow) : (totalCashFlow >= 0 ? '+' : '') + fmt$(totalCashFlow)}</div>
         <div class="portfolio-stat-sub">net in/out across ${transactions.length} transaction${transactions.length === 1 ? '' : 's'}${(() => {
           const shortProceeds = transactions.filter(t => t.type === 'short').reduce((s, t) => s + (t.qty * t.price - (t.fee || 0)), 0);
-          return shortProceeds > 0 ? ` · <span style="color:#a85a3a">incl. ${fmt$(shortProceeds)} short collateral</span>` : '';
+          return shortProceeds > 0 ? ` · <span style="color:#a85a3a">incl. ${UL ? _uf(UL.shortProc) : fmt$(shortProceeds)} short collateral</span>` : '';
         })()}</div>
       </div>
       <div class="portfolio-stat">
         <div class="portfolio-stat-label">Realized P/L</div>
-        <div class="portfolio-stat-value" style="color:${totalRealizedPL >= 0 ? 'var(--pos)' : 'var(--neg)'}">${totalRealizedPL >= 0 ? '+' : ''}${fmt$(totalRealizedPL)}</div>
+        <div class="portfolio-stat-value" style="color:${totalRealizedPL >= 0 ? 'var(--pos)' : 'var(--neg)'}">${UL ? _ufS(UL.realized) : (totalRealizedPL >= 0 ? '+' : '') + fmt$(totalRealizedPL)}</div>
         <div class="portfolio-stat-sub" style="color:${totalRealizedPLPct >= 0 ? 'var(--pos)' : 'var(--neg)'}">${totalRealizedPLPct >= 0 ? '+' : ''}${totalRealizedPLPct.toFixed(2)}% on ${transactions.filter(t => t.type === 'sell').length} sell${transactions.filter(t => t.type === 'sell').length === 1 ? '' : 's'}</div>
       </div>
       <div class="portfolio-stat" title="Paper P/L if you marked every open position to market right now. Excludes already-closed trades.">
         <div class="portfolio-stat-label">Unrealized P/L</div>
-        <div class="portfolio-stat-value" style="color:${totalUnrealizedPL >= 0 ? 'var(--pos)' : 'var(--neg)'}">${openTradeCount === 0 ? '—' : (totalUnrealizedPL >= 0 ? '+' : '') + fmt$(totalUnrealizedPL)}</div>
+        <div class="portfolio-stat-value" style="color:${totalUnrealizedPL >= 0 ? 'var(--pos)' : 'var(--neg)'}">${openTradeCount === 0 ? '—' : NU ? _ufS(totalUnrealizedPL) : (totalUnrealizedPL >= 0 ? '+' : '') + fmt$(totalUnrealizedPL)}</div>
         <div class="portfolio-stat-sub">${openTradeCount === 0 ? 'no open trades' : `mark-to-market across ${openTradeCount} open ${openTradeCount === 1 ? 'trade' : 'trades'}`}</div>
       </div>
       <div class="portfolio-stat">
         <div class="portfolio-stat-label">Total Broker Fees</div>
-        <div class="portfolio-stat-value" style="color:var(--ink-dim)">${fmt$(totalFees)}</div>
+        <div class="portfolio-stat-value" style="color:var(--ink-dim)">${UL ? _uf(UL.fees) : fmt$(totalFees)}</div>
       </div>
     </div>
     <div style="padding:10px 14px;background:var(--bg-elev);font-family:var(--mono);font-size:10px;color:var(--ink-faint);line-height:1.7;border-left:2px solid var(--amber);margin-bottom:14px">
@@ -1999,7 +2119,7 @@ function renderTransactionsLedger(content, summary, subTabs) {
         const v = parseFloat(setMatch[1].replace(/[,$\s]/g, ''));
         if (!isFinite(v)) { appAlert('Not a valid number'); return; }
         setCashPosition(v);
-        flashStatus(`Cash reconciled to ${fmt$(v)} (no deposit logged)`, 'success');
+        flashStatus(`Cash reconciled to ${fmtUSD(v)} (no deposit logged)`, 'success');
         renderStockBookPortfolio(content);
         return;
       }
@@ -2039,7 +2159,7 @@ function openSellModal(entryId) {
           <button class="modal-close" onclick="document.getElementById('portfolio-sell-modal').remove()">×</button>
         </div>
         <div class="modal-section" style="padding:10px 14px;background:var(--bg-elev);font-family:var(--mono);font-size:10px;color:var(--ink-faint);line-height:1.7;border-left:2px solid var(--amber)">
-          Entry: <strong style="color:var(--ink-dim)">${maxQty} @ ${fmt$(entry.costBasis)}</strong> on <strong style="color:var(--ink-dim)">${entry.addedAt?.slice(0,10) || '—'}</strong>
+          Entry: <strong style="color:var(--ink-dim)">${maxQty} @ ${fmt$(entry.costBasis, 2, entry.addedAt)}</strong> on <strong style="color:var(--ink-dim)">${entry.addedAt?.slice(0,10) || '—'}</strong>
         </div>
         <div class="modal-section">
           <div class="modal-label">Sell Quantity</div>
@@ -2078,7 +2198,12 @@ function openSellModal(entryId) {
     const proceeds = qty * price - fee;
     const grossPL = (price - (entry.costBasis || 0)) * qty - fee;
     const plPct = entry.costBasis ? ((price - entry.costBasis) / entry.costBasis) * 100 : 0;
-    const plColor = grossPL >= 0 ? 'var(--pos)' : 'var(--neg)';
+    // z227: UNITS - the sale today in the unit, the cost on the day the position was added
+    const _N = (window.Numeraire && window.Numeraire.active && window.Numeraire.active() && window.Numeraire.loaded()) ? window.Numeraire : null;
+    const _k0 = _N ? _N.u(String(entry.addedAt || '').slice(0, 10)) : null, _kn = _N ? _N.uNow() : null;
+    const _plU = _N && _k0 != null ? qty * (price * _kn - (entry.costBasis || 0) * _k0) - fee * _kn : null;
+    const _pctU = _N && _k0 != null && entry.costBasis ? ((price * _kn) / (entry.costBasis * _k0) - 1) * 100 : null;
+    const plColor = (_N ? (_plU || 0) : grossPL) >= 0 ? 'var(--pos)' : 'var(--neg)';
     document.getElementById('sell-preview').innerHTML = `
       <div>Gross proceeds: <strong>${fmt$(qty * price)}</strong></div>
       <div>Less broker fee: −${fmt$(fee)}</div>
@@ -2086,8 +2211,8 @@ function openSellModal(entryId) {
         Net to cash: <strong style="color:var(--amber)">${fmt$(proceeds)}</strong>
       </div>
       <div style="margin-top:6px;color:${plColor}">
-        Realized P/L: <strong>${grossPL >= 0 ? '+' : ''}${fmt$(grossPL)}</strong>
-        (${plPct >= 0 ? '+' : ''}${plPct.toFixed(2)}%)
+        Realized P/L: <strong>${_N ? (_plU == null ? '—' : _N.fmtU(_plU, { sign: true })) : (grossPL >= 0 ? '+' : '') + fmt$(grossPL)}</strong>
+        (${_N ? (_pctU == null ? '—' : (_pctU >= 0 ? '+' : '') + _pctU.toFixed(2) + '%') : (plPct >= 0 ? '+' : '') + plPct.toFixed(2) + '%'})${_N ? ` <span style="color:var(--ink-faint)">in ${escapeHtml(_N.short())} · you enter dollars; ${fmtUSD(grossPL)} USD</span>` : ''}
       </div>
     `;
   };
@@ -2145,7 +2270,7 @@ function openSellModal(entryId) {
     const noteText = (document.getElementById('sell-note')?.value || '').trim();
     const soldAt = new Date().toISOString();
     const todayStr = soldAt.slice(0, 10);
-    const autoNote = `Sold ${qty} @ ${fmt$(price)} on ${todayStr}${noteText ? ` · ${noteText}` : ''}`;
+    const autoNote = `Sold ${qty} @ ${fmtUSD(price)} on ${todayStr}${noteText ? ` · ${noteText}` : ''}`;   // z227: saved text - dollars
     const existing = findPortfolioEntry(entry.id);
     if (existing) {
       const updatedNotes = [
@@ -2182,7 +2307,7 @@ function openSellModal(entryId) {
     }
     const modal = document.getElementById('portfolio-sell-modal');
     if (modal) modal.remove();
-    flashStatus(`Sold ${qty} ${entry.ticker} @ ${fmt$(price)} · +${fmt$(proceeds)} to cash (fee ${fmt$(fee)})`, 'success');
+    flashStatus(`Sold ${qty} ${entry.ticker} @ ${fmtUSD(price)} · +${fmtUSD(proceeds)} to cash (fee ${fmtUSD(fee)})`, 'success');
     renderStockBook();
   }
 }
@@ -2200,7 +2325,7 @@ function openEditPositionModal(entryId) {
           <button class="modal-close" onclick="document.getElementById('portfolio-edit-modal').remove()">×</button>
         </div>
         <div class="modal-section" style="padding:10px 14px;background:var(--bg-elev);font-family:var(--mono);font-size:10px;color:var(--ink-faint);line-height:1.7;border-left:2px solid var(--rule)">
-          Entry price <strong style="color:var(--ink-dim)">${fmt$(e.costBasis)}</strong> and entry date <strong style="color:var(--ink-dim)">${e.addedAt ? new Date(e.addedAt).toISOString().slice(0, 10) : '—'}</strong> are locked. To change them, remove and re-add the position.
+          Entry price <strong style="color:var(--ink-dim)">${fmt$(e.costBasis, 2, e.addedAt)}</strong> and entry date <strong style="color:var(--ink-dim)">${e.addedAt ? new Date(e.addedAt).toISOString().slice(0, 10) : '—'}</strong> are locked. To change them, remove and re-add the position.
         </div>
         <div class="modal-section" style="opacity:${isActive ? 1 : 0.4}">
           <div class="modal-label">Quantity</div>

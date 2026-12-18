@@ -3,9 +3,36 @@
    (app.js keeps a stub for renderCompanyOverview, renderFinancials that loads this file, then calls the real function).
    Every function here is used only by this page (checked against app.js, every other script and index.html).
    ========================================================================== */
+// z227: the UNITS master switch on the Financials page (numeraire.js) - every amount at ITS OWN period's price of the
+// unit: a balance-sheet line at the unit's close on the period-end date; income, cash flow and EPS at the average of
+// (USD per 1 of the statement's currency x units per USD) over the period's sessions - a quarter ~91 days, a year 365,
+// a TTM the 365 days to its end. Share counts and ratios don't change. While a render runs _FIN_UNIT is set, and the
+// values handed to formatLargeCurrency() are already in the unit.
+let _FIN_UNIT = null;
+function _finUnit(ccy) {
+  const N = window.Numeraire;
+  if (!N || typeof N.active !== 'function' || !N.active() || typeof N.stmtAt !== 'function') return null;
+  ccy = String(ccy || 'USD').toUpperCase();
+  const need = [];
+  if (!N.loaded()) need.push(N.ready());
+  if (!N.ccyReady(ccy)) need.push(N.ccyLoad(ccy));
+  if (need.length) {
+    Promise.all(need).then(() => { try { if (document.getElementById('financials-content')) renderFinancials(); } catch (e) {} }).catch(() => {});
+    return { pending: true, N, label: N.label() };
+  }
+  return { N, ccy, label: N.label(), short: N.short(), at: (date, kind, days) => N.stmtAt(ccy, date, kind, days) };
+}
+const _fmtMoneyU = v => (v == null ? null : _FIN_UNIT ? _FIN_UNIT.N.fmtU(v) : fmt$(v));
 function renderFinancials() {
   const el = document.getElementById('financials-content');
   if (!el || !state.financials.data) return;
+  const _d0 = state.financials.data;
+  const U = _finUnit(_d0._ccy || ((_d0.income || [])[0] || {}).reportedCurrency || 'USD');
+  if (U && U.pending) { el.innerHTML = `<div class="empty" style="padding:40px;text-align:center;color:var(--ink-dim)">Loading ${escapeHtml(U.label)} prices for the statements…</div>`; return; }
+  _FIN_UNIT = U;
+  try { _renderFinancialsBody(el); } finally { _FIN_UNIT = null; }
+}
+function _renderFinancialsBody(el) {
 
   const view = state.financials.view || 'overview';
   // Toggle the statement-picker control visibility based on view
@@ -16,19 +43,20 @@ function renderFinancials() {
     renderFinancialsOverview(el, state.financials.data, state.stock);
     return;
   }
+  const FU = _FIN_UNIT;
   // 'statements' view — original income/balance/cashflow tables
   const stmt = state.financials.statement;
   const data = state.financials.data;
   let rows, table;
   if (stmt === 'income') {
     rows = data.income;
-    table = renderIncomeStatement(rows);
+    table = rows && rows.length ? renderIncomeStatement(rows) : '';
   } else if (stmt === 'balance') {
     rows = data.balance;
-    table = renderBalanceSheet(rows);
+    table = rows && rows.length ? renderBalanceSheet(rows) : '';
   } else {
     rows = data.cashflow;
-    table = renderCashFlow(rows);
+    table = rows && rows.length ? renderCashFlow(rows) : '';
   }
   if (!rows || rows.length === 0) {
     el.innerHTML = `<div class="empty" style="padding:40px;text-align:center;color:var(--ink-dim)">No ${stmt} data available.</div>`;
@@ -42,7 +70,7 @@ function renderFinancials() {
   el.innerHTML = `
     ${table}
     <div class="financials-meta">
-      ${periodLabel} · ${rows.length} periods · Source: ${escapeHtml(srcText)}${String(data._ccy || 'USD').toUpperCase() !== 'USD' ? ` · <strong>amounts in ${escapeHtml(String(data._ccy).toUpperCase())}, as reported</strong>` : ''} · Hover a figure for its exact value and source${M ? ' · <span style="color:var(--data-amber)">ʸ</span> Yahoo fills · <span style="color:var(--pos)">✎</span> your fix · <span style="color:var(--neg)">≠</span> SEC and Yahoo differ >2%' : ''}
+      ${periodLabel} · ${rows.length} periods · Source: ${escapeHtml(srcText)}${FU ? ` · <strong>amounts in ${escapeHtml(FU.label)}</strong>${FU.ccy !== 'USD' ? ` (from ${escapeHtml(FU.ccy)} at each day's rate)` : ''}: ${stmt === 'balance' ? `each balance sheet at ${escapeHtml(FU.short)}'s close on its period-end date` : `each period at the average of 1 ÷ ${escapeHtml(FU.short)}'s price over its ${state.financials.period === 'annual' ? 'year' : 'quarter'}${stmt === 'cashflow' ? ' (cash at end of period: the close on that date)' : ''}`}; share counts unchanged; a period before ${escapeHtml(FU.short)}'s price history shows —` : String(data._ccy || 'USD').toUpperCase() !== 'USD' ? ` · <strong>amounts in ${escapeHtml(String(data._ccy).toUpperCase())}, as reported</strong>` : ''} · Hover a figure for its exact value and source${M ? ' · <span style="color:var(--data-amber)">ʸ</span> Yahoo fills · <span style="color:var(--pos)">✎</span> your fix · <span style="color:var(--neg)">≠</span> SEC and Yahoo differ >2%' : ''}
     </div>
   `;
 }
@@ -67,6 +95,13 @@ function computeFinancialRatios(income, balance, cashflow, currentPrice, marketC
   const K = finCcy === 'USD' ? 1 : (opts.finRate != null && isFinite(opts.finRate) && opts.finRate > 0 ? opts.finRate : null);
   const usd = v => (v == null || !isFinite(v) || K == null) ? null : v * K;
   const money = v => (K == null ? safe(v) : usd(v));          // USD when the rate is known, else the statements' own
+  // z227: UNITS - the displayed amounts at their own period's price of the unit (opts.unitAt: units per 1 of the statements'
+  // currency): a balance at its date, the period's flow over its length, a TTM over the 365 days to its end
+  const UA = typeof opts.unitAt === 'function' ? opts.unitAt : null, PD = Q ? 91 : 365;
+  const conv = (v, date, kind, days) => { v = safe(v); if (v == null) return null; if (!UA) return money(v); const k = date ? UA(date, kind, days) : null; return k != null ? v * k : null; };
+  const mS = (v, date) => conv(v, date, 'stock');
+  const mF = (v, date) => conv(v, date, 'flow', PD);
+  const mT = (v, date) => conv(v, date, 'flow', 365);
   const fcfOf = p => p.freeCashFlow ?? ((p.operatingCashFlow != null && isFinite(p.operatingCashFlow)) ? p.operatingCashFlow - Math.abs(p.capitalExpenditure || 0) : null);
   const ttm = (rows, fn) => {
     if (!Q) { const p = (rows || [])[0]; return p ? safe(fn(p)) : null; }
@@ -284,8 +319,9 @@ function computeFinancialRatios(income, balance, cashflow, currentPrice, marketC
     group: 'Cash Flow',
     formula: 'Operating Cash Flow − Capital Expenditures',
     description: 'Cash available after maintaining/growing the business. The lifeblood of a healthy company. In USD (converted from the reporting currency at the current rate).' + basisNote,
-    value: money(fcfT),
-    history: series(p => money(fcfOf(p))),
+    value: UA ? mT(fcfT, (cashflow[0] || {}).date) : money(fcfT),
+    gradeValue: money(fcfT),                                   // z227: graded in dollars whatever the display unit
+    history: series(p => (UA ? mF(fcfOf(p), p.date) : money(fcfOf(p)))),
     format: v => formatLargeCurrency(v),
     gradeFn: v => v == null ? null : v > 1e10 ? 'strong' : v > 1e9 ? 'good' : v > 0 ? 'neutral' : v > -1e9 ? 'weak' : 'poor',
   };
@@ -385,9 +421,10 @@ function computeFinancialRatios(income, balance, cashflow, currentPrice, marketC
     group: 'Per Share',
     formula: 'Net Income / Shares Outstanding',
     description: 'Earnings attributable to each share, in the reporting currency (' + finCcy + ').' + basisNote,
-    value: epsT,
-    history: series(p => p.eps),
-    format: v => v == null ? null : fmt$(v),
+    value: UA ? mT(epsT, ic.date) : epsT,
+    gradeValue: epsT,
+    history: series(p => (UA ? mF(p.eps, p.date) : p.eps)),
+    format: v => _fmtMoneyU(v),
     gradeFn: v => v == null ? null : v > 5 ? 'strong' : v > 2 ? 'good' : v > 0 ? 'neutral' : 'poor',
   };
   metrics.bps = {
@@ -395,9 +432,9 @@ function computeFinancialRatios(income, balance, cashflow, currentPrice, marketC
     group: 'Per Share',
     formula: 'Shareholders Equity / Shares Outstanding',
     description: 'Theoretical liquidation value per share. Compared to price for the P/B ratio.',
-    value: ratio(safe(bc.totalStockholdersEquity), safe(ic.weightedAverageShsOut)),
-    history: series(p => ratio(p.totalStockholdersEquity, p.weightedAverageShsOut)),
-    format: v => v == null ? null : fmt$(v),
+    value: UA ? mS(ratio(safe(bc.totalStockholdersEquity), safe(ic.weightedAverageShsOut)), bc.date) : ratio(safe(bc.totalStockholdersEquity), safe(ic.weightedAverageShsOut)),
+    history: series(p => (UA ? mS(ratio(p.totalStockholdersEquity, p.weightedAverageShsOut), p.date) : ratio(p.totalStockholdersEquity, p.weightedAverageShsOut))),
+    format: v => _fmtMoneyU(v),
     gradeFn: null,
   };
 
@@ -426,18 +463,18 @@ function computeFinancialRatios(income, balance, cashflow, currentPrice, marketC
       // quarterly view; growth is year over year (quarterly view: against the same quarter a year earlier, not the
       // previous quarter)
       // Balance sheet totals
-      totalAssets:           money(bc.totalAssets),
-      totalCurrentAssets:    money(bc.totalCurrentAssets),
-      totalLiabilities:      money(bc.totalLiabilities),
-      totalCurrentLiab:      money(bc.totalCurrentLiabilities),
-      totalEquity:           money(bc.totalStockholdersEquity),
-      cash:                  money(bc.cashAndCashEquivalents),
-      totalDebt:             money(bc.totalDebt),
+      totalAssets:           mS(bc.totalAssets, bc.date),
+      totalCurrentAssets:    mS(bc.totalCurrentAssets, bc.date),
+      totalLiabilities:      mS(bc.totalLiabilities, bc.date),
+      totalCurrentLiab:      mS(bc.totalCurrentLiabilities, bc.date),
+      totalEquity:           mS(bc.totalStockholdersEquity, bc.date),
+      cash:                  mS(bc.cashAndCashEquivalents, bc.date),
+      totalDebt:             mS(bc.totalDebt, bc.date),
       // Income statement totals
-      revenue:               money(ic.revenue),        // the period's (the income waterfall's base)
-      netIncome:             money(ic.netIncome),
-      revenueTTM:            money(Q ? revT : ic.revenue),
-      netIncomeTTM:          money(Q ? niT : ic.netIncome),
+      revenue:               mF(ic.revenue, ic.date),        // the period's (the income waterfall's base)
+      netIncome:             mF(ic.netIncome, ic.date),
+      revenueTTM:            Q ? mT(revT, ic.date) : mF(ic.revenue, ic.date),
+      netIncomeTTM:          Q ? mT(niT, ic.date) : mF(ic.netIncome, ic.date),
       freeCashFlow:          metrics.freeCashFlow.value,
       sharesOutstanding:     safe(ic.weightedAverageShsOut),
       revenueGrowth:         (() => { const b = income[Q ? 4 : 1]; return (b && b.revenue) ? ((ic.revenue - b.revenue) / Math.abs(b.revenue)) : null; })(),
@@ -447,41 +484,43 @@ function computeFinancialRatios(income, balance, cashflow, currentPrice, marketC
       // Each piece of revenue is consumed by COGS, opex, interest, taxes,
       // leaving net income as the residual. Components may be null if FMP
       // doesn't supply them; we'll filter nulls before charting.
-      costOfRevenue:         money(ic.costOfRevenue),
-      grossProfit:           money(ic.grossProfit),
-      operatingExpenses:     money(ic.operatingExpenses),
-      operatingIncome:       money(ic.operatingIncome),
-      researchAndDev:        money(ic.researchAndDevelopmentExpenses),
-      sellingGenAdmin:       money(ic.sellingGeneralAndAdministrativeExpenses),
-      interestExpense:       money(ic.interestExpense),
-      incomeTaxExpense:      money(ic.incomeTaxExpense),
-      ebitda:                money(ic.ebitda),
-      depreciation:          money(ic.depreciationAndAmortization),
+      costOfRevenue:         mF(ic.costOfRevenue, ic.date),
+      grossProfit:           mF(ic.grossProfit, ic.date),
+      operatingExpenses:     mF(ic.operatingExpenses, ic.date),
+      operatingIncome:       mF(ic.operatingIncome, ic.date),
+      researchAndDev:        mF(ic.researchAndDevelopmentExpenses, ic.date),
+      sellingGenAdmin:       mF(ic.sellingGeneralAndAdministrativeExpenses, ic.date),
+      interestExpense:       mF(ic.interestExpense, ic.date),
+      incomeTaxExpense:      mF(ic.incomeTaxExpense, ic.date),
+      ebitda:                mF(ic.ebitda, ic.date),
+      depreciation:          mF(ic.depreciationAndAmortization, ic.date),
 
       // === Balance sheet composition — for asset + liability pies ===
       // Asset side: cash / receivables / inventory / PP&E / intangibles + goodwill / other
-      receivables:           money(bc.netReceivables),
-      inventory:             money(bc.inventory),
-      ppe:                   money(bc.propertyPlantEquipmentNet),
-      goodwill:              money(bc.goodwill),
-      intangibles:           money(bc.intangibleAssets),
-      shortTermInvestments:  money(bc.shortTermInvestments),
-      longTermInvestments:   money(bc.longTermInvestments),
+      receivables:           mS(bc.netReceivables, bc.date),
+      inventory:             mS(bc.inventory, bc.date),
+      ppe:                   mS(bc.propertyPlantEquipmentNet, bc.date),
+      goodwill:              mS(bc.goodwill, bc.date),
+      intangibles:           mS(bc.intangibleAssets, bc.date),
+      shortTermInvestments:  mS(bc.shortTermInvestments, bc.date),
+      longTermInvestments:   mS(bc.longTermInvestments, bc.date),
       // Liability side: short-term debt / long-term debt / payables / accrued / deferred / other
-      shortTermDebt:         money(bc.shortTermDebt),
-      longTermDebt:          money(bc.longTermDebt),
-      accountsPayable:       money(bc.accountPayables),
-      deferredRevenue:       money(bc.deferredRevenue),
+      shortTermDebt:         mS(bc.shortTermDebt, bc.date),
+      longTermDebt:          mS(bc.longTermDebt, bc.date),
+      accountsPayable:       mS(bc.accountPayables, bc.date),
+      deferredRevenue:       mS(bc.deferredRevenue, bc.date),
     },
     asOf: ic.date || bc.date,
     periodCount: periods.length,
-    ccyNote: (finCcy !== 'USD' ? (K != null ? ` · amounts in USD (from ${finCcy} at the current rate)` : ` · amounts in ${finCcy} (no USD rate loaded - market-cap ratios left blank)`) : '')
-      + (Q ? ' · quarterly view: income & cash flow are the newest four quarters (TTM) where a ratio needs a year' : ''),
+    ccyNote: UA ? ` · amounts in ${(window.Numeraire && window.Numeraire.label()) || 'the unit'}: each balance sheet at the unit's close on its date, income & cash flow at the average of 1 ÷ its price over each period (TTM: the 365 days to its end)${Q ? ' · quarterly view: income & cash flow are the newest four quarters (TTM) where a ratio needs a year' : ''}`
+      : (finCcy !== 'USD' ? (K != null ? ` · amounts in USD (from ${finCcy} at the current rate)` : ` · amounts in ${finCcy} (no USD rate loaded - market-cap ratios left blank)`) : '')
+        + (Q ? ' · quarterly view: income & cash flow are the newest four quarters (TTM) where a ratio needs a year' : ''),
   };
 }
 
 function formatLargeCurrency(v) {
   if (v == null) return '—';
+  if (_FIN_UNIT && _FIN_UNIT.N) return _FIN_UNIT.N.fmtU(v);       // z227: the value is already in the unit
   const abs = Math.abs(v);
   const sign = v < 0 ? '-' : '';
   if (abs >= 1e12) return `${sign}$${(abs/1e12).toFixed(2)}T`;
@@ -521,7 +560,8 @@ function renderSparkline(data, gradeColor) {
 }
 
 function renderMetricCard(key, m) {
-  const grade = m.gradeFn ? gradeFromScore(m.gradeFn(m.value) === 'strong' ? 90 : m.gradeFn(m.value) === 'good' ? 70 : m.gradeFn(m.value) === 'neutral' ? 50 : m.gradeFn(m.value) === 'weak' ? 30 : m.gradeFn(m.value) === 'poor' ? 15 : null) : null;
+  const gv = m.gradeValue !== undefined ? m.gradeValue : m.value, g = m.gradeFn ? m.gradeFn(gv) : null;   // z227: dollar thresholds grade the dollar value
+  const grade = m.gradeFn ? gradeFromScore(g === 'strong' ? 90 : g === 'good' ? 70 : g === 'neutral' ? 50 : g === 'weak' ? 30 : g === 'poor' ? 15 : null) : null;
   const color = grade?.color || 'var(--ink)';
   const valueStr = m.value == null ? '—' : (m.format ? m.format(m.value) : String(m.value));
 
@@ -631,8 +671,11 @@ function renderFinancialsOverview(el, data, stock) {
   const _finCcy = String(data._ccy || ((data.income || [])[0] || {}).reportedCurrency || _row.financialCurrency || _row._finCurrency || 'USD').toUpperCase();
   const _finRate = _finCcy === 'USD' ? 1 : (typeof _fxRateToUSD === 'function' ? _fxRateToUSD(_finCcy) : null);
   const _vm = (typeof valuationMultiples === 'function') ? valuationMultiples(_row) : null;
+  // z227: UNITS - this page's currency may come from the row (an ADR): make sure ITS history is in before converting
+  const FU = _FIN_UNIT ? _finUnit(_finCcy) : null;
+  if (FU && FU.pending) { el.innerHTML = `<div class="empty" style="padding:40px;text-align:center;color:var(--ink-dim)">Loading ${escapeHtml(FU.label)} prices for the statements…</div>`; return; }
   const result = computeFinancialRatios(data.income, data.balance, data.cashflow, stock.price, stock.marketCap,
-    { quarterly: state.financials.period === 'quarter', finCcy: _finCcy, finRate: _finRate, multiples: _vm, rowPe: (+_row.pe > 0 ? +_row.pe : null) });
+    { quarterly: state.financials.period === 'quarter', finCcy: _finCcy, finRate: _finRate, multiples: _vm, rowPe: (+_row.pe > 0 ? +_row.pe : null), unitAt: FU ? FU.at : null });
   if (!result) {
     el.innerHTML = `<div class="empty" style="padding:40px;text-align:center;color:var(--ink-dim)">Insufficient statement data to compute ratios.</div>`;
     return;
@@ -642,7 +685,9 @@ function renderFinancialsOverview(el, data, stock) {
   // year) and the trailing twelve months to the newest quarter; the ratio cards below stay on the period you picked.
   // Before this the annual view showed the fiscal year's figures labelled "(TTM)" and the balance sheet of the year end.
   const M = data._merged || null, FM = window.FinMerge;
-  const conv = v => (v == null || !isFinite(v)) ? null : (_finCcy === 'USD' ? v : (_finRate ? v * _finRate : v));
+  const conv0 = v => (v == null || !isFinite(v)) ? null : (_finCcy === 'USD' ? v : (_finRate ? v * _finRate : v));
+  // z227: in UNITS a balance at the unit's close on its date, a TTM over the 365 days to its end
+  const conv = (v, date, kind) => { if (!FU) return conv0(v); if (v == null || !isFinite(v) || !date) return null; const k = FU.at(date, kind || 'stock', kind === 'flow' ? 365 : undefined); return k != null ? v * k : null; };
   const Q = state.financials.period === 'quarter';
   const cardSub = {}, cardSrc = {};
   const snap = Object.assign({}, topLine);     // the cards' own values: the pies and ratios below keep the period's figures
@@ -654,7 +699,7 @@ function renderFinancialsOverview(el, data, stock) {
         totalCurrentLiab: 'totalCurrentLiabilities', cash: 'cashAndCashEquivalents', totalDebt: 'totalDebt' };
       const when = `${FM ? FM.periodLabel(lb) : lb.period || ''} · ${FM ? FM.dlabel(lb.date) : lb.date}`;
       for (const [k, f] of Object.entries(map)) {
-        snap[k] = conv(lb[f]);
+        snap[k] = conv(lb[f], lb.date, 'stock');
         cardSub[k] = when;
         cardSrc[k] = (lb._na || {})[f] ? 'not applicable (your review): ' + lb._na[f] : (lb._src || {})[f] ? (FM ? FM.srcLabel(lb._src[f]) : lb._src[f]) : null;
       }
@@ -663,9 +708,9 @@ function renderFinancialsOverview(el, data, stock) {
     if (T && T.through) {
       ttmLabel = 'TTM';
       const fcf = T.freeCashFlow != null ? T.freeCashFlow : (T.operatingCashFlow != null && T.capitalExpenditure != null ? T.operatingCashFlow + T.capitalExpenditure : null);
-      if (T.revenue != null) snap.revenueTTM = conv(T.revenue);
-      if (T.netIncome != null) snap.netIncomeTTM = conv(T.netIncome);
-      if (fcf != null) snap.freeCashFlow = conv(fcf);
+      if (T.revenue != null) snap.revenueTTM = conv(T.revenue, T.through, 'flow');
+      if (T.netIncome != null) snap.netIncomeTTM = conv(T.netIncome, T.through, 'flow');
+      if (fcf != null) snap.freeCashFlow = conv(fcf, T.through, 'flow');
       const when = `4 quarters to ${FM ? FM.dlabel(T.through) : T.through}`;
       for (const k of ['revenueTTM', 'netIncomeTTM', 'freeCashFlow']) { cardSub[k] = when; cardSrc[k] = String(M.source || '').startsWith('sec') ? 'SEC filings: the sum of the four newest quarters (a 10-Q reports year-to-date - the quarter is derived)' : 'the sum of the four newest quarters'; }
     } else {
@@ -990,7 +1035,7 @@ function renderFinancialsOverview(el, data, stock) {
   `;
 }
 
-function renderStatementTable(rows, rowSpec) {
+function renderStatementTable(rows, rowSpec, kind) {
   // z220: the SEC's fiscal label (Q3 FY2027 / FY2026) with the period-end date under it - Yahoo's "Q3 2026" was a
   // calendar quarter printed with the year twice, and a fiscal year ending in January read as the next calendar year
   const FM = window.FinMerge;
@@ -1002,8 +1047,17 @@ function renderStatementTable(rows, rowSpec) {
   // Compact display + exact hover. Sub-thousand values (EPS, share counts in
   // billions are different beasts so use the magnitude check) get fixed decimals
   // with no thousands sep; thousands and above use grouping commas.
+  // z227: UNITS - each money cell at its period's price of the unit (a balance at the period-end close, a flow over the period)
+  const FU = _FIN_UNIT, NOT_MONEY = /shs|shares/i, STOCK_KEY = /^cashAtEndOfPeriod$/;
+  const pDays = state.financials.period === 'annual' ? 365 : 91;
+  const toU = (r, key, n) => {
+    if (!FU || n == null || !isFinite(n) || NOT_MONEY.test(key)) return n;
+    const k = FU.at(r.date, kind === 'stock' || STOCK_KEY.test(key) ? 'stock' : 'flow', pDays);
+    return k != null ? n * k : null;
+  };
   const fmt = (n) => {
     if (n == null || !isFinite(n)) return '<span style="color:var(--ink-faint)">—</span>';
+    if (FU) return `<span title="${n.toLocaleString(undefined, { maximumSignificantDigits: 8 })} ${escapeHtml(FU.label)}" style="cursor:help">${FU.N.fmtUnits(n)}</span>`;
     const abs = Math.abs(n);
     const exact = n.toLocaleString(undefined, { maximumFractionDigits: 2 });
     let display;
@@ -1019,10 +1073,12 @@ function renderStatementTable(rows, rowSpec) {
     if (key === '_section') return '';
     const na = (r._na || {})[key];
     if (na) return `<span title="${escapeHtml(na)}" style="color:var(--ink-faint);cursor:help">n/a</span>`;
-    const n = r[key];
-    if (n == null || !isFinite(n)) return fmt(n);
+    const n0 = r[key];
+    if (n0 == null || !isFinite(n0)) return fmt(n0);
+    const n = toU(r, key, n0);
+    if (n == null) return `<span title="no ${escapeHtml(FU ? FU.short : '')} price for this period - ${escapeHtml(n0.toLocaleString(undefined, { maximumFractionDigits: 2 }))} as filed" style="color:var(--ink-faint);cursor:help">—</span>`;
     const src = (r._src || {})[key], chk = (r._chk || {})[key];
-    const exact = n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+    const exact = FU && n !== n0 ? `${n.toLocaleString(undefined, { maximumSignificantDigits: 8 })} ${FU.label} (${n0.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${FU.ccy} as filed)` : n0.toLocaleString(undefined, { maximumFractionDigits: 2 });
     const tip = [exact, src && FM ? FM.srcLabel(src) : null, chk ? `Yahoo ${chk.yahoo.toLocaleString(undefined, { maximumFractionDigits: 2 })} (${chk.pct}% apart)` : null,
       r._ydate ? `Yahoo dated this period ${r._ydate}` : null].filter(Boolean).join(' · ');
     const mark = src === 'fixed (XTRAPP)' ? '<span style="color:var(--pos)">✎</span>' : src === 'yahoo' && r._src && Object.values(r._src).some(v => v !== 'yahoo') ? '<span style="color:var(--data-amber)">ʸ</span>' : '';
@@ -1066,7 +1122,7 @@ function renderIncomeStatement(rows) {
     { label: 'EPS (Diluted)', key: 'epsdiluted' },
     { label: 'EBITDA', key: 'ebitda' },
     { label: 'Weighted Avg Shares (Diluted)', key: 'weightedAverageShsOutDil' },
-  ]);
+  ], 'flow');
 }
 
 function renderBalanceSheet(rows) {
@@ -1095,7 +1151,7 @@ function renderBalanceSheet(rows) {
     { label: 'Common Stock', key: 'commonStock', indent: true },
     { label: 'Retained Earnings', key: 'retainedEarnings', indent: true },
     { label: 'Total Stockholders\' Equity', key: 'totalStockholdersEquity', subtotal: true },
-  ]);
+  ], 'stock');
 }
 
 function renderCashFlow(rows) {
@@ -1121,7 +1177,7 @@ function renderCashFlow(rows) {
     { label: 'Free Cash Flow', key: 'freeCashFlow', subtotal: true },
     { label: 'Net Change in Cash', key: 'netChangeInCash' },
     { label: 'Cash at End of Period', key: 'cashAtEndOfPeriod' },
-  ]);
+  ], 'flow');
 }
 
 async function renderCompanyHealthScore(s, wd) {

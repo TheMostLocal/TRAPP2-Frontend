@@ -18,15 +18,31 @@
 //    look-through       an S&P 500 fund (SPY, VOO, IVV, SPLG) in one of its members: shares of the member inside one
 //                       fund share = weight x fund price / member price (State Street's SPY holdings,
 //                       TRAPP2-ANALYTICS data/earnings/universe.json)
-//  Bot, portfolio and P&L stay in dollars (their past amounts would need each day's unit price, not today's).
 //  A unit's price older than ~1.5 sessions is flagged on the pill and under the price. Stores one preference
 //  (localStorage valuatio.units).
+//
+//  z227 - THE MASTER SWITCH (owner 12-18 1105 ET: "It needs to also consider the price of something like gold per
+//  ounce during the time of comparison, especially on a price chart but also financial data. If I'm looking at a price
+//  point 3 years ago it needs to consider gold from 3 years ago. Again it needs to apply to everything when switched.
+//  Consider this a master switch. Even the Bot trader should be in gold per ounce."). The rule, everywhere:
+//    an amount AT a moment   a price, a fill, a holding's value, cash, equity, a balance-sheet line - x units per USD
+//                            THAT day: the unit's close on or before it (today: its latest quote)  -> u(day)
+//    a flow OVER a period    revenue, EPS, a cash flow, a fee, a dividend year - x the average of 1 / price across the
+//                            period (a dollar earned on day t buys 1 / P(t) units that day)    -> uOver(start, end)
+//    a gain or a loss        from its converted parts: what it was worth when sold (or now) in units minus what it
+//                            cost in units when bought; deposits / withdrawals at their own days - NEVER the dollar
+//                            P&L over today's price (a trade can win in dollars and lose in gold)
+//    a ratio                 P/E, margins, RSI, %B, volume, shares - unit-free, unchanged
+//    inflation (I/A)         a dollar measure; in a unit it doesn't apply (the unit is the yardstick)
+//    saved text              notes, ledger memos - always USD (fmtUSD), whatever the switch says
+//  fmt$ (app.js) follows the switch app-wide: an amount with no date is 'now'; fmt$(v, dec, day) is that day.
+//  The bot and the portfolio keep running in dollars (orders, sizing, the learning) - only what you SEE switches.
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.Numeraire) return;
 
-  const VER = 'z217';
+  const VER = 'z227';
   const KEY = 'valuatio.units';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   // Futures: what one unit of the contract's PRICE is (USD per troy ounce, per barrel ...), so value / price = that unit
@@ -227,6 +243,127 @@
     return n >= 0.45 * perYear * days / 365 ? s / n : null;
   }
 
+  // ------------------------------------------------------------------ z227: the master switch ----
+  const etDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const dayOf = x => (x == null ? null : String(typeof x === 'number' ? new Date(x).toISOString() : x).slice(0, 10));
+  // units per USD NOW (the latest quote of the unit), or null
+  function uNow() { const n = st.d ? usdNow(st.d) : null; return n && n.v > 0 ? 1 / n.v : null; }
+  // units per USD for an amount AT a day: the unit's close on / before it (within 10 days); today or later = now.
+  // Before the unit's history starts (or while it loads): null - the caller shows '—', never a guess.
+  function uAt(day) {
+    if (!st.d) return 1;
+    day = dayOf(day);
+    if (!day || day >= etDay()) return uNow();
+    const v = perUsdAt(day, 'stock');
+    if (v != null) return v;
+    const ser = st.ser[st.d.code];
+    if (ser && ser.d.length && day >= ser.d[ser.d.length - 1]) return uNow();   // after the last close on file
+    return null;
+  }
+  // units per USD for a flow earned over (start, end]: the mean of 1 / price over the period's sessions
+  function uOver(start, end) {
+    if (!st.d) return 1;
+    end = dayOf(end); start = dayOf(start);
+    if (!end) return null;
+    const days = start ? Math.max(1, Math.round(dayDiff(end, start))) : 365;
+    return perUsdAt(end, 'flow', days);
+  }
+  const toU = (usd, day) => { if (!fin(usd)) return null; const k = uAt(day); return k != null ? usd * k : null; };
+  // a number already in units -> text: '0.0412 oz gold', '₿0.00213', '3.81 MSFT'; sign: '+' prints a plus
+  function fmtU(v, o) {
+    o = o || {};
+    const d = st.d;
+    if (!fin(v)) return '—';
+    if (!d) return (v < 0 ? '-' : o.sign && v > 0 ? '+' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const sg = v < 0 ? '−' : o.sign && v > 0 ? '+' : '';
+    return sg + d.symbol + fmtUnits(Math.abs(v), o.axis) + d.suffix;
+  }
+  // a USD amount at a day -> text in the unit (or '—' when the unit has no price that day)
+  const moneyAt = (usd, day, o) => { const v = toU(usd, day); return v == null ? '—' : fmtU(v, o); };
+  // a copy of a dated series with each value in units (points without a unit price that day are dropped).
+  // keys: date -> the day field ('t' / 'd' / 'date'), vals -> the money fields to convert (default ['v'])
+  function convSeries(points, date, vals) {
+    vals = vals || ['v'];
+    const out = [];
+    for (const p of points || []) {
+      if (!p) continue;
+      const k = uAt(p[date || 't']);
+      if (k == null) continue;
+      const q = Object.assign({}, p);
+      for (const f of vals) if (fin(q[f])) q[f] = q[f] * k;
+      out.push(q);
+    }
+    return out;
+  }
+  function ready() { return st.d ? loadSeries(st.d).then(() => true) : Promise.resolve(true); }
+  const loaded = () => !st.d || !!st.ser[st.d.code];
+  const serLen = () => { const s2 = st.d && st.ser[st.d.code]; return s2 ? s2.d.length : 0; };
+  // USD per 1 unit of a ticker's LISTING (its history's own numbers) on a day: 1 for a dollar listing; pence, a euro
+  // listing, a yen one at that day's FX close (no FX history at all: today's rate, as usdSeries does). Loads the FX
+  // history once: {ready: false, pending} until then.
+  const _lf = {};
+  function listingUsd(tk) {
+    tk = String(tk || '').toUpperCase();
+    const [ccy, k] = unitToUsd(listingUnit(tk, rowOf(tk)));
+    if (ccy === 'USD') return { ready: true, ccy, at: () => k };
+    const c = _lf[ccy];
+    if (c && c.done) return { ready: true, ccy, at: day => { const r = c.h ? rateOn(c.h, String(day).slice(0, 10)) : usdPerCcy(ccy); return r > 0 ? r * k : null; } };
+    if (!c) { const e = _lf[ccy] = { done: false, h: null }; e.p = fxDaily(ccy).then(h => { e.h = h && h.length ? h : null; e.done = true; }, () => { e.done = true; }); }
+    return { ready: false, ccy, pending: _lf[ccy].p };
+  }
+  // A REPORTING currency's FX history (a statement in EUR, TWD): Promise once loading, true when there's nothing to load
+  function ccyLoad(ccy) {
+    ccy = String(ccy || 'USD').toUpperCase();
+    if (ccy === 'USD') return Promise.resolve(true);
+    if (!_lf[ccy]) { const e = _lf[ccy] = { done: false, h: null }; e.p = fxDaily(ccy).then(h => { e.h = h && h.length ? h : null; e.done = true; }, () => { e.done = true; }); }
+    return _lf[ccy].done ? Promise.resolve(true) : _lf[ccy].p.then(() => true);
+  }
+  const ccyReady = ccy => { ccy = String(ccy || 'USD').toUpperCase(); return ccy === 'USD' || !!(_lf[ccy] && _lf[ccy].done); };
+  // Units per 1 of a statement's currency for a figure dated `date`:
+  //   kind 'stock' (a balance-sheet line)  the FX close that day x the unit's units-per-dollar that day
+  //   kind 'flow'  (revenue, EPS, a cash flow over `days` to `date`)  the mean, over the unit's sessions in the period,
+  //                of (USD per 1 of the currency that day x units per USD that day) - one rate per day, then averaged
+  // null when the unit (or the currency) has no price in the period: the caller shows '—', never a guess.
+  function stmtAt(ccy, date, kind, days) {
+    if (!st.d) return null;
+    ccy = String(ccy || 'USD').toUpperCase();
+    const day = dayOf(date);
+    if (!day) return null;
+    let fx = null;
+    if (ccy !== 'USD') {
+      const c = _lf[ccy];
+      if (!c || !c.done) return null;
+      fx = dd => { const r = c.h ? rateOn(c.h, dd) : usdPerCcy(ccy); return r > 0 ? r : null; };
+    }
+    if (kind !== 'flow') {
+      const u = uAt(day);
+      if (u == null) return null;
+      if (!fx) return u;
+      const r = fx(day);
+      return r != null ? u * r : null;
+    }
+    if (!fx) return perUsdAt(day, 'flow', days || 365);
+    const ser = st.ser[st.d.code];
+    if (!ser || !ser.d.length) return null;
+    days = days || 365;
+    const from = isoDay(Date.parse(day + 'T00:00:00Z') - days * 864e5);
+    let sum = 0, n = 0;
+    for (let i = idxOn(ser, day); i >= 0 && ser.d[i] > from; i--) { const r = fx(ser.d[i]); if (r == null) continue; sum += r / ser.u[i]; n++; }
+    const perYear = /-USD$/.test(st.d.code) ? 365 : 252;
+    return n >= 0.45 * perYear * days / 365 ? sum / n : null;
+  }
+  // the lens fmt$ uses when no valuation lens is set: today's price, plus .at(day) for dated amounts
+  let _lensNow = null;
+  function lensNow() {
+    const d = st.d; if (!d) return null;
+    const k = uNow();
+    if (k == null) return null;
+    if (!_lensNow || _lensNow.code !== d.code || _lensNow.factor !== k) _lensNow = { code: d.code, symbol: d.symbol, suffix: d.suffix, factor: k, numeraire: true, at: uAt };
+    return _lensNow;
+  }
+  const label = () => (st.d ? (st.d.kind === 'ccy' ? st.d.ccy : st.d.unit) : 'USD');
+  const short = () => (st.d ? (st.d.kind === 'ccy' ? st.d.ccy : st.d.short) : 'USD');
+
   // ------------------------------------------------------------------ the lens (valuation views) ----
   function lens(stock) {
     const d = st.d;
@@ -235,7 +372,7 @@
     if (/=X$/.test(tk)) return null;                 // an FX pair keeps its own quote
     const n = usdNow(d);
     if (!n) return null;
-    return { code: d.code, symbol: d.symbol, suffix: d.suffix, factor: 1 / n.v, numeraire: true };
+    return { code: d.code, symbol: d.symbol, suffix: d.suffix, factor: 1 / n.v, numeraire: true, at: uAt };
   }
 
   // ------------------------------------------------------------------ the price chart ----
@@ -291,7 +428,7 @@
     await loadSeries(d);
     const today = new Date().toISOString().slice(0, 10);
     const label = d.kind === 'ccy' ? d.ccy : d.unit;
-    const at = (date, kind) => perUsdAt(date, kind === 'flow' ? 'flow' : 'stock', 365);
+    const at = (date, kind, days) => perUsdAt(date, kind === 'flow' ? 'flow' : 'stock', days || 365);   // z227: days = the period's length
     const show = (v, date, kind) => {
       if (!fin(v)) return '—';
       const m = date ? at(date, kind) : perUsdAt(today, 'flow', 365);
@@ -348,7 +485,7 @@
     } else parts.push(`<span>no ${esc(d.tag)} price - amounts stay in USD</span>`);
     const stl = staleNote(d);
     if (stl) parts.push(`<span style="color:var(--amber)">${esc(stl)}</span>`);
-    parts.push(`<span style="color:var(--ink-faint)">valuation at today's ${esc(d.short)} price · chart day by day · Financials period by period · the model runs in USD</span>`);
+    parts.push(`<span style="color:var(--ink-faint)">master switch: every amount in ${esc(d.short)} at its own day's price - today's at today's, a chart point or a fill at its day's, a statement over its period · the model and the bot run in USD</span>`);
     el.innerHTML = parts.join('');
     if (n && px > 0) precise(tk, d, px / n.v);
     if (SP500_FUNDS[tk] && d.kind === 'asset') {
@@ -419,7 +556,16 @@
   }
 
   // ------------------------------------------------------------------ re-render on a change ----
+  function visible(id) { const e = $(id); return !!(e && e.offsetParent !== null); }
   function rerender() {
+    try { window.dispatchEvent(new CustomEvent('numeraire:change', { detail: { code: st.code } })); } catch (e) {}
+    // z227: the master switch - every view on screen that shows amounts redraws
+    const call = (name, ...a) => { try { const f = window[name]; if (typeof f === 'function') f(...a); } catch (e) { console.warn('[units] ' + name, e); } };
+    if (visible('ta-chart-svg')) call('taRenderChart');
+    if (visible('bets-body')) call('renderBetsTab');
+    if (visible('stockbook-content')) call('renderStockBook');                 // the Stock Book, its Portfolio and GoodGlobe sections
+    if (visible('financials-content')) call('renderFinancials');
+    if (visible('gg-hist-mount') && window.VChart && window.VChart.mountGoodGlobeChart) { try { window.VChart.mountGoodGlobeChart(); } catch (e) {} }
     try { const s = typeof state !== 'undefined' ? state.stock : null; if (s && typeof renderSummary === 'function') { renderSummary(s); if (typeof recalculate === 'function') recalculate(); } } catch (e) { console.warn('[units] summary', e); }
     try { if (typeof state !== 'undefined' && state.priceChart && state.priceChart.history && typeof renderPriceChart === 'function') renderPriceChart(); } catch (e) { console.warn('[units] chart', e); }
     try {
@@ -520,7 +666,7 @@
         <div class="u-cur"></div><div class="u-sub"></div>
         <input type="search" placeholder="Any asset in the books - ticker or name (gold, BTC, MSFT, EUR…)" autocomplete="off" spellcheck="false">
         <div class="u-chips"></div><div class="u-list"></div>
-        <div class="u-note">Converts the valuation views at today's price of the unit (so P/E, upside and every other ratio stay the same), the price chart day by day (each close over the unit's close that day), and Financials period by period (balance sheet at the period-end price; income and cash flow at the average of 1 ÷ price over the period). Bot, portfolio and P&amp;L stay in USD. Nothing is stored - it divides what the backend has.</div>`;
+        <div class="u-note"><b>A master switch</b> - every amount in the app in this unit, each at its own day's price: today's figures at today's price, every chart point at that day's price, a buy at its fill day's and a sale at its own, a balance sheet at its period end, income and cash flow over their period (the average of 1 ÷ price). Gains and losses come from those converted amounts - a trade can win in dollars and lose in gold. P/E and other ratios are unit-free; I/A (inflation) is a dollar measure and steps aside. The bot and your portfolio keep trading in USD - only what you see switches. Nothing is stored.</div>`;
       document.body.appendChild(p);
       p.querySelector('.u-x').addEventListener('click', closePop);
       p.querySelector('input').addEventListener('input', renderPop);
@@ -569,7 +715,10 @@
 
   window.Numeraire = {
     active, lens, chart, forStatements, set, fmtUnits, describe, usdNow: () => usdNow(), perUsdAt,
-    code: () => st.code, version: VER, _state: st
+    code: () => st.code, version: VER, _state: st,
+    // z227: the master switch
+    u: uAt, uNow, uOver, toU, fmtU, moneyAt, convSeries, ready, loaded, serLen, listingUsd, ccyLoad, ccyReady, stmtAt, lensNow, label, short,
+    unit: () => st.d
   };
 
   function init() {

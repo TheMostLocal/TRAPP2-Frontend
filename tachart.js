@@ -28,7 +28,7 @@
    ========================================================================== */
 (function () {
   'use strict';
-  const VER = 'z222';
+  const VER = 'z227';
   const $ = (s, r) => (r || document).querySelector(s);
   const RAW = () => { try { if (typeof GH_RAW !== 'undefined') return GH_RAW; } catch (e) {} return 'https://raw.githubusercontent.com/TheMostLocal'; };
   const BOOKS = ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-1'];
@@ -55,11 +55,23 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fin = v => v != null && isFinite(v);
   function num(v, d) { return Number(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
-  function usd(v, d) {
+  // z227: while a render runs with the UNITS switch on, UNIT holds the unit and usd() prints amounts in it (the values it
+  // is handed are already in the unit - see unitCtx); usdRaw() is always dollars (a ratio's '$1', the CPI text)
+  let UNIT = null;
+  function usdRaw(v, d) {
     if (!fin(v)) return '—';
     const a = Math.abs(v);
     if (d == null) d = a >= 1000 ? 0 : a >= 1 ? 2 : a >= 0.01 ? 3 : 4;
     return (v < 0 ? '−$' : '$') + num(a, d);
+  }
+  function uNum(a, axis) {
+    const N = window.Numeraire;
+    return N && N.fmtUnits ? N.fmtUnits(a, axis) : num(a, a >= 1 ? 2 : 4);
+  }
+  function usd(v, d) {
+    if (!fin(v)) return '—';
+    if (UNIT) return (v < 0 ? '−' : '') + UNIT.sym + uNum(Math.abs(v)) + UNIT.suf;
+    return usdRaw(v, d);
   }
   const pct = (v, d = 1) => !fin(v) ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + num(Math.abs(v), d) + '%';
   function vol(v) {
@@ -292,6 +304,52 @@
   }
   const rankIn = (sorted, v) => { if (!sorted.length || !fin(v)) return null; let lo = 0, hi = sorted.length; while (lo < hi) { const m = (lo + hi) >> 1; if (sorted[m] < v) lo = m + 1; else hi = m; } return Math.round(lo / sorted.length * 100); };
 
+  // ------------------------------------------------------------------ z227: UNITS (the master switch, numeraire.js)
+  // With the UNITS pill on, every price on this chart is in the unit ON ITS OWN DAY: a close (its listing currency -> USD at
+  // that day's FX rate) x the unit's units-per-dollar that day (the unit's last close on / before it). The indicators -
+  // moving averages, Bollinger, RSI, VWAP, the trend-template score - run on that unit series (a 50-day average of
+  // gold-priced closes, not a dollar average converted afterwards). P/E and volume don't change (a ratio, a share count).
+  // I/A steps aside (a dollar measure). Anchors (Fibonacci, trendline) stay stored in the listing's price, so switching
+  // back and forth never moves them.
+  function unitCtx(P) {
+    const N = window.Numeraire;
+    if (!N || typeof N.active !== 'function' || !N.active() || typeof N.u !== 'function' || typeof N.listingUsd !== 'function') return null;
+    const d = N.unit && N.unit(); if (!d) return null;
+    const lu = N.listingUsd(P.T), loaded = N.loaded() && lu.ready;
+    const pend = [];
+    if (!N.loaded()) pend.push(N.ready());
+    if (!lu.ready && lu.pending) pend.push(lu.pending);
+    const key = N.code() + '|' + N.serLen() + '|' + N.uNow() + '|' + (lu.ready ? 1 : 0);
+    let c = P.cache.unit;
+    if (!c || c.key !== key) {
+      const uk = new Array(P.n).fill(null), nat = new Array(P.n).fill(null), fill = new Array(P.n).fill(null);
+      let f0 = -1;
+      if (loaded) {
+        for (let k = 0; k < P.n; k++) {
+          const u = N.u(P.dates[k]), x = lu.at(P.dates[k]);
+          if (u != null && x != null && isFinite(u * x) && u * x > 0) { uk[k] = u * x; nat[k] = P.closes[k] * uk[k]; if (f0 < 0) f0 = k; }
+        }
+        // the run the indicators use: from the first priced day; a hole (no unit close for 10+ days) carries the last value
+        if (f0 >= 0) { let last = nat[f0]; for (let k = f0; k < P.n; k++) { if (nat[k] != null) last = nat[k]; fill[k] = last; } }
+      }
+      c = P.cache.unit = { key, uk, nat, fill, f0, ind: {} };
+    }
+    const sym = d.symbol || '', suf = d.suffix || '';
+    return Object.assign({ N, d, loaded, pend, sym, suf, label: N.label(), short: N.short(), lu }, c);
+  }
+  // an indicator on the unit series (padded with nulls before its first priced day)
+  function indU(P, U, key) {
+    if (U.ind[key]) return U.ind[key];
+    const f0 = U.f0, seg = f0 >= 0 ? U.fill.slice(f0) : [];
+    const pad = a => (f0 > 0 ? new Array(f0).fill(null).concat(a) : f0 < 0 ? new Array(P.n).fill(null) : a);
+    let v;
+    if (/^sma\d+$/.test(key)) v = pad(sma(seg, +key.slice(3)));
+    else if (key === 'bb') { const b = boll(seg, 20, 2); v = { mid: pad(b.mid), up: pad(b.up), lo: pad(b.lo) }; }
+    else if (key === 'rsi') v = pad(rsi(seg, 14));
+    U.ind[key] = v;
+    return v;
+  }
+
   // ------------------------------------------------------------------ scales + ticks
   function nice(x, round) {
     const e = Math.floor(Math.log10(x)), f = x / 10 ** e;
@@ -318,9 +376,21 @@
   function axisLabel(v, mode, step) {
     if (mode === 'pct') { const d = step != null && step < 1 ? 1 : 0; return (v > 0 ? '+' : v < 0 ? '−' : '') + num(Math.abs(v), d) + '%'; }
     const a = Math.abs(v);
+    if (UNIT) {                       // z227: the axis / tags carry the number (and a one-character symbol); the caption names the unit
+      if (a >= 1e5) return (v < 0 ? '−' : '') + UNIT.sym + uNum(a, true);
+      const d = step != null ? Math.max(0, Math.min(8, -Math.floor(Math.log10(step) + 1e-9))) : (a >= 100 ? 0 : a >= 1 ? 2 : 4);
+      return (v < 0 ? '−' : '') + UNIT.sym + num(a, Math.min(d, a >= 1000 ? 0 : 8));
+    }
     if (a >= 1e5) return '$' + num(v / 1e3, 0) + 'K';
     const d = step != null ? Math.max(0, Math.min(4, -Math.floor(Math.log10(step) + 1e-9))) : (a >= 100 ? 0 : a >= 1 ? 2 : 3);
     return '$' + num(v, Math.min(d, a >= 1000 ? 0 : 4));
+  }
+  // the resolution a value tag shows: cents above $1; in a UNIT below 1, four significant digits (0.04050 oz, ₿0.001790)
+  function tagStep(v) {
+    const a = Math.abs(v);
+    if (a >= 1000) return 1;
+    if (a >= 1) return 0.01;
+    return UNIT && a > 0 ? 10 ** (Math.floor(Math.log10(a)) - 3) : 0.001;
   }
   function xTicks(P, i0, i1, X, minGap) {
     const days = (Date.parse(P.dates[i1]) - Date.parse(P.dates[i0])) / 864e5;
@@ -458,16 +528,33 @@
     const PO = window.PatternsOverlay, patOn = tools.has('patterns') && !!PO;
     if (patOn) PO.ensure(T).then(ok => { if (ok) scheduleRender(); });
 
+    // ---- z227: the UNITS switch - the series in the unit, day by day (null = USD)
+    const U = unitCtx(P);
+    UNIT = U ? { sym: U.sym, suf: U.suf } : null;
+    if (U && U.pend.length) Promise.all(U.pend).then(scheduleRender).catch(() => {});
+    const nat = U ? U.nat : P.closes;          // what the line and the indicators are in: the unit per bar, or the listing price
+    const indN = key => (U ? indU(P, U, key) : ind(P, key));
+    if (U) {
+      if (!U.loaded) hints.push(`<span class="h">UNITS: loading ${esc(U.label)}'s price history…</span>`);
+      else if (U.f0 < 0 || U.f0 > i1) hints.push(`<span class="h warn">UNITS: no ${esc(U.short)} price in this window - nothing to draw in ${esc(U.label)}</span>`);
+      else hints.push(`<span class="h">UNITS ${esc(U.short)}: each price in ${esc(U.label)} on its own day (the unit's close that day) · the averages, bands and RSI run on that series · P/E and volume don't change${U.f0 > i0 ? ` · ${esc(U.short)} history starts ${esc(fShort(P.dates[U.f0]))}` : ''}</span>`);
+      if (mode === 'real' || tools.has('infl')) hints.push(`<span class="h warn">I/A is a dollar measure - with UNITS on, ${esc(U.label)} is the yardstick, so inflation is off (switch UNITS to USD to use it)</span>`);
+    }
+
     // ---- display transform (raw nominal -> what the axis shows)
-    let realOk = mode !== 'real' || !!TA.cpiMap;
-    const eff = realOk ? mode : 'price';
-    if (mode === 'real' && realOk && TA.cpiFirst && P.dates[i0].slice(0, 7) < TA.cpiFirst) hints.push(`<span class="h warn">I/A: the CPI record here starts ${esc(fMonth(TA.cpiFirst))} - earlier prices can't be converted and are left out</span>`);
-    if (mode === 'real' && !realOk) hints.push(st.cpiMeta && st.cpiMeta.error ? `<span class="h warn">I/A: ${esc(st.cpiMeta.error)}</span>` : '<span class="h">I/A: loading CPI…</span>');
-    const base = P.closes[i0];
+    let realOk = U ? false : (mode !== 'real' || !!TA.cpiMap);
+    const eff = U ? (mode === 'real' ? 'price' : mode) : realOk ? mode : 'price';
+    if (!U && mode === 'real' && realOk && TA.cpiFirst && P.dates[i0].slice(0, 7) < TA.cpiFirst) hints.push(`<span class="h warn">I/A: the CPI record here starts ${esc(fMonth(TA.cpiFirst))} - earlier prices can't be converted and are left out</span>`);
+    if (!U && mode === 'real' && !realOk) hints.push(st.cpiMeta && st.cpiMeta.error ? `<span class="h warn">I/A: ${esc(st.cpiMeta.error)}</span>` : '<span class="h">I/A: loading CPI…</span>');
+    const kb0 = (() => { for (let k = i0; k <= i1; k++) if (nat[k] != null) return k; return i0; })();
+    const base = nat[kb0];
     const facK = new Array(P.n);
     const fac = k => { if (eff !== 'real') return 1; if (facK[k] === undefined) facK[k] = cpiFactor(P.dates[k]); return facK[k]; };
-    const tv = (k, p) => { if (!fin(p)) return null; if (eff === 'pct') return (p / base - 1) * 100; if (eff === 'real') { const f = fac(k); return f != null ? p * f : null; } return p; };
-    const fromDisp = (k, v) => eff === 'pct' ? base * (1 + v / 100) : eff === 'real' ? (fac(k) ? v / fac(k) : v) : v;
+    // tvN: a value in the series' own terms (unit or listing price) -> display; tv: a LISTING price (a close, an anchor) -> display
+    const tvN = (k, p) => { if (!fin(p)) return null; if (eff === 'pct') return base ? (p / base - 1) * 100 : null; if (eff === 'real') { const f = fac(k); return f != null ? p * f : null; } return p; };
+    const toN = (k, p) => { if (!fin(p)) return null; if (!U) return p; const u = U.uk[k]; return u != null ? p * u : null; };
+    const tv = (k, p) => tvN(k, toN(k, p));
+    const fromDisp = (k, v) => { const n = eff === 'pct' ? base * (1 + v / 100) : eff === 'real' ? (fac(k) ? v / fac(k) : v) : v; if (!U) return n; const u = U.uk[k]; return u ? n / u : null; };
 
     // ---- layout (real pixels)
     let W = chartWidth();
@@ -500,32 +587,38 @@
     if (st._autoCompare && !cmpT.includes(st._autoCompare)) cmpT.push(st._autoCompare);
     const visRange = (arr) => { const o = []; for (let k = i0; k <= i1; k++) o.push(arr[k]); return o; };
     const prim = new Array(P.n).fill(null);
-    for (let k = i0; k <= i1; k++) prim[k] = tv(k, P.closes[k]);
+    for (let k = i0; k <= i1; k++) prim[k] = tvN(k, nat[k]);
     const overlays = [];          // {key, name, color, vals (per k, display), dash, width, tagPrio}
     const sm = {};
     const maOn = { 50: tools.has('ma50') && !patOn, 100: tools.has('ma100'), 200: tools.has('ma200') && !patOn };
-    for (const n of [50, 100, 200]) if (maOn[n]) { sm[n] = ind(P, 'sma' + n); overlays.push({ key: 'ma' + n, name: `MA ${n}`, color: C['ma' + n], src: sm[n], width: 1.4, dash: '5 3', prio: 3 }); }
+    for (const n of [50, 100, 200]) if (maOn[n]) { sm[n] = indN('sma' + n); overlays.push({ key: 'ma' + n, name: `MA ${n}`, color: C['ma' + n], src: sm[n], width: 1.4, dash: '5 3', prio: 3 }); }
     let scores = null;
     if (patOn) {
-      const sc = PO.scores(P);
+      // z227: in UNITS the template is scored on the unit series (the chart patterns themselves are found on the dollar chart)
+      let sc;
+      if (U) {
+        const f0 = Math.max(0, U.f0), pad = a => (f0 > 0 ? new Array(f0).fill(null).concat(a) : a);
+        const r = U.f0 >= 0 ? PO.scores({ T: T + '@' + U.key, n: P.n - f0, dates: P.dates.slice(f0), closes: U.fill.slice(f0) }) : { s50: [], s150: [], s200: [], score: [] };
+        sc = { s50: pad(r.s50), s150: pad(r.s150), s200: pad(r.s200), score: pad(r.score) };
+      } else sc = PO.scores(P);
       scores = sc.score;
       overlays.push({ key: 's200', name: 'SMA 200', color: C.s200, src: sc.s200, width: 1.3, prio: 3 });
       overlays.push({ key: 's150', name: 'SMA 150', color: C.s150, src: sc.s150, width: 1.1, prio: 4 });
       overlays.push({ key: 's50', name: 'SMA 50', color: C.s50, src: sc.s50, width: 1.1, prio: 3 });
     }
     let bb = null;
-    if (tools.has('bb')) { bb = ind(P, 'bb'); overlays.push({ key: 'bbu', name: 'BB upper', color: C.bb, src: bb.up, width: 1, dash: '3 3', prio: 6 }, { key: 'bbl', name: 'BB lower', color: C.bb, src: bb.lo, width: 1, dash: '3 3', prio: 6 }); }
+    if (tools.has('bb')) { bb = indN('bb'); overlays.push({ key: 'bbu', name: 'BB upper', color: C.bb, src: bb.up, width: 1, dash: '3 3', prio: 6 }, { key: 'bbl', name: 'BB lower', color: C.bb, src: bb.lo, width: 1, dash: '3 3', prio: 6 }); }
     let vwap = null;
     if (tools.has('vwap')) {
       const vs = visRange(P.vols), have = vs.filter(v => v > 0).length;
       if (have >= Math.max(5, vs.length * 0.6)) {
         vwap = new Array(P.n).fill(null); let pv = 0, vv = 0;
-        for (let k = i0; k <= i1; k++) { const v = P.vols[k] || 0; pv += P.closes[k] * v; vv += v; vwap[k] = vv > 0 ? pv / vv : null; }
+        for (let k = i0; k <= i1; k++) { const v = P.vols[k] || 0, c = nat[k]; if (c == null) continue; pv += c * v; vv += v; vwap[k] = vv > 0 ? pv / vv : null; }
         overlays.push({ key: 'vwap', name: 'VWAP', color: C.vwap, src: vwap, width: 1.5, prio: 2 });
       } else if (!TA.vol.has(T)) hints.push('<span class="h">VWAP: loading volume…</span>');
       else hints.push(`<span class="h warn">VWAP needs volume - none for ${esc(T)}</span>`);
     }
-    for (const o of overlays) { o.vals = new Array(P.n).fill(null); for (let k = i0; k <= i1; k++) o.vals[k] = o.src[k] != null ? tv(k, o.src[k]) : null; }
+    for (const o of overlays) { o.vals = new Array(P.n).fill(null); for (let k = i0; k <= i1; k++) o.vals[k] = o.src[k] != null ? tvN(k, o.src[k]) : null; }
     // compares: aligned to this ticker's bars by date
     const cmps = [];
     cmpT.forEach((ct, i) => {
@@ -535,17 +628,22 @@
       for (const p of h) { const d = String(p.date || '').slice(0, 10), c = +(p.price != null ? p.price : p.close); if (d && fin(c) && c > 0) m.set(d, c); }
       // z222: one scale for everything - in $ / log / I/A the compare is REBASED to this ticker's first price in the
       // window ("the same money put into SPY instead"); in % mode both start at 0%. Its own price is in the tooltip.
-      let cb = null, cbd = null;
-      const vals = new Array(P.n).fill(null);
+      // z227: in UNITS the compare is in the unit on each day too (its own listing -> USD -> the unit)
+      const clu = U ? U.N.listingUsd(ct) : null;
+      if (clu && !clu.ready) { if (clu.pending) clu.pending.then(scheduleRender).catch(() => {}); return; }
+      let cb = null, cbd = null, cbN = null;
+      const vals = new Array(P.n).fill(null), cN = new Array(P.n).fill(null);
       for (let k = i0; k <= i1; k++) {
-        const c = m.get(P.dates[k]); if (c == null) continue;
+        let c = m.get(P.dates[k]); if (c == null) continue;
+        if (U) { const u = U.N.u(P.dates[k]), x = clu.at(P.dates[k]); if (u == null || x == null) continue; c = c * x * u; }
+        cN[k] = c;
         const cd = eff === 'real' ? (fac(k) ? c * fac(k) : null) : c;
         if (cd == null) continue;
         if (cb == null) { cb = c; cbd = cd; }
-        vals[k] = eff === 'pct' ? (c / cb - 1) * 100 : prim[i0] != null ? prim[i0] * cd / cbd : null;
+        vals[k] = eff === 'pct' ? (cd / cbd - 1) * 100 : prim[kb0] != null ? prim[kb0] * cd / cbd : null;
       }
       if (cb == null) return;
-      cmps.push({ t: ct, color: CMP[i % CMP.length], auto: ct === st._autoCompare, vals, raw: m, base: cb });
+      cmps.push({ t: ct, color: CMP[i % CMP.length], auto: ct === st._autoCompare, vals, cN, base: cb });
     });
 
     // ---- y range (price pane)
@@ -595,7 +693,8 @@
     }
     if (eff === 'pct' && Y(0) != null) parts.push(`<line x1="${L}" x2="${L + plotW}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="${C.dim}" stroke-width="0.8" stroke-dasharray="2 3"/>`);
     // corner caption: what the axis is in
-    const cap = eff === 'real' ? `${fMonth(TA.cpiLast)} dollars (${(st.cpiMeta && st.cpiMeta.short) || 'CPI'})` : eff === 'pct' ? `% change from ${fDate(P.dates[i0])}` : eff === 'log' ? 'log scale ($)' : 'price ($)';
+    const cap = U ? (eff === 'pct' ? `% change in ${U.short} from ${fDate(P.dates[kb0])}` : eff === 'log' ? `log scale (${U.label})` : `price in ${U.label}`)
+      : eff === 'real' ? `${fMonth(TA.cpiLast)} dollars (${(st.cpiMeta && st.cpiMeta.short) || 'CPI'})` : eff === 'pct' ? `% change from ${fDate(P.dates[i0])}` : eff === 'log' ? 'log scale ($)' : 'price ($)';
     parts.push(`<text x="${L + 6}" y="${pp.top + 14}" font-size="${fs}" font-family="var(--mono)" fill="${C.faint}">${esc(cap)}</text>`);
 
     // ---- price pane body (clipped)
@@ -606,7 +705,7 @@
       const vA = fA.v, vB = fB.v, dv = vB - vA;
       const lv = FIB_RET.map(r => ({ r, v: vB - r * dv, ext: false })).concat(FIB_EXT.map(e => ({ r: e, v: vA + e * dv, ext: true })));
       const xs = Math.min(X(fA.k), X(fB.k));
-      fibInfo = { vA, vB, dv, lv, xs, kA: fA.k, kB: fB.k, pA: fA.price, pB: fB.price };
+      fibInfo = { vA, vB, dv, lv, xs, kA: fA.k, kB: fB.k, pA: toN(fA.k, fA.price), pB: toN(fB.k, fB.price) };
       const ret = lv.filter(l => !l.ext);
       for (let i = 0; i < ret.length - 1; i++) {
         const y1 = Y(ret[i].v), y2 = Y(ret[i + 1].v); if (y1 == null || y2 == null) continue;
@@ -616,7 +715,7 @@
     }
     if (bb) {
       const up = [], dn = [];
-      for (let k = i0; k <= i1; k++) { const a = bb.up[k], b = bb.lo[k]; if (a == null || b == null) continue; const ya = Y(tv(k, a)), yb = Y(tv(k, b)); if (ya == null || yb == null) continue; up.push(X(k).toFixed(1) + ',' + ya.toFixed(1)); dn.push(X(k).toFixed(1) + ',' + yb.toFixed(1)); }
+      for (let k = i0; k <= i1; k++) { const a = bb.up[k], b = bb.lo[k]; if (a == null || b == null) continue; const ya = Y(tvN(k, a)), yb = Y(tvN(k, b)); if (ya == null || yb == null) continue; up.push(X(k).toFixed(1) + ',' + ya.toFixed(1)); dn.push(X(k).toFixed(1) + ',' + yb.toFixed(1)); }
       if (up.length > 1) body.push(`<path d="M${up.join('L')}L${dn.reverse().join('L')}Z" fill="${C.bb}" opacity="0.08"/>`);
     }
     for (const c of cmps) {
@@ -686,7 +785,7 @@
     // ---- value tags (price pane)
     const ptags = [];
     const lastIn = arr => { for (let k = i1; k >= i0; k--) if (arr[k] != null) return k; return null; };
-    const fmtV = v => eff === 'pct' ? pct(v, Math.abs(v) >= 100 ? 0 : 1) : axisLabel(v, eff === 'log' ? 'price' : eff, Math.abs(v) >= 1000 ? 1 : Math.abs(v) >= 1 ? 0.01 : 0.001);
+    const fmtV = v => eff === 'pct' ? pct(v, Math.abs(v) >= 100 ? 0 : 1) : axisLabel(v, eff === 'log' ? 'price' : eff, tagStep(v));
     ptags.push({ y: yPrim[i1], text: fmtV(prim[i1]), color: patOn && scores ? PO.scoreColor(scores[i1]) : '#e0b04c', prio: 1 });
     for (const c of cmps) { const k = lastIn(c.vals); if (k != null) { const yy = Y(c.vals[k]); if (yy != null && yy >= pp.top && yy <= pp.bottom) ptags.push({ y: yy, text: fmtV(c.vals[k]), color: c.color, prio: 2 }); } }
     for (const o of overlays) { const k = lastIn(o.vals); if (k != null) { const yy = Y(o.vals[k]); if (yy != null && yy >= pp.top && yy <= pp.bottom) ptags.push({ y: yy, text: fmtV(o.vals[k]), color: o.color, prio: o.prio }); } }
@@ -720,7 +819,8 @@
         const e = Math.min(i1, k + per - 1); let s = 0, n = 0;
         for (let j = k; j <= e; j++) if (P.vols[j] > 0) { s += P.vols[j]; n++; }
         if (!n) continue;
-        const up = P.closes[e] >= (k > 0 ? P.closes[k - 1] : P.closes[k]);
+        const cs = U && nat[e] != null && nat[k > 0 ? k - 1 : k] != null ? nat : P.closes;
+        const up = cs[e] >= (k > 0 ? cs[k - 1] : cs[k]);
         const xm = (X(k) + X(e)) / 2, seg = `M${xm.toFixed(1)},${yb}V${VY(s / n).toFixed(1)}`;
         if (up) dUp += seg; else dDn += seg;
       }
@@ -806,8 +906,8 @@
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.innerHTML = parts.join('');
 
-    const ctx = TA.ctx = { T, P, i0, i1, X, Y, invY, kAt, tv, fromDisp, eff, mode, W, H, L, plotW, panes, pp, prim, yPrim, overlays, cmps, sub, scores, patOn,
-      fibInfo, trInfo, fA, fB, tools, fs, tagH, narrow, pxPerBar, base, realOk };
+    const ctx = TA.ctx = { T, P, i0, i1, X, Y, invY, kAt, tv, tvN, toN, fromDisp, eff, mode, W, H, L, plotW, panes, pp, prim, yPrim, overlays, cmps, sub, scores, patOn,
+      fibInfo, trInfo, fA, fB, tools, fs, tagH, narrow, pxPerBar, base, realOk, U, nat, kb0, unit: UNIT };
     wire(svg, ctx);
     renderLegend(ctx, null);
     hint.innerHTML = hintHtml(ctx, hints);
@@ -817,16 +917,18 @@
   // ------------------------------------------------------------------ legend (values follow the cursor)
   function legendItems(ctx, k) {
     const { P, T, eff, tools } = ctx;
+    UNIT = ctx.unit || null;
     const out = [];
+    const same = ctx.U ? ` same ${ctx.U.short} start` : ' same $ start';
     const f = v => eff === 'pct' ? pct(v, 2) : usd(v);
     out.push({ c: ctx.patOn && ctx.scores ? 'linear-gradient(90deg,#d97a6c,#e0b04c,#40d6d6)' : '#e0b04c', n: T, v: f(ctx.prim[k]) + (eff === 'real' ? ` <span class="lbl">(${usd(P.closes[k])} then)</span>` : '') });
-    for (const c of ctx.cmps) out.push({ c: c.color, dash: c.auto, n: c.t + (c.auto ? ' (auto)' : '') + (eff === 'pct' ? '' : ' same $ start'), v: f(c.vals[k]) });
+    for (const c of ctx.cmps) out.push({ c: c.color, dash: c.auto, n: c.t + (c.auto ? ' (auto)' : '') + (eff === 'pct' ? '' : same), v: f(c.vals[k]) });
     for (const o of ctx.overlays) if (o.key !== 'bbl') out.push({ c: o.color, dash: !!o.dash, n: o.key === 'bbu' ? 'Bollinger 20,2σ' : o.name, v: o.key === 'bbu' ? `${f(o.vals[k])} / ${f((ctx.overlays.find(x => x.key === 'bbl') || {}).vals?.[k])}` : f(o.vals[k]) });
     if (ctx.patOn && ctx.scores) out.push({ c: '#40d6d6', n: 'Trend score', v: ctx.scores[k] == null ? '—' : `${ctx.scores[k]}/9` });
     if (tools.has('volume') && ctx.sub.volume) out.push({ c: '#5b8a72', n: 'Volume', v: vol(P.vols[k]) });
     if (tools.has('pe') && ctx.sub.pe) out.push({ c: C.pe, n: 'P/E', v: mult(ctx.sub.pe.S.pe[k]) });
     if (tools.has('rsi') && ctx.sub.rsi) out.push({ c: C.rsi, n: 'RSI', v: fin(ctx.sub.rsi.r[k]) ? ctx.sub.rsi.r[k].toFixed(0) : '—' });
-    if (tools.has('infl') && TA.cpiMap) { const f2 = cpiFactor(P.dates[k]); out.push({ c: C.ia, n: `$1 that day → today`, v: f2 ? usd(f2, 2) : '—' }); }
+    if (tools.has('infl') && TA.cpiMap && !ctx.U) { const f2 = cpiFactor(P.dates[k]); out.push({ c: C.ia, n: `$1 that day → today`, v: f2 ? usdRaw(f2, 2) : '—' }); }
     return out;
   }
   function renderLegend(ctx, k) {
@@ -839,14 +941,15 @@
   // ------------------------------------------------------------------ hover tooltip rows
   function tipHtml(ctx, k) {
     const { P, T, eff, tools } = ctx;
-    const d = P.dates[k], px = P.closes[k];
+    UNIT = ctx.unit || null;
+    const d = P.dates[k], px = ctx.nat[k], p0 = ctx.nat[ctx.kb0];
     const rows = [];
     const r = (a, b, col) => rows.push(`<div class="r"><span>${a}</span><span${col ? ` style="color:${col}"` : ''}>${b}</span></div>`);
     let head = usd(px), note = '';
     if (eff === 'real') { head = `${usd(ctx.prim[k])} <span style="font-size:10.5px;color:var(--ink-faint)">in ${esc(fMonth(TA.cpiLast))} $</span>`; r('Price that day', usd(px)); }
     if (eff === 'pct') r('Change from start', pct(ctx.prim[k], 2), ctx.prim[k] >= 0 ? 'var(--pos)' : 'var(--neg)');
-    else { const ch = (px / P.closes[ctx.i0] - 1) * 100; r(`vs ${fShort(P.dates[ctx.i0])}`, pct(ch, 1), ch >= 0 ? 'var(--pos)' : 'var(--neg)'); }
-    for (const c of ctx.cmps) { const v = c.vals[k], raw = c.raw.get(d); if (v != null) r(esc(c.t) + (eff === 'pct' ? '' : ' (same $ start)'), eff === 'pct' ? pct(v, 2) : `${usd(v)} <span style="color:var(--ink-faint);font-weight:400">(price ${usd(raw)})</span>`, c.color); }
+    else if (fin(px) && fin(p0)) { const ch = (px / p0 - 1) * 100; r(`vs ${fShort(P.dates[ctx.kb0])}`, pct(ch, 1), ch >= 0 ? 'var(--pos)' : 'var(--neg)'); }
+    for (const c of ctx.cmps) { const v = c.vals[k], raw = c.cN[k]; if (v != null) r(esc(c.t) + (eff === 'pct' ? '' : ctx.U ? ` (same ${esc(ctx.U.short)} start)` : ' (same $ start)'), eff === 'pct' ? pct(v, 2) : `${usd(v)} <span style="color:var(--ink-faint);font-weight:400">(price ${usd(raw)})</span>`, c.color); }
     for (const o of ctx.overlays) { if (o.key === 'bbl') continue; const v = o.vals[k]; if (v == null) continue;
       if (o.key === 'bbu') { const lo = ctx.overlays.find(x => x.key === 'bbl').vals[k]; const pb = lo != null ? (ctx.prim[k] - lo) / (v - lo) * 100 : null; r('Bollinger band', `${eff === 'pct' ? pct(lo, 1) : usd(lo)} – ${eff === 'pct' ? pct(v, 1) : usd(v)}`, C.bb); if (fin(pb)) r('&nbsp; position in band', pb.toFixed(0) + '%', pb > 100 ? '#d97a6c' : pb < 0 ? '#6cc28a' : null); continue; }
       const dist = (ctx.prim[k] / v - 1) * 100;
@@ -858,17 +961,18 @@
       const S = ctx.sub.pe.S, at = S.at[k];
       if (at) {
         r('P/E', at.eps > 0 ? mult(S.pe[k]) : 'n/a (loss)', C.pe);
-        r('&nbsp; 12-month EPS', usd(at.eps, 2));
-        note += `EPS = the last 12 months' profit per share known that day (SEC filing of ${fShort(at.from)}, period to ${fShort(at.end)}), on today's share count.`;
+        const eu = ctx.U ? ctx.U.N.u(d) : 1;            // z227: at the same day's unit price as the close, so P/E is unchanged
+        r('&nbsp; 12-month EPS', eu != null ? usd(at.eps * eu, ctx.U ? null : 2) : '—');
+        note += `EPS = the last 12 months' profit per share known that day (SEC filing of ${fShort(at.from)}, period to ${fShort(at.end)}), on today's share count${ctx.U ? `, in ${ctx.U.label} at that day's price like the close - P/E is the same in any unit` : ''}.`;
       }
     }
     if (tools.has('rsi') && ctx.sub.rsi && fin(ctx.sub.rsi.r[k])) { const v = ctx.sub.rsi.r[k]; r('RSI 14', v.toFixed(0) + (v >= 70 ? ' overbought' : v <= 30 ? ' oversold' : ''), v >= 70 ? '#d97a6c' : v <= 30 ? '#6cc28a' : C.rsi); }
-    if ((tools.has('infl') || eff === 'real') && TA.cpiMap) {
+    if ((tools.has('infl') || eff === 'real') && TA.cpiMap && !ctx.U) {
       const f = cpiFactor(d), at = taCpiAt(d), m = d.slice(0, 7);
       if (f) {
-        r(`$1.00 in ${fMonth(m)}`, `= ${usd(f, 2)} today`, C.ia);
-        r(`Today's $1.00`, `= ${usd(1 / f, 2)} then`, C.ia);
-        if (eff !== 'real') r('This price in today\'s $', usd(px * f), C.ia);
+        r(`$1.00 in ${fMonth(m)}`, `= ${usdRaw(f, 2)} today`, C.ia);
+        r(`Today's $1.00`, `= ${usdRaw(1 / f, 2)} then`, C.ia);
+        if (eff !== 'real') r('This price in today\'s $', usdRaw(px * f), C.ia);
         note += (note ? ' ' : '') + `${(state.ta.cpiMeta && state.ta.cpiMeta.short) || 'CPI'}: ${fMonth(m > TA.cpiLast ? TA.cpiLast : m)} ${num(at, 3)} → ${fMonth(TA.cpiLast)} ${num(TA.cpiMap.get(TA.cpiLast), 3)}${TA.cpiEst && TA.cpiEst.has(m) ? ' (that month estimated - BLS never published it)' : ''}${m > TA.cpiLast ? ' (no CPI for this month yet - BLS publishes mid next month)' : ''}.`;
       }
     }
@@ -900,6 +1004,7 @@
     }
     if (best && best.d2 <= SNAP_PX * SNAP_PX) return { k: best.k, date: ctx.P.dates[best.k], price: ctx.P.closes[best.k], snapped: true };
     const v = ctx.invY(py), pr = ctx.fromDisp(k0, v);
+    if (!fin(pr)) return { k: k0, date: ctx.P.dates[k0], price: ctx.P.closes[k0], snapped: true };   // z227: no unit price that day
     return { k: k0, date: ctx.P.dates[k0], price: pr, snapped: false };
   }
   function wire(svg, ctx) {
@@ -919,7 +1024,7 @@
       if (pane) {
         hl.style.display = ''; hl.setAttribute('y1', y); hl.setAttribute('y2', y);
         let lab = '';
-        if (pane.id === 'price') { const v = c.invY(y); lab = c.eff === 'pct' ? pct(v, 1) : usd(v); }
+        if (pane.id === 'price') { const v = c.invY(y); UNIT = c.unit || null; lab = c.eff === 'pct' ? pct(v, 1) : UNIT ? axisLabel(v, 'price', tagStep(v)) : usd(v); }
         else if (pane.id === 'rsi' && c.sub.rsi) lab = Math.max(0, Math.min(100, (pane.bottom - 4 - y) / (pane.h - 8) * 100)).toFixed(0);
         yl.style.display = lab ? '' : 'none';
         const rct = yl.firstChild, txt = yl.lastChild;
@@ -995,41 +1100,45 @@
 
   // ------------------------------------------------------------------ hint bar + plain-English read
   function hintHtml(ctx, extra) {
+    UNIT = ctx.unit || null;
+    const an = a => { const k = ctx.P.idx.get(a.date); return k != null ? ctx.toN(k, a.price) : null; };   // z227
     const h = extra.slice();
     const dt = activeDraw(ctx);
     if (dt === 'fib') {
       const a = state.ta.fibAnchors;
       if (!a || !a.start) h.push('<span class="h"><b>Fibonacci 1/2</b> click where the move STARTED (a low or a high) - the point snaps to the price line</span>');
-      else if (!a.end) h.push(`<span class="h"><b>Fibonacci 2/2</b> start ${usd(a.start.price)} on ${esc(fShort(a.start.date))} · now click where the move ENDED · Esc cancels</span>`);
-      else h.push(`<span class="h"><b>Fibonacci</b> ${usd(a.start.price)} (${esc(fShort(a.start.date))}) → ${usd(a.end.price)} (${esc(fShort(a.end.date))}) · click again to start a new one</span>`);
+      else if (!a.end) h.push(`<span class="h"><b>Fibonacci 2/2</b> start ${usd(an(a.start))} on ${esc(fShort(a.start.date))} · now click where the move ENDED · Esc cancels</span>`);
+      else h.push(`<span class="h"><b>Fibonacci</b> ${usd(an(a.start))} (${esc(fShort(a.start.date))}) → ${usd(an(a.end))} (${esc(fShort(a.end.date))}) · click again to start a new one</span>`);
     } else if (dt === 'trendline') {
       const a = state.ta.trendAnchors;
       if (!a || !a.start) h.push('<span class="h"><b>Trendline 1/2</b> click the first low (or high) the line should touch</span>');
-      else if (!a.end) h.push(`<span class="h"><b>Trendline 2/2</b> first point ${usd(a.start.price)} on ${esc(fShort(a.start.date))} · click the second · Esc cancels</span>`);
+      else if (!a.end) h.push(`<span class="h"><b>Trendline 2/2</b> first point ${usd(an(a.start))} on ${esc(fShort(a.start.date))} · click the second · Esc cancels</span>`);
     }
     if ((state.ta._zoom || 1) > 1) h.push(`<span class="h">Zoom ${(state.ta._zoom).toFixed(1)}× · double-click the chart to reset</span>`);
-    if (ctx.tools.has('infl') && !TA.cpiMap) h.push(state.ta.cpiMeta && state.ta.cpiMeta.error ? `<span class="h warn">I/A: ${esc(state.ta.cpiMeta.error)}</span>` : '<span class="h">I/A: loading CPI…</span>');
+    if (ctx.tools.has('infl') && !TA.cpiMap && !ctx.U) h.push(state.ta.cpiMeta && state.ta.cpiMeta.error ? `<span class="h warn">I/A: ${esc(state.ta.cpiMeta.error)}</span>` : '<span class="h">I/A: loading CPI…</span>');
     if (ctx.tools.has('patterns') && !ctx.patOn) h.push('<span class="h">Patterns: loading…</span>');
     return h.join('');
   }
   function readHtml(ctx) {
     const { P, T, i0, i1, eff, tools } = ctx;
+    UNIT = ctx.unit || null;
     const out = [];
     const li = (k, col, html) => out.push(`<li><span class="k"><i style="background:${col}"></i>${k}</span><span>${html}</span></li>`);
-    const d0 = P.dates[i0], d1 = P.dates[i1], p0 = P.closes[i0], p1 = P.closes[i1];
+    const d0 = P.dates[ctx.kb0], d1 = P.dates[i1], p0 = ctx.nat[ctx.kb0], p1 = ctx.nat[i1];
+    if (!fin(p0) || !fin(p1)) return '';
     const ch = (p1 / p0 - 1) * 100;
     const cls = v => v >= 0 ? 'up' : 'dn';
-    li('Price', '#e0b04c', `${esc(T)} closed at <b>${usd(p1)}</b> on ${esc(fDate(d1))} - <span class="${cls(ch)}"><b>${pct(ch, 1)}</b></span> since ${esc(fDate(d0))} (${usd(p0)}).`);
-    if (TA.cpiMap && (eff === 'real' || tools.has('infl'))) {
+    li('Price', '#e0b04c', `${esc(T)} closed at <b>${usd(p1)}</b> on ${esc(fDate(d1))} - <span class="${cls(ch)}"><b>${pct(ch, 1)}</b></span> since ${esc(fDate(d0))} (${usd(p0)})${ctx.U ? ` - measured in ${esc(ctx.U.label)}, each day at that day's price of ${esc(ctx.U.short)}` : ''}.`);
+    if (TA.cpiMap && (eff === 'real' || tools.has('infl')) && !ctx.U) {
       const f0 = cpiFactor(d0);
       if (f0) {
         const real = (p1 / (p0 * f0) - 1) * 100, infl = (f0 - 1) * 100, m0 = d0.slice(0, 7);
-        li('Inflation', C.ia, `Prices rose <b>${pct(infl, 1)}</b> from ${esc(fMonth(m0))} to ${esc(fMonth(TA.cpiLast))}: <b>$1.00</b> then buys what <b>${usd(f0, 2)}</b> buys today, and today's $1.00 is worth <b>${usd(1 / f0, 2)}</b> in ${esc(fMonth(m0))} money. ` +
+        li('Inflation', C.ia, `Prices rose <b>${pct(infl, 1)}</b> from ${esc(fMonth(m0))} to ${esc(fMonth(TA.cpiLast))}: <b>$1.00</b> then buys what <b>${usdRaw(f0, 2)}</b> buys today, and today's $1.00 is worth <b>${usdRaw(1 / f0, 2)}</b> in ${esc(fMonth(m0))} money. ` +
           `After inflation ${esc(T)} is <span class="${cls(real)}"><b>${pct(real, 1)}</b></span> (vs ${pct(ch, 1)} before). ${eff === 'real' ? `The line shows every price in ${esc(fMonth(TA.cpiLast))} dollars - the last point is today's price.` : ''}`);
       }
     }
     for (const c of ctx.cmps) {
-      const v1 = (() => { for (let k = i1; k >= i0; k--) if (c.raw.get(P.dates[k]) != null) return c.raw.get(P.dates[k]); return null; })();
+      const v1 = (() => { for (let k = i1; k >= i0; k--) if (c.cN[k] != null) return c.cN[k]; return null; })();
       if (v1 == null) continue;
       const cr = (v1 / c.base - 1) * 100, diff = ch - cr;
       li('Compare', c.color, `${esc(c.t)}${c.auto ? ' (its sector / benchmark)' : ''}: <span class="${cls(cr)}">${pct(cr, 1)}</span> - ${esc(T)} ${diff >= 0 ? '<span class="up">beat it</span>' : '<span class="dn">lagged it</span>'} by <b>${num(Math.abs(diff), 1)} points</b>.`);
@@ -1059,8 +1168,10 @@
     }
     if (tools.has('pe') && ctx.sub.pe) {
       const s = ctx.sub.pe, S = s.S, at = S.at[i1];
-      if (s.curPe && at) li('P/E', C.pe, `Investors pay <b>${usd(s.curPe, 2)}</b> for each <b>$1</b> of the last 12 months' profit (P/E <b>${mult(s.curPe)}</b>; EPS ${usd(at.eps, 2)} from the SEC filing of ${esc(fShort(at.from))}). Since ${esc(String(S.since).slice(0, 4))} its P/E has usually been ${mult(S.p25)}–${mult(S.p75)} (median ${mult(S.p50)}): today's is ${s.rk == null ? 'n/a' : s.rk <= 0 ? '<b>the lowest on record</b>' : s.rk >= 100 ? '<b>the highest on record</b>' : `higher than on <b>${s.rk}%</b> of those days`}${s.word ? ` - <b>${s.word}</b>` : ''}. A high P/E means the market expects growth; it is not by itself "overvalued".`);
-      else if (at && at.eps <= 0) li('P/E', C.pe, `No P/E: the last 12 months were a loss (EPS ${usd(at.eps, 2)}).`);
+      const eu = ctx.U ? ctx.U.N.u(d1) : 1, epsT = x => (eu != null ? usd(x * eu, ctx.U ? null : 2) : '—');   // z227: EPS at the close's day price - P/E unchanged
+      const payTxt = ctx.U ? `<b>${num(s.curPe, 2)} ${esc(ctx.U.short)}</b> for each <b>1 ${esc(ctx.U.short)}</b>` : `<b>${usdRaw(s.curPe, 2)}</b> for each <b>$1</b>`;
+      if (s.curPe && at) li('P/E', C.pe, `Investors pay ${payTxt} of the last 12 months' profit (P/E <b>${mult(s.curPe)}</b>${ctx.U ? ', the same in any unit' : ''}; EPS ${epsT(at.eps)} from the SEC filing of ${esc(fShort(at.from))}). Since ${esc(String(S.since).slice(0, 4))} its P/E has usually been ${mult(S.p25)}–${mult(S.p75)} (median ${mult(S.p50)}): today's is ${s.rk == null ? 'n/a' : s.rk <= 0 ? '<b>the lowest on record</b>' : s.rk >= 100 ? '<b>the highest on record</b>' : `higher than on <b>${s.rk}%</b> of those days`}${s.word ? ` - <b>${s.word}</b>` : ''}. A high P/E means the market expects growth; it is not by itself "overvalued".`);
+      else if (at && at.eps <= 0) li('P/E', C.pe, `No P/E: the last 12 months were a loss (EPS ${epsT(at.eps)}).`);
     }
     if (tools.has('rsi') && ctx.sub.rsi) {
       const v = ctx.sub.rsi.r[i1];
@@ -1074,8 +1185,9 @@
     }
     if (ctx.trInfo) {
       const t = ctx.trInfo, days = (Date.parse(P.dates[t.b.k]) - Date.parse(P.dates[t.a.k])) / 864e5;
-      const yr = days > 0 ? ((t.b.price / t.a.price) ** (365 / days) - 1) * 100 : null;
-      li('Trendline', C.trend, `Through ${usd(t.a.price)} (${esc(fShort(P.dates[t.a.k]))}) and ${usd(t.b.price)} (${esc(fShort(P.dates[t.b.k]))})${fin(yr) ? ` - a pace of <b>${pct(yr, 0)} a year</b>` : ''}; extended to today it is at <b>${eff === 'pct' ? pct(t.vE, 1) : usd(t.vE)}</b>. Price ${ctx.prim[i1] >= t.vE ? 'is above it (holding)' : 'has broken below it'}.`);
+      const na = ctx.toN(t.a.k, t.a.price), nb = ctx.toN(t.b.k, t.b.price);     // z227: the anchors in the series' terms
+      const yr = days > 0 && na > 0 && nb > 0 ? ((nb / na) ** (365 / days) - 1) * 100 : null;
+      li('Trendline', C.trend, `Through ${usd(na)} (${esc(fShort(P.dates[t.a.k]))}) and ${usd(nb)} (${esc(fShort(P.dates[t.b.k]))})${fin(yr) ? ` - a pace of <b>${pct(yr, 0)} a year</b>` : ''}; extended to today it is at <b>${eff === 'pct' ? pct(t.vE, 1) : usd(t.vE)}</b>. Price ${ctx.prim[i1] >= t.vE ? 'is above it (holding)' : 'has broken below it'}.`);
     }
     if (!out.length) return '';
     const cpiNote = TA.cpiMap && (eff === 'real' || tools.has('infl')) ? ` Inflation: ${esc((state.ta.cpiMeta && state.ta.cpiMeta.label) || 'CPI')}, latest ${esc(fMonth(TA.cpiLast))}${TA.cpiEst && TA.cpiEst.size ? `; estimated months: ${[...TA.cpiEst].slice(-3).map(fMonth).join(', ')} (never published)` : ''}.` : '';

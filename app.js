@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z226';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222)
+var APP_JS_BUILD = '20260615z227';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z222';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js
+const VALUATIO_BUILD = '20260615z227';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -6083,10 +6083,20 @@ function recalculate() {
 // All formatters return a single string — use withTitle() helper to wrap with
 // a tooltip showing the exact value when displayed in HTML contexts.
 
-function fmt$(n, dec = 2) {
+function fmt$(n, dec = 2, at) {
   if (n == null || !isFinite(n)) return '—';
   let $s = '$', $x = '';
-  if (_CCY_LENS) { n = n * _CCY_LENS.factor; $s = _CCY_LENS.symbol; $x = _CCY_LENS.suffix || ''; }   // z123: valuation in a local currency · z217: in an asset (numeraire.js)
+  // z123: valuation in a local currency · z217: in an asset (numeraire.js) · z227: the UNITS MASTER SWITCH - with a unit
+  // picked, every fmt$ in the app is in it: an amount with no date at today's price, fmt$(v, dec, day) at that day's
+  // (a fill, a close, a saved valuation) - before the unit's history: '—'. Saved text uses fmtUSD (always dollars).
+  const L = _CCY_LENS || ((typeof window !== 'undefined' && window.Numeraire && window.Numeraire.active()) ? window.Numeraire.lensNow() : null);
+  if (L) {
+    let k = L.factor;
+    if (at != null && L.at) { k = L.at(at); if (k == null) return '—'; }
+    n = n * k; $s = L.symbol; $x = L.suffix || '';
+    // z227: an amount in a UNIT prints the way every unit figure does (Numeraire.fmtUnits: 4 significant digits below 1)
+    if (L.numeraire && typeof window !== 'undefined' && window.Numeraire && window.Numeraire.fmtUnits) return (n < 0 ? '-' : '') + $s + window.Numeraire.fmtUnits(Math.abs(n)) + $x;
+  }
   const abs = Math.abs(n);
   if (abs >= 1e12) return $s + (n/1e12).toFixed(2) + 'T' + $x;
   if (abs >= 1e9)  return $s + (n/1e9).toFixed(2)  + 'B' + $x;
@@ -6099,12 +6109,28 @@ function fmt$(n, dec = 2) {
     // Show enough digits to see the first non-zero digit + 2 more
     effectiveDec = Math.min(8, Math.max(2, -Math.floor(Math.log10(abs)) + 2));
   }
-  if (_CCY_LENS && _CCY_LENS.numeraire && dec === 2 && abs >= 1 && abs < 10) effectiveDec = 4;   // z217: 1.6272 MSFT, not 1.63
+  if (L && L.numeraire && dec === 2 && abs >= 1 && abs < 10) effectiveDec = 4;   // z217: 1.6272 MSFT, not 1.63
   const sign  = n < 0 ? '-' : '';
   const num   = Math.abs(n).toLocaleString(undefined, {
     minimumFractionDigits: effectiveDec, maximumFractionDigits: effectiveDec,
   });
   return sign + $s + num + $x;
+}
+
+// z227: dollars, whatever the UNITS switch says - for text that is SAVED (notes, ledger memos), so a note written
+// while gold is the unit still reads '@ $123.45' tomorrow
+function fmtUSD(n, dec = 2) {
+  const save = _CCY_LENS; _CCY_LENS = { factor: 1, symbol: '$', suffix: '' };
+  try { return fmt$(n, dec); } finally { _CCY_LENS = save; }
+}
+if (typeof window !== 'undefined') window.fmtUSD = fmtUSD;
+// z227: a quarter's EPS in the UNITS switch = a flow over that quarter (the mean of 1 / unit price across it)
+function _epsQ(v, periodEnd) {
+  const N = (typeof window !== 'undefined' && window.Numeraire && window.Numeraire.active()) ? window.Numeraire : null;
+  if (!N || !/^\d{4}-\d{2}-\d{2}/.test(String(periodEnd || ''))) return fmt$(v);
+  const end = String(periodEnd).slice(0, 10), start = new Date(Date.parse(end + 'T00:00:00Z') - 91 * 864e5).toISOString().slice(0, 10);
+  const k = N.uOver(start, end);
+  return k == null ? '—' : N.fmtU(v * k);
 }
 
 function fmtPct(n, dec = 2) {
@@ -6578,7 +6604,7 @@ function renderValuationPositionBar(stock) {
           position: posLabel,
           notes: [{
             ts: new Date().toISOString(),
-            text: `Added to ${posLabel} from Valuation tab @ ${fmt$(stock.price || 0)}`,
+            text: `Added to ${posLabel} from Valuation tab @ ${fmtUSD(stock.price || 0)}`,   // z227: saved text - dollars
             priceAtNote: stock.price || null,
           }],
         });
@@ -6651,21 +6677,32 @@ function renderPositionBarCard(pos, stock) {
     const pl = direction * (currentValue - cost) - (direction === 1 ? (pos.fees || 0) : -(pos.fees || 0));
     const plPct = (pl / Math.abs(cost)) * 100;
     cardClass += pl >= 0 ? ' profit' : ' loss';
-    lineHtml = `${pos.qty} @ ${fmt$(pos.costBasis)} → ${fmt$(stock.price)}`;
-    perfHtml = `<div class="vpb-card-perf ${pl >= 0 ? 'pos' : 'neg'}">${pl >= 0 ? '+' : ''}${fmt$(pl)} (${plPct >= 0 ? '+' : ''}${plPct.toFixed(2)}%)</div>`;
+    lineHtml = `${pos.qty} @ ${fmt$(pos.costBasis, 2, pos.addedAt || pos.createdAt)} → ${fmt$(stock.price)}`;
+    // z227: in a UNIT the gain is today's value in units less the cost in units on the day it was bought
+    const _N = (window.Numeraire && window.Numeraire.active()) ? window.Numeraire : null;
+    const _cU = _N ? _N.toU(cost, pos.addedAt || pos.createdAt) : null, _vU = _N ? _N.toU(currentValue, null) : null;
+    if (_N && _cU != null && _vU != null) {
+      const plU = direction * (_vU - _cU), pctU = plU / Math.abs(_cU) * 100;
+      cardClass = cardClass.replace(/ (profit|loss)$/, '') + (plU >= 0 ? ' profit' : ' loss');
+      perfHtml = `<div class="vpb-card-perf ${plU >= 0 ? 'pos' : 'neg'}">${_N.fmtU(plU, { sign: true })} (${pctU >= 0 ? '+' : ''}${pctU.toFixed(2)}%)</div>`;
+    } else
+    perfHtml = `<div class="vpb-card-perf ${pl >= 0 ? 'pos' : 'neg'}">${pl >= 0 ? '+' : ''}${_N ? fmtUSD(pl) + ' (USD)' : fmt$(pl)} (${plPct >= 0 ? '+' : ''}${plPct.toFixed(2)}%)</div>`;
   } else if (isSold && pos.realizedPL != null) {
     // Closed position with realized P/L recorded
     cardClass += pos.realizedPL >= 0 ? ' profit' : ' loss';
     lineHtml = pos.qty ? `${pos.qty} sold` : 'Sold';
-    perfHtml = `<div class="vpb-card-perf ${pos.realizedPL >= 0 ? 'pos' : 'neg'}">${pos.realizedPL >= 0 ? '+' : ''}${fmt$(pos.realizedPL)} realized</div>`;
+    perfHtml = `<div class="vpb-card-perf ${pos.realizedPL >= 0 ? 'pos' : 'neg'}">${pos.realizedPL >= 0 ? '+' : ''}${(window.Numeraire && window.Numeraire.active()) ? fmtUSD(pos.realizedPL) + ' (USD - its buy and sell days aren\'t on this card)' : fmt$(pos.realizedPL)} realized</div>`;
   } else {
     // Passive position (Watching/Tracking/Avoid) — show price change since added
     cardClass += ' passive';
     // The first note may have priceAtNote captured at add time
     const priceAtAdd = pos.notes?.[0]?.priceAtNote;
     if (priceAtAdd && stock.price) {
-      const pctChange = ((stock.price - priceAtAdd) / priceAtAdd) * 100;
-      lineHtml = `${fmt$(priceAtAdd)} → ${fmt$(stock.price)}`;
+      const _addDay = pos.notes?.[0]?.ts || pos.addedAt || pos.createdAt;
+      const _N2 = (window.Numeraire && window.Numeraire.active()) ? window.Numeraire : null;   // z227: % in the unit
+      const _a = _N2 ? _N2.toU(priceAtAdd, _addDay) : null, _b = _N2 ? _N2.toU(stock.price, null) : null;
+      const pctChange = (_a != null && _b != null) ? (_b / _a - 1) * 100 : ((stock.price - priceAtAdd) / priceAtAdd) * 100;
+      lineHtml = `${fmt$(priceAtAdd, 2, _addDay)} → ${fmt$(stock.price)}`;
       perfHtml = `<div class="vpb-card-perf ${pctChange >= 0 ? 'pos' : 'neg'}">${pctChange >= 0 ? '+' : ''}${pctChange.toFixed(2)}% since add</div>`;
     } else if (stock.price) {
       lineHtml = `Watching @ ${fmt$(stock.price)}`;
@@ -7127,7 +7164,7 @@ function renderSaved() {
         <div class="s-tic">${v.ticker}</div>
         <div class="s-name">${v.name}</div>
         <div class="s-val">
-          ${fmt$(v.price)} → ${fmt$(v.fairValue)}
+          ${fmt$(v.price, 2, v.savedAt)} → ${fmt$(v.fairValue, 2, v.savedAt)}
           <span style="color:${mosColor}">(${mos >= 0 ? '+' : ''}${mos?.toFixed(1)}%)</span>
         </div>
         <div class="s-date">${new Date(v.savedAt).toLocaleString()}</div>
@@ -11802,8 +11839,8 @@ function renderTieIn() {
         <div class="tie-tic">${v.ticker}</div>
         <div class="tie-name">${v.name}${sectorName ? ' · ' + sectorName : ''}</div>
         <div style="font-family:var(--mono);font-size:11px;color:var(--ink-dim);">
-          Saved fair value: <strong style="color:var(--ink)">${fmt$(v.fairValue)}</strong>
-          vs price <strong style="color:var(--ink)">${fmt$(v.price)}</strong>
+          Saved fair value: <strong style="color:var(--ink)">${fmt$(v.fairValue, 2, v.savedAt)}</strong>
+          vs price <strong style="color:var(--ink)">${fmt$(v.price, 2, v.savedAt)}</strong>
         </div>
         <div class="tie-verdict ${verdict}">${verdictText}</div>
       </div>
@@ -13044,8 +13081,8 @@ async function renderStockBookValuations(content) {
                 <td class="sb-name">${v.name || '—'}</td>
                 <td class="sb-sector">${v.sector || '—'}</td>
                 <td>${new Date(v.savedAt).toLocaleDateString()}</td>
-                <td>${v.price != null ? fmt$(v.price) : '—'}</td>
-                <td>${v.fairValue != null ? fmt$(v.fairValue) : '—'}</td>
+                <td>${v.price != null ? fmt$(v.price, 2, v.savedAt) : '—'}</td>
+                <td>${v.fairValue != null ? fmt$(v.fairValue, 2, v.savedAt) : '—'}</td>
                 <td style="color:${mosColor}">${mos != null ? (mos>=0?'+':'') + mos.toFixed(1) + '%' : '—'}</td>
                 <td class="sb-action-cell">
                   <button class="sb-icon-btn" data-act="reload" data-id="${v.id}">Reload</button>
@@ -13423,7 +13460,7 @@ async function openSheetDiagnostics() {
                 <table class="fn-table" style="width:100%;font-size:10px;margin-top:6px">
                   <thead><tr><th>Date</th><th>Price</th></tr></thead>
                   <tbody>
-                    ${sampleData.slice(-5).map(p => `<tr><td>${p.date}</td><td>${fmt$(p.price)}</td></tr>`).join('')}
+                    ${sampleData.slice(-5).map(p => `<tr><td>${p.date}</td><td>${fmt$(p.price, 2, p.date)}</td></tr>`).join('')}
                   </tbody>
                 </table>
               </div>` : ''}
@@ -14590,7 +14627,7 @@ async function fnHOLD(ticker) {
         <div><div class="l">% From High</div><div class="v down">${(((price - high52) / high52) * 100).toFixed(2)}%</div></div>
         <div><div class="l">% From Low</div><div class="v up">+${(((price - low52) / low52) * 100).toFixed(2)}%</div></div>
         <div><div class="l">Avg of Range</div><div class="v">${fmt$((high52 + low52) / 2)}</div></div>
-        ${priceWhen ? `<div><div class="l">Price When Added</div><div class="v">${fmt$(priceWhen)}</div></div>` : ''}
+        ${priceWhen ? `<div><div class="l">Price When Added</div><div class="v">${(window.Numeraire && window.Numeraire.active()) ? fmtUSD(priceWhen) + ' <span style="font-size:9px;color:var(--ink-faint)">USD · no date on file</span>' : fmt$(priceWhen)}</div></div>` : ''}
         ${plPct != null ? `<div><div class="l">P/L Since Added</div><div class="v ${plPct > 0 ? 'up' : 'down'}">${plPct >= 0 ? '+' : ''}${plPct.toFixed(2)}%</div></div>` : ''}
         ${status ? `<div><div class="l">Status</div><div class="v">${status}</div></div>` : ''}
       </div>
@@ -14716,11 +14753,19 @@ async function fnFA(ticker) {
     const NUMFA = _NUM_FA;
     const faUsd = finCcy !== 'USD' && (!!NUMFA || ((state.ccyLens || {})[ticker] || 'USD') !== 'LOCAL');
     const faHist = faUsd ? await fxHistoryUsdPer(finCcy) : null;
+    if (NUMFA && window.Numeraire && window.Numeraire.ccyLoad) { try { await window.Numeraire.ccyLoad(finCcy); } catch (e) {} }
     const faSpot = finCcy === 'USD' ? 1 : _fxRateToUSD(finCcy);
     const FA_NOT_MONEY = /shares|shs|ratio|margin|percent|pct|calendarYear|^date$|period|employees/i;
     const faC = (y, key, kind) => {
       let v = y[key];
       if (v == null || !isFinite(v) || FA_NOT_MONEY.test(key)) return v;
+      // z227: UNITS - one combined rate per day (the statement's currency -> USD -> the unit), over the row's OWN period
+      // (a quarter ~91 days, a year 365); a balance at the period-end close
+      if (NUMFA && window.Numeraire && window.Numeraire.stmtAt) {
+        const days = /^Q/i.test(String(y.period || '')) ? 91 : 365;
+        const m = y.date ? window.Numeraire.stmtAt(finCcy, y.date, kind, days) : null;
+        return m != null ? v * m : null;
+      }
       if (faUsd) {
         const r = (faHist && y.date) ? fxRateAt(faHist, y.date, kind === 'flow' ? 365 : 0) : null;
         const k = r || faSpot;
@@ -15125,9 +15170,9 @@ function fnEE(ticker) {
                 return `
                   <tr>
                     <td>${e.period}</td>
-                    <td>${e.estimate != null ? fmt$(e.estimate) : '—'}</td>
-                    <td>${e.actual != null ? fmt$(e.actual) : '—'}</td>
-                    <td class="${cls}">${surprise != null ? (surprise >= 0 ? '+' : '') + fmt$(surprise) : '—'}</td>
+                    <td>${e.estimate != null ? _epsQ(e.estimate, e.period) : '—'}</td>
+                    <td>${e.actual != null ? _epsQ(e.actual, e.period) : '—'}</td>
+                    <td class="${cls}">${surprise != null ? (surprise >= 0 ? '+' : '') + _epsQ(surprise, e.period) : '—'}</td>
                     <td class="${cls}">${surprisePct != null ? (surprisePct >= 0 ? '+' : '') + surprisePct.toFixed(1) + '%' : '—'}</td>
                   </tr>
                 `;
@@ -17484,8 +17529,8 @@ function fnPORT() {
                 <td>${v.ticker}</td>
                 <td style="text-align:left">${v.name || '—'}</td>
                 <td style="text-align:left;color:var(--ink-dim)">${v.sector || '—'}</td>
-                <td>${v.price != null ? fmt$(v.price) : '—'}</td>
-                <td>${v.fairValue != null ? fmt$(v.fairValue) : '—'}</td>
+                <td>${v.price != null ? fmt$(v.price, 2, v.savedAt) : '—'}</td>
+                <td>${v.fairValue != null ? fmt$(v.fairValue, 2, v.savedAt) : '—'}</td>
                 <td class="${mos > 0 ? 'pos' : mos < 0 ? 'neg' : ''}">${mos != null ? (mos >= 0 ? '+' : '') + mos.toFixed(1) + '%' : '—'}</td>
                 <td style="color:var(--ink-dim);font-size:10px">${new Date(v.savedAt).toLocaleDateString()}</td>
               </tr>
@@ -24413,7 +24458,7 @@ function voidTransaction(txId, reason) {
   t.cashReversed = t.type === 'sell' ? -proceeds : 0;
   saveTransactions(all);
   if (t.type === 'sell' && isFinite(proceeds) && typeof addToCashPosition === 'function') addToCashPosition(-proceeds);
-  if (typeof flashStatus === 'function') flashStatus(`Voided ${t.type.toUpperCase()} ${t.ticker} ${t.qty} — ${fmt$(Math.abs(proceeds))} reversed from cash`, 'success');
+  if (typeof flashStatus === 'function') flashStatus(`Voided ${t.type.toUpperCase()} ${t.ticker} ${t.qty} — ${fmtUSD(Math.abs(proceeds))} reversed from cash`, 'success');
   try { if (typeof renderStockBook === 'function') renderStockBook(); } catch {}
   return true;
 }
@@ -24506,7 +24551,7 @@ function postCashCorrection() {
                       reason: `cash reconciliation: stored ${r.stored} vs expected ${r.expected} (opening ${r.opening} + ledger ${r.flow})`,
                       cashBefore: r.stored, cashAfter: r.expected });
   setCashPosition(r.expected);
-  if (typeof flashStatus === 'function') flashStatus(`Cash corrected to ${fmt$(r.expected)} (${amount >= 0 ? '+' : ''}${fmt$(amount)} adjustment recorded)`, 'success');
+  if (typeof flashStatus === 'function') flashStatus(`Cash corrected to ${fmtUSD(r.expected)} (${amount >= 0 ? '+' : ''}${fmtUSD(amount)} adjustment recorded)`, 'success');
   try { renderStockBook(); } catch {}
   return true;
 }
@@ -25144,7 +25189,7 @@ function _saveEquityFromModal() {
   const noteTs = dateStr ? addedAt : new Date().toISOString();
   const action = pos === 'Short' ? 'Shorted' : 'Bought';
   const autoNoteText = qty && cost
-    ? `${action} ${qty} @ ${fmt$(cost)} on ${dateStr || new Date().toISOString().slice(0, 10)}${notesText ? ` · ${notesText}` : ''}`
+    ? `${action} ${qty} @ ${fmtUSD(cost)} on ${dateStr || new Date().toISOString().slice(0, 10)}${notesText ? ` · ${notesText}` : ''}`
     : notesText;
   const notes = autoNoteText
     ? [{ ts: noteTs, text: autoNoteText, priceAtNote: cost, backdated: !!dateStr && dateStr !== new Date().toISOString().slice(0, 10) }]
@@ -25192,7 +25237,7 @@ function _saveOptionFromModal() {
   // For short position: proceeds in is premium received; max loss theoretically unlimited for short call.
   const addedAt = new Date().toISOString();
   const noteText = qty && premium
-    ? `${action === 'Long' ? 'Bought to open' : action === 'Short' ? 'Sold to open' : action} ${qty} ${root} ${typeName} ${exp} ${strike} @ ${fmt$(premium)}${notesText ? ` · ${notesText}` : ''}`
+    ? `${action === 'Long' ? 'Bought to open' : action === 'Short' ? 'Sold to open' : action} ${qty} ${root} ${typeName} ${exp} ${strike} @ ${fmtUSD(premium)}${notesText ? ` · ${notesText}` : ''}`
     : `${action} option ${occTicker}${notesText ? ` · ${notesText}` : ''}`;
 
   const newId = addToPortfolio({
@@ -25251,7 +25296,7 @@ function _saveFutureFromModal() {
   if (!tic) { appAlert('Future symbol required'); return; }
   const addedAt = new Date().toISOString();
   const noteText = qty && cost
-    ? `${pos} ${qty} ${tic} @ ${fmt$(cost)}${notesText ? ` · ${notesText}` : ''}`
+    ? `${pos} ${qty} ${tic} @ ${fmtUSD(cost)}${notesText ? ` · ${notesText}` : ''}`
     : (notesText || `${pos} ${tic}`);
   addToPortfolio({
     ticker: tic, position: pos, qty: ACTIVE_POSITIONS.includes(pos) ? qty : null,
@@ -38690,7 +38735,7 @@ function renderBotTrainingInsights() {
       <td style="font-family:var(--mono);font-size:10px">${escapeHtml(s.style)}</td>
       <td style="font-family:var(--mono);font-size:10px;text-align:right">${s.winRate == null ? '—' : Math.round(s.winRate * 100) + '%'}</td>
       <td style="font-family:var(--mono);font-size:10px;text-align:right;color:var(--ink-dim)">${s.trades}</td>
-      <td style="font-family:var(--mono);font-size:10px;text-align:right;color:${c}">${s.totalPnl >= 0 ? '+' : '−'}$${Math.abs(s.totalPnl).toLocaleString(undefined, { maximumFractionDigits: 0 })}</td>
+      <td style="font-family:var(--mono);font-size:10px;text-align:right;color:${c}">${s.totalPnl >= 0 ? '+' : '−'}$${Math.abs(s.totalPnl).toLocaleString(undefined, { maximumFractionDigits: 0 })}${_botUnitNow() ? ' USD' : ''}</td>
     </tr>`;
   }).join('');
   return `<div class="company-card" style="margin:0 0 18px">
@@ -38766,6 +38811,11 @@ function showBotReceipt(betId) {
   const bet = (bot.bets || []).find(b => b.id === betId);
   if (!bet) return;
   const r = bet.decisionReceipt || {};
+  // z227: fmtPnl was never defined in this scope - a receipt with an outcome or an open P/L threw (ReferenceError)
+  const fmtPnl = v => (v == null || !isFinite(v) ? '—' : `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  // z227: UNITS - this trade in the unit (each leg on its day; _botUnitBet); the decision text stays as the bot wrote it
+  const _N = _botUnitNow(), _ub = _N ? _botUnitBet(bet, d => _N.u(d), _N.uNow()) : null;
+  const _pnlU = v => (_N ? (_ub ? _N.fmtU(_ub.pnl, { sign: true }) : '—') : fmtPnl(v));
   const won = (bet.pnl || 0) > 0;
   const c = (label, body) => body ? `<div style="margin-bottom:14px"><div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:5px">${label}</div>${body}</div>` : '';
   const pill = (txt, col) => `<span style="display:inline-block;font-family:var(--mono);font-size:10px;padding:2px 8px;border-radius:10px;background:${col};color:#000;font-weight:700;margin:2px 4px 2px 0">${txt}</span>`;
@@ -38805,10 +38855,10 @@ function showBotReceipt(betId) {
   // OUTCOME line.
   const outcome = r.outcome ? `
     <div style="display:flex;gap:14px;flex-wrap:wrap;font-family:var(--mono);font-size:12px">
-      <span style="color:${won ? 'var(--pos)' : 'var(--neg)'};font-weight:800">${r.outcome.result} ${fmtPnl(r.outcome.pnl)}</span>
+      <span style="color:${won ? 'var(--pos)' : 'var(--neg)'};font-weight:800">${r.outcome.result} ${_pnlU(r.outcome.pnl)}</span>
       <span style="color:var(--ink-dim)">${r.outcome.returnPct != null ? (r.outcome.returnPct >= 0 ? '+' : '') + r.outcome.returnPct + '%' : ''}</span>
       <span style="color:var(--ink-faint)">${r.outcome.exitReason || ''}${r.outcome.holdDays != null ? ' · held ' + r.outcome.holdDays + 'd' : ''}</span>
-    </div>` : `<div style="font-family:var(--mono);font-size:12px;color:var(--amber);font-weight:700">OPEN · unrealized ${fmtPnl(bet.pnl)}</div>`;
+    </div>` : `<div style="font-family:var(--mono);font-size:12px;color:var(--amber);font-weight:700">OPEN · unrealized ${_pnlU(bet.pnl)}</div>`;
 
   const host = document.createElement('div');
   host.id = 'bot-receipt-modal';
@@ -38825,7 +38875,7 @@ function showBotReceipt(betId) {
       <div style="padding:20px">
         ${c('Outcome', outcome)}
         ${c('Action', `<div style="font-family:var(--mono);font-size:12px;color:var(--ink)">${escapeHtml(r.action || (bet.direction + ' ' + (bet.instrument || 'shares')))}</div>`)}
-        ${c('Sizing & cash', `<div style="font-family:var(--mono);font-size:11px;color:var(--ink-dim);line-height:1.6">${escapeHtml(r.sizing || ('$' + (bet.dollars||0).toFixed(0)))}<br>Cash after this trade: <strong style="color:var(--ink)">$${(r.cashAfter ?? bet.cashAfter ?? 0).toLocaleString(undefined, {maximumFractionDigits: 0})}</strong></div>`)}
+        ${c('Sizing & cash', `<div style="font-family:var(--mono);font-size:11px;color:var(--ink-dim);line-height:1.6">${escapeHtml(r.sizing || ('$' + (bet.dollars||0).toFixed(0)))}<br>Cash after this trade: <strong style="color:var(--ink)">${_N && _ub ? _N.fmtU((r.cashAfter ?? bet.cashAfter ?? 0) * _ub._u0) : '$' + (r.cashAfter ?? bet.cashAfter ?? 0).toLocaleString(undefined, {maximumFractionDigits: 0})}</strong></div>`)}
         ${c('Conviction', `${pill((r.confidence ?? Math.round((bet.confidence||0)*100)) + '% confidence', 'var(--amber)')}${r.style ? pill(r.style, '#7faaca') : ''}${r.horizon ? pill(r.horizon, '#9c7aaf') : ''}${r.dalioEnv ? pill(r.dalioEnv, '#4ec9a8') : ''}`)}
         ${c('Market regime', r.regime ? `<div style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${escapeHtml(r.regime)}</div>` : '')}
         ${c('Valuation at entry', valHtml)}
@@ -38880,6 +38930,12 @@ function renderPositionChart(pos) {
     const r = pos.fxRateToUsd;
     series = series.map(p => ({ ...p, close: (p.close != null && isFinite(p.close)) ? p.close * r : p.close }));
   }
+  // z227: UNITS - the position's own chart in the unit: each close at its day's price of the unit (the position's
+  // figures - entry, last, target, stop - come in converted from _botUnitView)
+  const _N = _botUnitNow();
+  if (_N && series) series = series.map(p => { const k = _N.u(String(p.date || p.d || '').slice(0, 10)); return k != null && p.close != null ? Object.assign({}, p, { close: p.close * k }) : null; }).filter(Boolean);
+  if (series && series.length < 2) series = null;
+  const _fm = v => (_N ? _N.fmtU(v) : '$' + v.toFixed(2));
   const avgEntry = pos.shares > 0 ? pos.entryCost / pos.shares : (pos.lastPrice || 0);
   const last = pos.lastPrice;
   const W = 600, H = 180;
@@ -38898,7 +38954,7 @@ function renderPositionChart(pos) {
           ${pnlPct != null ? `<span style="font-size:11px;color:${pnlCol};margin-left:6px">${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%</span>` : ''}
         </div>
         <div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);margin-top:3px">
-          entry $${avgEntry.toFixed(2)}${last != null ? ` · last $${last.toFixed(2)}` : ''}${pos.targetPrice != null ? ` · target $${pos.targetPrice.toFixed(2)}` : ''}${pos.stopPrice != null ? ` · stop $${pos.stopPrice.toFixed(2)}` : ''}
+          entry ${_fm(avgEntry)}${last != null ? ` · last ${_fm(last)}` : ''}${pos.targetPrice != null ? ` · target ${_fm(pos.targetPrice)}` : ''}${pos.stopPrice != null ? ` · stop ${_fm(pos.stopPrice)}` : ''}${_N ? ` · in ${escapeHtml(_N.label())} (entry on its days; last, target and stop at today's)` : ''}
         </div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -38931,7 +38987,7 @@ function renderPositionChart(pos) {
     if (v == null || !isFinite(v) || v < lo || v > hi) return '';
     const yy = y(v).toFixed(1);
     return `<line x1="0" y1="${yy}" x2="${W}" y2="${yy}" stroke="${color}" stroke-width="1" stroke-dasharray="${dash}" opacity="0.8"/>
-      <text x="${W - 4}" y="${(y(v) - 3).toFixed(1)}" text-anchor="end" font-family="monospace" font-size="9" fill="${color}" opacity="0.9">${label} $${v.toFixed(2)}</text>`;
+      <text x="${W - 4}" y="${(y(v) - 3).toFixed(1)}" text-anchor="end" font-family="monospace" font-size="9" fill="${color}" opacity="0.9">${label} ${_fm(v)}</text>`;
   };
 
   return `<div class="company-card" style="margin:0 0 18px">${header}
@@ -40691,8 +40747,10 @@ function _betLegs(b) {
   return { orig: +after.toFixed(6), sells: evs };
 }
 if (typeof window !== 'undefined') { window._betLegs = _betLegs; window._betSellList = _betSellList; }
-function botTickerLedger(bets, priceOf) {
+function botTickerLedger(bets, priceOf, raw) {
   priceOf = priceOf || (() => null);
+  // z227: raw = no cent rounding (the UNITS view: 0.0046 oz is a real gain, not $0.00)
+  const R = (v, d) => (raw ? v : +(+v).toFixed(d));
   const num = (v) => { const n = Number(v); return isFinite(n) ? n : null; };
   const _noFill = [];
   const isLinear = (b) => b.instrument !== 'option' && b.instrument !== 'leveraged_etf';
@@ -40713,7 +40771,7 @@ function botTickerLedger(bets, priceOf) {
         push(key, { ticker: tic, dir, linear: true, unsized: true }, { betId: b.id, side: 'buy', date: b.entryDate, price: num(b.entryPrice), shares: null, unsized: true });
         const sells = lg.sells.length ? lg.sells : [{ date: String(b.exitDate || b.entryDate).slice(0, 10), realized: lg.realized }];
         sells.forEach((e, i) => push(key, { ticker: tic, dir, linear: true, unsized: true }, { betId: b.id, side: 'sell', date: e.date, price: null, shares: null, unsized: true,
-          fixedPl: i === sells.length - 1 ? +(e.realized + (lg.sells.length ? _betExitRealized(b) : 0)).toFixed(2) : e.realized, last: i === sells.length - 1 }));
+          fixedPl: i === sells.length - 1 ? R(e.realized + (lg.sells.length ? _betExitRealized(b) : 0), 2) : e.realized, last: i === sells.length - 1 }));
         continue;
       }
       const key = `${tic}|${dir}|shares`;
@@ -40725,8 +40783,8 @@ function botTickerLedger(bets, priceOf) {
       const q = num(b.shares) || (num(b.optionContracts) || 1);
       // z164: an option leg is priced per CONTRACT (premium x 100) - the underlying's price made a $1,720 call read "$731"
       const isOpt = b.instrument === 'option';
-      const bp = isOpt ? (num(b.optionPremium) != null ? +(num(b.optionPremium) * 100).toFixed(2) : null) : num(b.entryPrice);
-      const sp = isOpt ? (num(b.optionExit) != null ? +(Math.abs(num(b.optionExit)) * 100).toFixed(2) : null) : num(b.exitPrice);   // z167: a spread's exit value can be negative (a credit bought back)
+      const bp = isOpt ? (num(b.optionPremium) != null ? R(num(b.optionPremium) * 100, 2) : null) : num(b.entryPrice);
+      const sp = isOpt ? (num(b.optionExit) != null ? R(Math.abs(num(b.optionExit)) * 100, 2) : null) : num(b.exitPrice);   // z167: a spread's exit value can be negative (a credit bought back)
       push(key, { ticker: tic, dir, linear: false, bet: b }, { betId: b.id, side: 'buy', date: b.entryDate, price: bp, shares: q });
       if (b.status === 'closed') push(key, { ticker: tic, dir, linear: false, bet: b }, { betId: b.id, side: 'sell', date: b.exitDate || b.entryDate, price: sp, shares: q, _closeBet: b });
     }
@@ -40757,7 +40815,7 @@ function botTickerLedger(bets, priceOf) {
         shares = ns; statusAfter = 'open';
       } else {
         const sold = Math.min(t.shares, shares);
-        if (bk.linear) pl = (t.price != null) ? +(sold * (t.price - avgCost) * bk.dir).toFixed(2) : null;
+        if (bk.linear) pl = (t.price != null) ? R(sold * (t.price - avgCost) * bk.dir, 2) : null;
         else { const cb = t._closeBet; pl = cb ? ((cb.realizedPL != null && isFinite(cb.realizedPL)) ? cb.realizedPL : (isFinite(cb.pnl) ? cb.pnl : null)) : null; }
         if (pl != null) realized += pl;
         shares = +(shares - sold).toFixed(6);
@@ -40765,7 +40823,7 @@ function botTickerLedger(bets, priceOf) {
         label = closed ? 'SELL' : 'TRIM';
         statusAfter = closed ? 'closed' : 'open';
       }
-      legs.push({ ticker: bk.ticker, dir: bk.dir, opt: !!(bk.bet && bk.bet.instrument === 'option'), betId: t.betId, date: t.date, side: t.side, label, price: t.price, shares: t.shares, value: (t.price != null ? +(t.price * t.shares).toFixed(2) : null), pl, statusAfter, derived: !!t.derived });
+      legs.push({ ticker: bk.ticker, dir: bk.dir, opt: !!(bk.bet && bk.bet.instrument === 'option'), betId: t.betId, date: t.date, side: t.side, label, price: t.price, shares: t.shares, value: (t.price != null ? R(t.price * t.shares, 2) : null), pl, statusAfter, derived: !!t.derived });
     }
     const open = shares > 1e-6;
     const live = open ? priceOf(bk.ticker) : null;
@@ -40776,8 +40834,8 @@ function botTickerLedger(bets, priceOf) {
         // (>10x / <0.1x ⇒ a bad quote or an un-converted currency), so one bad
         // price can't corrupt the book.
         const _ratio = avgCost > 0 ? (live / avgCost) : null;
-        if (_ratio != null && _ratio >= 0.1 && _ratio <= 10) unrealized = +(shares * (live - avgCost) * bk.dir).toFixed(2);
-      } else if (!bk.linear && bk.bet && isFinite(bk.bet.pnl)) unrealized = +Number(bk.bet.pnl).toFixed(2);
+        if (_ratio != null && _ratio >= 0.1 && _ratio <= 10) unrealized = R(shares * (live - avgCost) * bk.dir, 2);
+      } else if (!bk.linear && bk.bet && isFinite(bk.bet.pnl)) unrealized = R(Number(bk.bet.pnl), 2);
     }
     // AGGREGATE PER (TICKER, DIRECTION) — not per ticker.
     // Keying on the bare ticker merged a long book and a short book of the same
@@ -40803,20 +40861,20 @@ function botTickerLedger(bets, priceOf) {
     }
   }
   const positions = Object.values(byTicker).map(p => ({
-    ticker: p.ticker, shares: +p.shares.toFixed(6), dir: p.dir, avgCost: +p.avgCost.toFixed(4),
-    costBasis: +p.costBasis.toFixed(2), realized: +p.realized.toFixed(2),
-    unrealized: p.open ? +p.unrealized.toFixed(2) : null, live: p.live,
+    ticker: p.ticker, shares: +p.shares.toFixed(6), dir: p.dir, avgCost: R(p.avgCost, 4),
+    costBasis: R(p.costBasis, 2), realized: R(p.realized, 2),
+    unrealized: p.open ? R(p.unrealized, 2) : null, live: p.live,
     status: p.open ? 'open' : 'closed', linear: p.linear,
     unpriced: !!(p.open && p.unpriced),
     unpricedShares: p.open && p.unpricedShares ? +p.unpricedShares.toFixed(6) : 0,
   }));
-  const totalRealized = +positions.reduce((x, p) => x + p.realized, 0).toFixed(2);
-  const totalUnrealized = +positions.reduce((x, p) => x + (p.unrealized || 0), 0).toFixed(2);
+  const totalRealized = R(positions.reduce((x, p) => x + p.realized, 0), 2);
+  const totalUnrealized = R(positions.reduce((x, p) => x + (p.unrealized || 0), 0), 2);
   const openPositions = positions.filter(p => p.status === 'open').sort((a, b) => (b.unrealized || 0) - (a.unrealized || 0));
   // How much of the open book we could not mark. Anything > 0 means the
   // unrealized total is INCOMPLETE, not zero, and must be labelled that way.
   const unpricedPositions = openPositions.filter(p => p.unpriced);
-  const unpricedCostBasis = +unpricedPositions.reduce((x, p) => x + (p.costBasis || 0), 0).toFixed(2);
+  const unpricedCostBasis = R(unpricedPositions.reduce((x, p) => x + (p.costBasis || 0), 0), 2);
   // z166: dividends - income on the trade (a short pays them), booked by the runner on the ex-date
   let totalDividends = 0;
   for (const b of (bets || [])) for (const d of (b && b.dividends) || []) {
@@ -40826,7 +40884,7 @@ function botTickerLedger(bets, priceOf) {
     legs.push({ ticker: String(b.ticker).toUpperCase(), dir: b.direction === 'short' ? -1 : 1, betId: b.id, date: d.exDate, side: 'income', label: 'DIV',
                 price: num(d.perShare), shares: num(d.shares), value: amt, pl: amt, statusAfter: b.status });
   }
-  return { legs, positions, openPositions, totalRealized, totalUnrealized, totalDividends: +totalDividends.toFixed(2),
+  return { legs, positions, openPositions, totalRealized, totalUnrealized, totalDividends: R(totalDividends, 2),
            unpricedPositions, unpricedCount: unpricedPositions.length, unpricedCostBasis, noFill: _noFill };
 }
 
@@ -41131,18 +41189,18 @@ if (typeof window !== 'undefined') { window._betTrimEvents = _betTrimEvents; win
 // price, or with no exit fill). Win rate = W / (W + L). The Bets cards, the training insights,
 // the confidence factor and the runner all read this - they used to disagree (per position /
 // realizedPL-only / per trade).
-function botTradePl(b) { return +(_betExitRealized(b) + _betTrimEvents(b).reduce((s, x) => s + x.realized, 0)).toFixed(2); }
-function botSettledStats(bets) {
+function botTradePl(b, raw) { const v = _betExitRealized(b) + _betTrimEvents(b).reduce((s, x) => s + x.realized, 0); return raw ? v : +v.toFixed(2); }   // z227: raw for the UNITS view
+function botSettledStats(bets, raw) {
   const closed = (bets || []).filter(b => b && b.status === 'closed');
-  const pl = new Map(closed.map(b => [b, botTradePl(b)]));
-  const plOf = b => (pl.has(b) ? pl.get(b) : botTradePl(b));
+  const pl = new Map(closed.map(b => [b, botTradePl(b, raw)]));
+  const plOf = b => (pl.has(b) ? pl.get(b) : botTradePl(b, raw));
   const wins = closed.filter(b => pl.get(b) > 0), losses = closed.filter(b => pl.get(b) < 0);
   const sum = arr => arr.reduce((s, b) => s + pl.get(b), 0);
   const grossWin = sum(wins), grossLoss = Math.abs(sum(losses));
   return { closed, wins, losses, flat: closed.length - wins.length - losses.length, plOf,
     winRate: (wins.length + losses.length) ? wins.length / (wins.length + losses.length) : null,
-    totalPnl: +sum(closed).toFixed(2), grossWin, grossLoss,
-    avgWin: wins.length ? +(grossWin / wins.length).toFixed(2) : null, avgLoss: losses.length ? +(-grossLoss / losses.length).toFixed(2) : null,
+    totalPnl: raw ? sum(closed) : +sum(closed).toFixed(2), grossWin, grossLoss,
+    avgWin: wins.length ? (raw ? grossWin / wins.length : +(grossWin / wins.length).toFixed(2)) : null, avgLoss: losses.length ? (raw ? -grossLoss / losses.length : +(-grossLoss / losses.length).toFixed(2)) : null,
     profitFactor: grossLoss > 0 && wins.length ? +(grossWin / grossLoss).toFixed(2) : null };
 }
 if (typeof window !== 'undefined') { window.botTradePl = botTradePl; window.botSettledStats = botSettledStats; }
@@ -41709,12 +41767,19 @@ if (typeof window !== 'undefined') { window.renderBotEquityChart = renderBotEqui
 // Institutional risk/performance analytics for the bot book: drawdown, annualized
 // vol, Sharpe/Sortino, profit factor, expectancy, exposure and concentration —
 // computed from the daily equity series + the per-ticker position book.
-function botRiskMetrics() {
-  const series = (typeof _botDailySeries === 'function') ? _botDailySeries() : [];
+function botRiskMetrics(UV) {
+  let series = (typeof _botDailySeries === 'function') ? _botDailySeries() : [];
   const bot = botMarkToMarket();
-  const acct = botTickerLedger(bot.bets || [], _botPriceOf);
+  let acct = botTickerLedger(bot.bets || [], _botPriceOf);
   const startBank = (bot.capitalBase != null && isFinite(bot.capitalBase) && bot.capitalBase > 0) ? bot.capitalBase
     : ((bot.startingBankroll != null && isFinite(bot.startingBankroll)) ? bot.startingBankroll : BOT_STARTING_BANKROLL);
+  // z227: UNITS - each day's value at that day's price of the unit, the ledger on the unit trades (_botUnitView),
+  // SPY in the unit too; risk-free 0 (the unit itself is the yardstick)
+  const _uv = UV && UV.u && UV.conv ? UV : null;
+  if (_uv) {
+    series = series.map(p => { const k = _uv.u(p.date); return k != null ? Object.assign({}, p, { value: p.value * k, flow: (p.flow || 0) * k }) : null; }).filter(Boolean);
+    acct = botTickerLedger([..._uv.conv.values()], t => { const x = _botPriceOf(t); return x != null && isFinite(x) ? x * _uv.uNow : null; }, true);
+  }
 
   const rets = [];
   for (let i = 1; i < series.length; i++) {
@@ -41726,7 +41791,7 @@ function botRiskMetrics() {
   const varc = n > 1 ? rets.reduce((x, y) => x + (y - mean) ** 2, 0) / (n - 1) : 0;
   const dailyVol = Math.sqrt(varc);
   const annVol = dailyVol * Math.sqrt(252);
-  const rfDaily = 0.044 / 252;                          // ~4.4% risk-free
+  const rfDaily = _uv ? 0 : 0.044 / 252;               // ~4.4% risk-free (z227: 0 in a unit)
   const sharpe = (n >= 5 && dailyVol > 0) ? ((mean - rfDaily) / dailyVol) * Math.sqrt(252) : null;
   const dn = rets.filter(r => r < 0);
   const ddev = dn.length ? Math.sqrt(dn.reduce((x, y) => x + y * y, 0) / dn.length) : 0;
@@ -41754,7 +41819,7 @@ function botRiskMetrics() {
     posVals.push({ ticker: p.ticker, mv });
   }
   const netExp = longExp - shortExp;
-  const totalValue = startBank + acct.totalRealized + acct.totalUnrealized;
+  const totalValue = _uv ? _uv.pvU : startBank + acct.totalRealized + acct.totalUnrealized;
   posVals.sort((a, b) => b.mv - a.mv);
   const topConc = grossExp > 0 && posVals.length ? posVals[0].mv / grossExp * 100 : 0;
   const top5Conc = grossExp > 0 ? posVals.slice(0, 5).reduce((x, p) => x + p.mv, 0) / grossExp * 100 : 0;
@@ -41770,7 +41835,7 @@ function botRiskMetrics() {
       for (const x of sh) {
         const d = Array.isArray(x) ? x[0] : x.date;
         const v = Array.isArray(x) ? x[1] : (x.close != null ? x.close : x.price);
-        if (d && isFinite(v) && v > 0) sm.set(String(d).slice(0, 10), +v);
+        if (d && isFinite(v) && v > 0) { const dd = String(d).slice(0, 10), k = _uv ? _uv.u(dd) : 1; if (k != null) sm.set(dd, +v * k); }
       }
       const br = [], sr = [];
       for (let i = 1; i < series.length; i++) {
@@ -41786,7 +41851,7 @@ function botRiskMetrics() {
         cov /= betaN; vs /= betaN; vb /= betaN;
         beta = vs > 0 ? cov / vs : null;
         rsq = (vs > 0 && vb > 0) ? (cov * cov) / (vs * vb) : null;
-        const rfd2 = 0.044 / 252;
+        const rfd2 = _uv ? 0 : 0.044 / 252;
         if (beta != null) alphaAnn = ((mb - rfd2) - beta * (ms - rfd2)) * 252;
       }
     }
@@ -41869,8 +41934,10 @@ function _wireBotCapitalReconcile(perf) {
   });
 }
 
-function _botRiskCard() {
-  let r; try { r = botRiskMetrics(); } catch { return ''; }
+function _botRiskCard(UV) {
+  const _uv = UV && UV.u && UV.conv ? UV : null;
+  let r; try { r = botRiskMetrics(_uv); } catch { return ''; }
+  const $0 = v => (_uv ? _uv.fmt(v) : '$' + v.toLocaleString(undefined, { maximumFractionDigits: 0 }));
   const thin = r.nDays < 5;
   const col = (v, good, bad) => v == null ? 'var(--ink-faint)' : v >= good ? 'var(--pos)' : v <= bad ? 'var(--neg)' : 'var(--ink)';
   const pct = (v, dp = 1) => v == null ? '\u2014' : (v * 100).toFixed(dp) + '%';
@@ -41883,14 +41950,14 @@ function _botRiskCard() {
       <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub || ''}</div>
     </div>`;
   const cells = [
-    cell('Sharpe', r.sharpe == null ? '\u2014' : r.sharpe.toFixed(2), col(r.sharpe, 1, 0), 'ann. · 4.4% rf'),
+    cell('Sharpe', r.sharpe == null ? '\u2014' : r.sharpe.toFixed(2), col(r.sharpe, 1, 0), _uv ? `ann. · in ${_uv.short}, rf 0` : 'ann. · 4.4% rf'),
     cell('Sortino', r.sortino == null ? '\u2014' : r.sortino.toFixed(2), col(r.sortino, 1, 0), 'downside-adj'),
     cell('Max Drawdown', pct(r.maxDD), r.maxDD <= -0.15 ? 'var(--neg)' : r.maxDD <= -0.05 ? 'var(--data-amber)' : 'var(--ink)', 'peak-to-trough'),
     cell('Volatility', pct(r.annVol), 'var(--ink)', 'annualized'),
     cell('Profit Factor', pf, r.profitFactor == null ? 'var(--ink-faint)' : (r.profitFactor >= 1.5 ? 'var(--pos)' : r.profitFactor >= 1 ? 'var(--ink)' : 'var(--neg)'), 'gross win / loss'),
-    cell('Expectancy', r.expectancy == null ? '\u2014' : (r.expectancy >= 0 ? '+' : '') + '$' + Math.abs(r.expectancy).toFixed(0), r.expectancy == null ? 'var(--ink-faint)' : (r.expectancy >= 0 ? 'var(--pos)' : 'var(--neg)'), 'per closed trade'),
-    cell('Gross Exposure', '$' + r.grossExp.toLocaleString(undefined, { maximumFractionDigits: 0 }), 'var(--ink)', `${r.grossLev.toFixed(2)}\u00d7 · ${r.cashPct.toFixed(0)}% cash`),
-    cell('Net Exposure', (r.netExp >= 0 ? '+' : '\u2212') + '$' + Math.abs(r.netExp).toLocaleString(undefined, { maximumFractionDigits: 0 }), r.netExp >= 0 ? 'var(--pos)' : 'var(--neg)', `L $${(r.longExp / 1000).toFixed(0)}k / S $${(r.shortExp / 1000).toFixed(0)}k`),
+    cell('Expectancy', r.expectancy == null ? '\u2014' : _uv ? _uv.fmtS(r.expectancy) : (r.expectancy >= 0 ? '+' : '') + '$' + Math.abs(r.expectancy).toFixed(0), r.expectancy == null ? 'var(--ink-faint)' : (r.expectancy >= 0 ? 'var(--pos)' : 'var(--neg)'), 'per closed trade'),
+    cell('Gross Exposure', $0(r.grossExp), 'var(--ink)', `${r.grossLev.toFixed(2)}\u00d7 · ${r.cashPct.toFixed(0)}% cash`),
+    cell('Net Exposure', _uv ? _uv.fmtS(r.netExp) : (r.netExp >= 0 ? '+' : '\u2212') + '$' + Math.abs(r.netExp).toLocaleString(undefined, { maximumFractionDigits: 0 }), r.netExp >= 0 ? 'var(--pos)' : 'var(--neg)', _uv ? `L ${_uv.fmt(r.longExp)} / S ${_uv.fmt(r.shortExp)}` : `L $${(r.longExp / 1000).toFixed(0)}k / S $${(r.shortExp / 1000).toFixed(0)}k`),
     cell('Concentration', r.topConc ? r.topConc.toFixed(0) + '%' : '\u2014', r.topConc >= 40 ? 'var(--neg)' : r.topConc >= 25 ? 'var(--data-amber)' : 'var(--ink)', `${r.topTicker || ''} top · ${r.top5Conc.toFixed(0)}% top-5`),
     cell('Best / Worst Day', pct(r.bestDay) + ' / ' + pct(r.worstDay), 'var(--ink)', 'daily returns'),
     cell('Beta vs SPY', r.beta == null ? '\u2014' : r.beta.toFixed(2), r.beta == null ? 'var(--ink-faint)' : (r.beta > 1.2 ? 'var(--data-amber)' : 'var(--ink)'), r.rsq != null ? 'R\u00b2 ' + (r.rsq * 100).toFixed(0) + '% · ' + r.betaN + 'd' : 'market sensitivity'),
@@ -41907,7 +41974,7 @@ function _botRiskCard() {
   }).join('');
   return `
     <div class="company-card" style="margin:0 0 18px">
-      <h4>Risk &amp; Performance <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">\u00b7 annualized from the daily equity series (${r.nDays} pts)${thin ? ' \u00b7 thin history \u2014 risk ratios firm up over time' : ''}</span></h4>
+      <h4>Risk &amp; Performance <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">\u00b7 annualized from the daily equity series (${r.nDays} pts)${_uv ? ` \u00b7 in ${escapeHtml(_uv.label)}: each day's value at that day's price, SPY too` : ''}${thin ? ' \u00b7 thin history \u2014 risk ratios firm up over time' : ''}</span></h4>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:14px 12px">${cells}</div>
       ${secBars ? `<div style="margin-top:16px;border-top:1px solid var(--rule);padding-top:12px"><div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase;margin-bottom:2px">Sector Exposure <span style="text-transform:none;letter-spacing:0">· % of gross</span></div>${secBars}</div>` : ''}
     </div>`;
@@ -41941,22 +42008,206 @@ async function _botIntraday() {
   const t0 = new Date(Date.parse(pts[0].t) - 60000).toISOString();
   return { points: [{ t: t0, v: base, twr: 1, cumFlow: 0, _base: true }, ...pts.map(p => ({ t: p.t, v: p.v, twr: p.v / base, cumFlow: 0 }))], date: day, base };
 }
+// z227: UNITS - the equity curve in the unit: each close at that day's price of the unit, each deposit on its day; the
+// latest session's 30-min marks at today's (the time-weighted % and the market P/L then come out in the unit)
+function _botUnitNow() { const N = window.Numeraire; return N && typeof N.active === 'function' && N.active() && N.loaded() ? N : null; }
+async function _botIntradayU() {
+  const r = await _botIntraday(), N = _botUnitNow();
+  if (!r || !N) return r;
+  const prevDay = _botDailySeries().filter(p => p.date < r.date).map(p => p.date).pop();
+  const kb = prevDay ? N.u(prevDay) : null, kn = N.uNow();
+  if (kb == null || !(kn > 0)) return null;
+  const base = r.base * kb;
+  return Object.assign({}, r, { base, points: r.points.map(p => (p._base ? Object.assign({}, p, { v: base }) : Object.assign({}, p, { v: p.v * kn, twr: p.v * kn / base }))) });
+}
 function _mountBotEquityChart() {
   const host = document.getElementById('bot-eq-mount');
   if (!host || !window.VChart || !window.VChart.mountFlowChart) return;
-  const series = _botDailySeries();
+  const _N = _botUnitNow();
+  const series = _N ? _botDailySeries().map(p => { const k = _N.u(p.date); return k != null ? Object.assign({}, p, { value: p.value * k, flow: (p.flow || 0) * k }) : null; }).filter(Boolean) : _botDailySeries();
   const recon = Object.keys(_botCloseCache).length > 0;
   let unknown = 0;
   try { unknown = recon ? (botReconstructEquityCurve(botMarkToMarket()).unknownSize || 0) : 0; } catch (e) {}
   const flows = series.filter(p => p.flow).map(p => ({ t: p.date, amount: p.flow, label: 'capital' }));
   window.VChart.mountFlowChart(host, {
-    key: 'bot-equity', title: 'Bot equity', range: 'ALL',
+    key: _N ? 'bot-equity:' + _N.code() : 'bot-equity', title: _N ? `Bot equity in ${_N.label()}` : 'Bot equity', range: 'ALL', unit: !!_N, fresh: !!_N,
     series: { points: series.map(p => ({ t: p.date, v: p.value, flow: p.flow || 0 })), flows },
-    intraday: _botIntraday,
+    intraday: _N ? _botIntradayU : _botIntraday,
     footnote: recon
       ? `The journal marked at every NYSE close since the first trade — trading days only; a weekend fill, trim or deposit lands on the next session; each position marked with the shares it held that day, by a close on or after its entry, foreign listings at that day's FX · 1D: the runner's 30-min marks · dotted line = capital put in${unknown ? ` · ${unknown} position(s) exited by a trim with no recorded size count only when realized` : ''}`
       : 'Loading price history — showing the runner\'s daily marks until the closes arrive.',
   });
+}
+// ============================================================
+//   z227: THE BOT IN A UNIT (the UNITS master switch, numeraire.js)
+//   Every transaction at ITS OWN day's price of the unit: a fill, trim or exit = its price x the unit's
+//   units-per-dollar that day; a live mark = today's; the opening balance and each deposit / withdrawal /
+//   adjustment on its own day. A trade's P/L in the unit = what it sold for in units less what it cost in units -
+//   never the dollar P/L divided by today's price. What a leg's prices don't explain in the dollar journal (fees, a
+//   loss cap, a short's dividend carry) is converted on that leg's day. An option / leveraged-ETF trade: the cash it
+//   committed (notional) on its entry day, that cash plus its P/L on its exit day (now, while open).
+//   The total in the unit = the account now in units less the capital in units; what the trades don't explain is the
+//   change in the unit value of the dollars the bot held as cash - shown as its own line ("dollars held").
+//   The bot keeps trading, sizing and learning in dollars (botPerformance feeds botConfidenceFactor) - only the view converts.
+// ============================================================
+function _botUnitBet(b, u, uNow) {
+  const d10 = x => String(x || '').slice(0, 10);
+  const num = v => (v == null || v === '' || !isFinite(+v)) ? null : +v;
+  const dir = b.direction === 'short' ? -1 : 1;
+  const u0 = u(d10(b.entryDate));
+  if (u0 == null) return null;
+  const c = Object.assign({}, b, { _unit: true, _u0: u0 });
+  const E = num(b.entryPrice);
+  if (E != null) c.entryPrice = E * u0;
+  for (const k of ['notional', 'dollars', 'cashAfter', 'optionPremium', 'optionNet', 'maxGain']) if (num(b[k]) != null) c[k] = +b[k] * u0;
+  // live marks and order levels: what they are in the unit today
+  for (const k of ['lastPrice', 'targetPrice', 'stopPrice', 'optionMark', 'breakeven']) if (num(b[k]) != null) c[k] = +b[k] * uNow;
+  if (Array.isArray(b.dividends)) c.dividends = b.dividends.map(x => { const ux = u(d10(x.exDate)); return Object.assign({}, x, { amount: ux != null && num(x.amount) != null ? +x.amount * ux : null, perShare: ux != null && num(x.perShare) != null ? +x.perShare * ux : null }); });
+  const lin = b.instrument !== 'option' && b.instrument !== 'leveraged_etf';
+  if (lin) {
+    const lg = _betLegs(b);
+    if (lg.unsized) {
+      // the device sold without a share count: the cost of what it sold is unknowable - each sale's booked P/L on its day
+      c._unitApprox = !!lg.realized;
+      c.trims = (lg.sells || []).map(e => { const ut = u(d10(e.date)); return { date: e.date, shares: e.shares || null, fraction: e.fraction || null, price: e.price > 0 && ut != null ? e.price * ut : null, realized: ut != null ? (+e.realized || 0) * ut : 0, origin: 'unit' }; });
+      c.partialSells = [];
+      c.realizedTrim = c.trims.reduce((s, x) => s + x.realized, 0);
+      if (b.status === 'closed') { const u1 = u(d10(b.exitDate || b.entryDate)); const xr = _betExitRealized(b); c.pnl = c.realizedPL = (u1 != null ? xr * u1 : 0) + c.realizedTrim; if (num(b.exitPrice) != null && u1 != null) c.exitPrice = +b.exitPrice * u1; }
+      return c;
+    }
+    const legU = (price, sold, realized, ut) => dir * sold * (price * ut - E * u0) + (realized - dir * (price - E) * sold) * ut;
+    let trimR = 0;
+    c.trims = [];
+    for (const e of lg.sells) {
+      const ut = u(d10(e.date));
+      if (ut == null || !(e.price > 0) || E == null) return null;
+      const r = legU(e.price, e.sold, +e.realized || 0, ut);
+      trimR += r;
+      c.trims.push({ date: e.date, shares: e.sold, price: e.price * ut, realized: r, origin: 'unit' });
+    }
+    c.partialSells = [];
+    c.corporateActions = (b.corporateActions || []).filter(a => !(a && a.type === 'split'));   // the legs are on today's share basis already
+    c.realizedTrim = trimR;
+    const sh = num(b.shares) || 0;
+    if (b.status === 'closed') {
+      const u1 = u(d10(b.exitDate || b.entryDate));
+      if (u1 == null) return null;
+      const X = num(b.exitPrice), xr = _betExitRealized(b);
+      const exitU = (X != null && sh > 0 && E != null) ? legU(X, sh, xr, u1) : xr * u1;
+      if (X != null) c.exitPrice = X * u1;
+      c.pnl = c.realizedPL = exitU + trimR;
+    } else if (E != null && sh > 0) {
+      const live = num(b.lastPrice);
+      c.pnl = live != null ? dir * sh * (live * uNow - E * u0) : (num(b.pnl) != null ? +b.pnl * uNow : 0);
+    }
+    return c;
+  }
+  // options, leveraged ETFs: the committed cash on its entry day, that cash + its P/L on its exit day (now while open)
+  const N0 = num(b.notional) || 0;
+  if ((Array.isArray(b.trims) && b.trims.length) || (Array.isArray(b.partialSells) && b.partialSells.length)) {
+    // a part sold before the exit: its booked P/L on its day (the cost of that part isn't split out on these records)
+    c._unitApprox = true;
+    c.trims = _betTrimEvents(b).map(e => { const ut = u(e.date); return { date: e.date, realized: ut != null ? e.realized * ut : 0, origin: 'unit' }; });
+    c.partialSells = [];
+    c.realizedTrim = c.trims.reduce((x, e) => x + e.realized, 0);
+  }
+  if (b.status === 'closed') {
+    const u1 = u(d10(b.exitDate || b.entryDate));
+    if (u1 == null) return null;
+    const R = num(b.realizedPL) != null ? +b.realizedPL : (num(b.pnl) || 0);
+    c.pnl = c.realizedPL = (N0 + R) * u1 - N0 * u0;
+    if (num(b.optionExit) != null) c.optionExit = +b.optionExit * u1;
+    if (num(b.exitPrice) != null) c.exitPrice = +b.exitPrice * u1;
+  } else {
+    c.pnl = (N0 + (num(b.pnl) || 0)) * uNow - N0 * u0;
+  }
+  return c;
+}
+// The Bets tab's numbers in the unit (null with UNITS off, or while the unit's history loads - the tab re-renders on load)
+function _botUnitView(filterTicker, perf, book) {
+  const N = (typeof window !== 'undefined') ? window.Numeraire : null;
+  if (!N || typeof N.active !== 'function' || !N.active() || typeof N.u !== 'function') return null;
+  if (!N.loaded()) { N.ready().then(() => { if (document.getElementById('bets-body')) renderBetsTab(); }).catch(() => {}); return { loading: true, label: N.label() }; }
+  const uNow = N.uNow();
+  if (!(uNow > 0)) return null;
+  const d10 = x => String(x || '').slice(0, 10);
+  const memo = new Map(), u = d => { if (!d) return null; if (!memo.has(d)) memo.set(d, N.u(d)); return memo.get(d); };
+  const bot = botMarkToMarket();
+  const all = bot.bets || [];
+  // keyed by the trade, not the object - botPerformance read its own copy of the bot state
+  const keyOf = b => b.id || `${b.ticker}|${b.direction}|${b.entryDate}|${b.entryPrice}|${b.optionStrike || ''}|${b.optionExpiry || ''}`;
+  const conv = new Map(), skipped = [];
+  for (const b of all) { const c = _botUnitBet(b, u, uNow); if (c) conv.set(keyOf(b), c); else skipped.push(b); }
+  const cl = b => conv.get(keyOf(b));
+  const bets = (perf.bets || []).map(cl).filter(Boolean);
+  const priceU = t => { const p = _botPriceOf(t); return p != null && isFinite(p) ? p * uNow : null; };
+  const acct = botTickerLedger(bets, priceU, true);
+  const ss = botSettledStats(bets, true);
+  // capital: the opening balance on the first day + every dated deposit / withdrawal / adjustment on its own day
+  const start = (isFinite(bot.startingBankroll) && bot.startingBankroll > 0) ? bot.startingBankroll : BOT_STARTING_BANKROLL;
+  const txns = Array.isArray(bot.transactions) ? bot.transactions : [];
+  const capTx = txns.filter(t => t && /^(deposit|withdrawal|adjustment)$/i.test(String(t.type || '')) && isFinite(+t.amount));
+  const days = [d10(bot.startedAt)].concat(all.map(b => d10(b.entryDate)), capTx.map(t => d10(t.ts || t.date))).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)).sort();
+  const day0 = days[0] || null;
+  const undated = !capTx.length && isFinite(bot.cashAdded) && Math.abs(bot.cashAdded) > 0.005;
+  let capU = null, depU = 0;
+  if (day0 && u(day0) != null && !undated) {
+    capU = start * u(day0);
+    for (const t of capTx) {
+      const ty = String(t.type).toLowerCase(), amt = (ty === 'withdrawal' && +t.amount > 0) ? -t.amount : +t.amount, ut = u(d10(t.ts || t.date));
+      if (ut == null) { capU = null; break; }
+      capU += amt * ut; depU += amt * ut;
+    }
+  }
+  const pvUsd = book ? +(book.cash + book.openMarketValue) : perf.currentValue;
+  const pvU = pvUsd * uNow;
+  const totalU = capU != null ? pvU - capU : null;
+  // realized: closed trades (exit + trims) + trims of open trades + dividends - every leg on its own day
+  const allC = all.map(cl).filter(Boolean);
+  const realizedU = allC.reduce((s, c) => s + (c.status === 'closed' ? botTradePl(c, true) : _betTrimEvents(c).reduce((x, e) => x + e.realized, 0)), 0)
+    + allC.reduce((s, c) => s + ((c.dividends || []).reduce((x, d) => x + (+d.amount || 0), 0)), 0);
+  const openC = allC.filter(c => c.status === 'open');
+  const ledOpen = botTickerLedger(openC, priceU, true);
+  const unrealU = ledOpen.totalUnrealized;
+  const openCostU = openC.reduce((s, c) => s + (+c.notional || 0), 0);
+  // fees: the estimate the dollar card uses (or the recorded fee), the entry side on the entry day, the exit side on the exit day
+  const FEE_BPS = 0.0005;
+  let feesU = 0;
+  for (const b of all) {
+    const ue = u(d10(b.entryDate)), ux = b.status === 'closed' ? u(d10(b.exitDate || b.entryDate)) : null;
+    if (ue == null) continue;
+    if (b.fees != null && isFinite(b.fees)) { feesU += b.status === 'closed' && ux != null ? b.fees / 2 * (ue + ux) : b.fees * ue; continue; }
+    const notion = b.notional || (b.shares && b.entryPrice ? b.shares * b.entryPrice : 0) || 0;
+    feesU += notion * FEE_BPS * (ue + (ux != null ? ux : 0));
+  }
+  // SPY over the same window, in the unit (from the benchmark's start day)
+  let spyU = null;
+  const spy = (typeof getStockbookRow === 'function') ? getStockbookRow('SPY') : null, bd = d10(bot.startedAt);
+  if (bot.benchmarkStart && spy && spy.price && bd && u(bd) != null) spyU = ((spy.price * uNow) / (bot.benchmarkStart * u(bd)) - 1) * 100;
+  const retU = totalU != null && capU > 0 ? totalU / capU * 100 : null;
+  const fmt = v => (v == null || !isFinite(v)) ? '—' : N.fmtU(v);
+  const fmtS = v => (v == null || !isFinite(v)) ? '—' : N.fmtU(v, { sign: true });
+  const perfU = Object.assign({}, perf, {
+    bets, _acct: acct, _unit: true,
+    bankroll: perf.bankroll != null ? perf.bankroll * uNow : null,
+    currentValue: pvU, totalPnl: totalU, realizedPnl: realizedU,
+    totalReturnPct: retU != null ? +retU.toFixed(2) : null, originBase: capU, netCapital: capU, cashAdded: depU,
+    winCount: ss.wins.length, lossCount: ss.losses.length, flatCount: ss.flat, closedCount: ss.closed.length, closedPnl: ss.totalPnl,
+    profitFactor: ss.profitFactor, avgWin: ss.avgWin, avgLoss: ss.avgLoss,
+    winRate: (ss.wins.length + ss.losses.length) ? +((ss.wins.length / (ss.wins.length + ss.losses.length)) * 100).toFixed(1) : null,
+    spyReturn: spyU != null ? +spyU.toFixed(2) : null,
+    vsSpyDiff: spyU != null && retU != null ? +(retU - spyU).toFixed(2) : null,
+  });
+  const bookU = book ? Object.assign({}, book, {
+    cash: book.cash * uNow, openMarketValue: book.openMarketValue * uNow, openNotional: openCostU, openExposure: book.openExposure * uNow,
+    openPnl: unrealU, openReturnPct: openCostU > 0 ? +((unrealU / openCostU) * 100).toFixed(2) : null,
+    feesPaid: feesU, cashAdded: depU,
+  }) : null;
+  return {
+    N, uNow, label: N.label(), short: N.short(), perf: perfU, book: bookU, fmt, fmtS, u, conv,
+    capU, pvU, totalU, realizedU, unrealU, dollarsU: totalU != null ? totalU - realizedU - unrealU : null,
+    undated, skipped: skipped.length, approx: allC.filter(c => c._unitApprox).length, day0,
+  };
 }
 function renderBetsTab() {
   const body = document.getElementById('bets-body');
@@ -42019,18 +42270,32 @@ function renderBetsTab() {
     }
   }
   const filter = (document.getElementById('bets-filter')?.value || '').trim().toUpperCase() || null;
-  const perf = botPerformance(filter);
+  let perf = botPerformance(filter);
   const today = new Date().toISOString().slice(0, 10);
+  // z227: UNITS - the whole tab in the unit (each transaction on its own day; _botUnitView), set below once `book` is in
+  let _UV = null;
+  const _m2 = v => (_UV ? _UV.fmt(v) : '$' + (+v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const _m0 = v => (_UV ? _UV.fmt(v) : '$' + (+v).toLocaleString(undefined, { maximumFractionDigits: 0 }));
+  const _p2 = v => (_UV ? _UV.fmt(v) : '$' + (+v).toFixed(2));
 
   // z127: thousands separators and a real minus sign (a loss used to print as "$209.63")
-  const fmtPnl = (v) => v == null ? '—' : `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const fmtPnl = (v) => v == null ? '—' : _UV ? _UV.fmtS(v) : `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const pnlColor = (v) => v > 0 ? 'var(--pos)' : v < 0 ? 'var(--neg)' : 'var(--ink-dim)';
   const dirBadge = (d) => d === 'long'
     ? `<span style="color:var(--pos);font-weight:700">▲ LONG</span>`
     : `<span style="color:var(--neg);font-weight:700">▼ SHORT</span>`;
 
   // ---- Performance summary cards ----
-  const book = (typeof botBookValue === 'function') ? botBookValue() : null;
+  let book = (typeof botBookValue === 'function') ? botBookValue() : null;
+  let _uvNote = '', _perfUsd = null;
+  {
+    const uv = _botUnitView(filter, perf, book);
+    if (uv && uv.loading) _uvNote = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);margin:8px 0">UNITS: loading ${escapeHtml(uv.label)}'s price history - dollars until it's in…</div>`;
+    else if (uv) {
+      _perfUsd = perf; _UV = uv; perf = uv.perf; book = uv.book;
+      _uvNote = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin:10px 0 0;line-height:1.55;border-left:2px solid var(--amber);padding-left:8px">UNITS <b>${escapeHtml(uv.label)}</b>: every fill, trim, exit, fee and deposit at ${escapeHtml(uv.short)}'s price ON ITS DAY, live marks at today's · a trade's P/L = what it sold for in ${escapeHtml(uv.short)} − what it cost in ${escapeHtml(uv.short)} (a trade can make dollars and lose ${escapeHtml(uv.short)}) · the bot still trades, sizes and learns in dollars${uv.skipped ? ` · ${uv.skipped} trade${uv.skipped === 1 ? '' : 's'} before ${escapeHtml(uv.short)}'s price history left out` : ''}${uv.approx ? ` · ${uv.approx} sold without a share count: their P/L converted on the sale day` : ''}${uv.undated ? ' · deposits without dates: the total in units is blank' : ''}</div>`;
+    }
+  }
   const beatingYou = '';  // (user portfolio comparison wired separately)
   const vsSpyColor = (perf.vsSpyDiff != null)
     ? (perf.vsSpyDiff >= 0 ? 'var(--pos)' : 'var(--neg)') : 'var(--ink-dim)';
@@ -42038,38 +42303,38 @@ function renderBetsTab() {
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px;margin:18px 0">
       <div class="company-card" style="margin:0;border-left:3px solid ${pnlColor(perf.totalPnl)};min-width:0;overflow:hidden;container-type:inline-size">
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">Portfolio Value</div>
-        <div class="bet-card-val" data-fit-max="22" style="font-family:var(--mono);font-size:22px;font-weight:700;color:${pnlColor(perf.totalPnl)};margin-top:4px;white-space:nowrap">$${(book ? +(book.cash + book.openMarketValue).toFixed(2) : perf.currentValue).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}</div>
-        <div style="font-family:var(--mono);font-size:9px;color:${pnlColor(perf.totalPnl)};margin-top:2px">= cash + open positions · ${perf.totalReturnPct >= 0 ? '+' : ''}${perf.totalReturnPct}% on $${(perf.netCapital || 100000).toLocaleString(undefined,{maximumFractionDigits:0})} capital${perf.cashAdded ? ` (${perf.cashAdded > 0 ? '+' : '−'}$${Math.abs(perf.cashAdded).toLocaleString(undefined,{maximumFractionDigits:0})} ${perf.cashAdded > 0 ? 'deposited' : 'withdrawn'})` : ''}</div>
+        <div class="bet-card-val" data-fit-max="22" style="font-family:var(--mono);font-size:22px;font-weight:700;color:${pnlColor(perf.totalPnl)};margin-top:4px;white-space:nowrap">${_UV ? _UV.fmt(_UV.pvU) : _m2(book ? +(book.cash + book.openMarketValue).toFixed(2) : perf.currentValue)}</div>
+        <div style="font-family:var(--mono);font-size:9px;color:${pnlColor(perf.totalPnl)};margin-top:2px">= cash + open positions · ${perf.totalReturnPct == null ? '—' : (perf.totalReturnPct >= 0 ? '+' : '') + perf.totalReturnPct}% on ${_UV ? _UV.fmt(perf.netCapital) : _m0(perf.netCapital || 100000)} capital${_UV ? ' (each on its day)' : ''}${perf.cashAdded ? ` (${perf.cashAdded > 0 ? '+' : '−'}${_m0(Math.abs(perf.cashAdded))} ${perf.cashAdded > 0 ? 'deposited' : 'withdrawn'})` : ''}</div>
       </div>
       ${book ? `<div class="company-card" style="margin:0;border-left:3px solid var(--amber);min-width:0;overflow:hidden;container-type:inline-size">
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">Open Positions</div>
-        <div class="bet-card-val" data-fit-max="19" style="font-family:var(--mono);font-size:19px;font-weight:700;color:var(--ink);margin-top:4px;white-space:nowrap">$${book.openMarketValue.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}</div>
-        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px"><span style="color:${pnlColor(book.openPnl)}">${book.openPnl >= 0 ? '+' : '−'}$${Math.abs(book.openPnl).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})} unrealized${book.openReturnPct != null ? ` (${book.openReturnPct >= 0 ? '+' : '−'}${Math.abs(book.openReturnPct)}%)` : ''}</span> on $${book.openNotional.toLocaleString(undefined,{maximumFractionDigits:0})} cost · ${book.openPositions} open · $${book.openExposure.toLocaleString(undefined,{maximumFractionDigits:0})} exposure (${book.grossLeverage}× gross)</div>
+        <div class="bet-card-val" data-fit-max="19" style="font-family:var(--mono);font-size:19px;font-weight:700;color:var(--ink);margin-top:4px;white-space:nowrap">${_m2(book.openMarketValue)}</div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px"><span style="color:${pnlColor(book.openPnl)}">${book.openPnl >= 0 ? '+' : '−'}${_m2(Math.abs(book.openPnl))} unrealized${book.openReturnPct != null ? ` (${book.openReturnPct >= 0 ? '+' : '−'}${Math.abs(book.openReturnPct)}%)` : ''}</span> on ${_m0(book.openNotional)} cost · ${book.openPositions} open · ${_m0(book.openExposure)} exposure (${book.grossLeverage}× gross)</div>
       </div>
       <div class="company-card" style="margin:0;cursor:pointer;min-width:0;overflow:hidden;container-type:inline-size" id="bets-cash-card" title="Click to feed the bot cash (or withdraw). Recorded as a capital deposit, not P&L — gives the bot more to size trades with.">
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">Cash <span style="color:var(--amber);text-transform:none;letter-spacing:0">✎ edit</span></div>
-        <div class="bet-card-val" data-fit-max="19" style="font-family:var(--mono);font-size:19px;font-weight:700;color:var(--ink);margin-top:4px;white-space:nowrap">$${book.cash.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}</div>
-        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">uninvested · bankroll − cost of open positions${book.cashAdded ? ` · $${book.cashAdded.toLocaleString(undefined,{maximumFractionDigits:0})} ${book.cashAdded >= 0 ? 'added' : 'withdrawn'}` : ''}</div>
+        <div class="bet-card-val" data-fit-max="19" style="font-family:var(--mono);font-size:19px;font-weight:700;color:var(--ink);margin-top:4px;white-space:nowrap">${_m2(book.cash)}</div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">uninvested · bankroll − cost of open positions${book.cashAdded ? ` · ${_m0(book.cashAdded)} ${book.cashAdded >= 0 ? 'added' : 'withdrawn'}` : ''}</div>
       </div>` : ''}
       ${book ? `<div class="company-card" style="margin:0;min-width:0;overflow:hidden;container-type:inline-size">
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">Fees Paid</div>
-        <div class="bet-card-val" data-fit-max="19" style="font-family:var(--mono);font-size:19px;font-weight:700;color:var(--ink);margin-top:4px;white-space:nowrap">$${book.feesPaid.toLocaleString(undefined,{maximumFractionDigits:0})}</div>
+        <div class="bet-card-val" data-fit-max="19" style="font-family:var(--mono);font-size:19px;font-weight:700;color:var(--ink);margin-top:4px;white-space:nowrap">${_m0(book.feesPaid)}</div>
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">est. commission + spread, all trades</div>
       </div>` : ''}
       <div class="company-card" style="margin:0;min-width:0;overflow:hidden;container-type:inline-size">
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">Total P/L</div>
         <div class="bet-card-val" data-fit-max="19" style="font-family:var(--mono);font-size:19px;font-weight:700;color:${pnlColor(perf.totalPnl)};margin-top:4px;white-space:nowrap">${fmtPnl(perf.totalPnl)}</div>
-        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">${fmtPnl(perf.realizedPnl)} realized</div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">${fmtPnl(perf.realizedPnl)} realized${_UV && _UV.dollarsU != null ? ` · <span title="${escapeHtml(`The change in ${_UV.short} of the dollars the bot held as cash - the opening balance, deposits and sale proceeds, from the day each came in. The rest of the total once the trades (realized ${_UV.fmtS(_UV.realizedU)}, open ${_UV.fmtS(_UV.unrealU)}) are counted.`)}" style="cursor:help;color:${pnlColor(_UV.dollarsU)}">${fmtPnl(_UV.dollarsU)} dollars held</span>` : ''}</div>
       </div>
       <div class="company-card" style="margin:0;min-width:0;overflow:hidden;container-type:inline-size">
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">Win Rate</div>
         <div class="bet-card-val" data-fit-max="19" style="font-family:var(--mono);font-size:19px;font-weight:700;color:var(--ink);margin-top:4px;white-space:nowrap">${perf.winRate != null ? perf.winRate + '%' : '—'}</div>
-        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">${perf.winCount}W / ${perf.lossCount}L${perf.flatCount ? ` / ${perf.flatCount} flat` : ''} · ${perf.closedCount} closed</div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">${perf.winCount}W / ${perf.lossCount}L${perf.flatCount ? ` / ${perf.flatCount} flat` : ''} · ${perf.closedCount} closed${_UV ? ` · won or lost in ${escapeHtml(_UV.short)}` : ''}</div>
       </div>
       <div class="company-card" style="margin:0;min-width:0;overflow:hidden;container-type:inline-size">
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">vs SPY</div>
         <div class="bet-card-val" data-fit-max="19" style="font-family:var(--mono);font-size:19px;font-weight:700;color:${vsSpyColor};margin-top:4px;white-space:nowrap">${perf.vsSpyDiff != null ? (perf.vsSpyDiff >= 0 ? '+' : '') + perf.vsSpyDiff + '%' : '—'}</div>
-        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">${perf.spyReturn != null ? `SPY ${perf.spyReturn >= 0 ? '+' : ''}${perf.spyReturn}% · you ${perf.totalReturnPct >= 0 ? '+' : ''}${perf.totalReturnPct}%` : 'benchmark'}</div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">${perf.spyReturn != null ? `SPY ${perf.spyReturn >= 0 ? '+' : ''}${perf.spyReturn}% · you ${perf.totalReturnPct >= 0 ? '+' : ''}${perf.totalReturnPct}%${_UV ? ` (in ${escapeHtml(_UV.short)})` : ''}` : 'benchmark'}</div>
       </div>
       ${(() => {
         // Confidence card — the bot's EARNED aggressiveness (distinct from any
@@ -42086,8 +42351,9 @@ function renderBetsTab() {
         </div>`;
       })()}
     </div>
-    ${_botCapitalReconcileCard(perf)}
-    ${_botRiskCard()}`;
+    ${_uvNote}
+    ${_botCapitalReconcileCard(_perfUsd || perf)}
+    ${_botRiskCard(_UV)}`;
 
   // ---- OPEN POSITIONS aggregation (computed here so the chart can offer the
   //      per-position view; the table that uses it renders further down). ----
@@ -42160,8 +42426,8 @@ function renderBetsTab() {
       <div class="bot-chart__head">
         <div style="min-width:0">
           <div class="bot-chart__title">Bot Equity</div>
-          <div class="bot-chart__val" id="bot-eq-val" style="color:${_upWin ? '#00c805' : '#ff5000'}">$${_lastV.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-          <div class="bot-chart__sub" id="bot-eq-sub"><span style="color:${_upWin ? '#00c805' : '#ff5000'};font-weight:700">${_winDollars >= 0 ? '+' : '\u2212'}$${Math.abs(_winDollars).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${_winPct >= 0 ? '+' : '\u2212'}${Math.abs(_winPct).toFixed(2)}%)</span> <span style="color:var(--ink-faint)">${({ day: 'Today', week: 'Past week', month: 'Past month', ytd: 'Year to date', year: 'Past year', all: 'All time' })[activeWin] || activeWin}</span></div>
+          <div class="bot-chart__val" id="bot-eq-val" style="color:${_upWin ? '#00c805' : '#ff5000'}">${_m2(_lastV)}</div>
+          <div class="bot-chart__sub" id="bot-eq-sub"><span style="color:${_upWin ? '#00c805' : '#ff5000'};font-weight:700">${_winDollars >= 0 ? '+' : '\u2212'}${_m2(Math.abs(_winDollars))} (${_winPct >= 0 ? '+' : '\u2212'}${Math.abs(_winPct).toFixed(2)}%)</span> <span style="color:var(--ink-faint)">${({ day: 'Today', week: 'Past week', month: 'Past month', ytd: 'Year to date', year: 'Past year', all: 'All time' })[activeWin] || activeWin}</span></div>
         </div>
         <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
           <div class="rng-tabs">${_rangeTabs}</div>
@@ -42171,11 +42437,11 @@ function renderBetsTab() {
       ${(() => { const g = (typeof window !== 'undefined') ? window._botLedgerGap : null;
         if (!g || Math.abs(g.gap) < 1) return '';
         const pp = g.parts || {};
-        return `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:4px 0 6px;line-height:1.5">LEDGER CHECK · bankroll-based value ${fmt$(g.bankrollBook)} vs trade ledger ${fmt$(g.ledger)} — <span style="color:var(--red)">${g.gap >= 0 ? '+' : '−'}${fmt$(Math.abs(g.gap))} not explained by recorded trades</span>. Ledger = start ${fmt$(pp.start || 0)} + capital ${fmt$(pp.capital || 0)} + closed P/L ${fmt$(pp.closedPnl || 0)} + trims ${fmt$(pp.partials || 0)} + open ${fmt$(pp.openUnreal || 0)}. The chart follows the ledger (real closes).</div>`; })()}
+        return `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:4px 0 6px;line-height:1.5">LEDGER CHECK · bankroll-based value ${fmtUSD(g.bankrollBook)} vs trade ledger ${fmtUSD(g.ledger)} — <span style="color:var(--red)">${g.gap >= 0 ? '+' : '−'}${fmtUSD(Math.abs(g.gap))} not explained by recorded trades</span>. Ledger = start ${fmtUSD(pp.start || 0)} + capital ${fmtUSD(pp.capital || 0)} + closed P/L ${fmtUSD(pp.closedPnl || 0)} + trims ${fmtUSD(pp.partials || 0)} + open ${fmtUSD(pp.openUnreal || 0)}. The chart follows the ledger (real closes).</div>`; })()}
       <div class="bot-eq-plot"><canvas id="bot-eq-canvas"
-        data-baseval="$${_lastV.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}"
+        data-baseval="${_m2(_lastV)}"
         data-basecol="${_upWin ? '#00c805' : '#ff5000'}"
-        data-basesub="${escapeHtml(`<span style="color:${_upWin ? '#00c805' : '#ff5000'};font-weight:700">${_winDollars >= 0 ? '+' : '\u2212'}$${Math.abs(_winDollars).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${_winPct >= 0 ? '+' : '\u2212'}${Math.abs(_winPct).toFixed(2)}%)</span> <span style="color:var(--ink-faint)">${({ day: 'Today', week: 'Past week', month: 'Past month', ytd: 'Year to date', year: 'Past year', all: 'All time' })[activeWin] || activeWin}</span>`)}"></canvas></div>
+        data-basesub="${escapeHtml(`<span style="color:${_upWin ? '#00c805' : '#ff5000'};font-weight:700">${_winDollars >= 0 ? '+' : '\u2212'}${_m2(Math.abs(_winDollars))} (${_winPct >= 0 ? '+' : '\u2212'}${Math.abs(_winPct).toFixed(2)}%)</span> <span style="color:var(--ink-faint)">${({ day: 'Today', week: 'Past week', month: 'Past month', ytd: 'Year to date', year: 'Past year', all: 'All time' })[activeWin] || activeWin}</span>`)}"></canvas></div>
     </div>`;
   } else {
     chartHtml = `<div class="company-card" style="margin:0 0 18px"><div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);padding:8px 0">Equity curve builds as the bot runs daily — one point per day. Run the scan over multiple days to see the chart and weekly/monthly/yearly performance.</div></div>`;
@@ -42202,7 +42468,7 @@ function renderBetsTab() {
             const _ccy = isFx ? p.ticker.slice(3) : '';
             const _fxPair = c => (['EUR', 'GBP', 'AUD', 'NZD'].includes(c) ? c + 'USD=X' : c + '=X');
             const _sub = t => `<div style="font-size:9px;color:var(--ink-faint);font-weight:400;margin-top:2px;white-space:nowrap">${t}</div>`;
-            const _px = v => v == null || !isFinite(v) ? '—' : isFx ? '$' + (+v).toFixed(v < 0.1 ? 6 : 4) : '$' + (+v).toFixed(2);
+            const _px = v => v == null || !isFinite(v) ? '—' : _UV ? _UV.fmt(+v) : isFx ? '$' + (+v).toFixed(v < 0.1 ? 6 : 4) : '$' + (+v).toFixed(2);
             const _dte = isOpt && p.optionExpiry ? Math.round((Date.parse(p.optionExpiry + 'T21:00:00Z') - Date.now()) / 864e5) : null;
             const _exp = isOpt && p.optionExpiry ? new Date(p.optionExpiry + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : '';
             const _isPut = isOpt && String(p.optionType).toLowerCase() === 'put';
@@ -42212,7 +42478,7 @@ function renderBetsTab() {
             const _bull = _isSpread && /^bull/.test(p.structure || '');
             const _ks = _isSpread ? p.legs.map(l => (+l.strike).toFixed(2).replace(/\.00$/, '')).join('/') : '';
             const _ivTxt = p.ivRegime && p.ivRegime.regime ? ` · IV ${p.ivRegime.regime === 'upper' ? 'rich' : p.ivRegime.regime === 'lower' ? 'cheap' : 'mid'}${p.ivRegime.ivPct != null ? ' ' + Math.round(p.ivRegime.ivPct) + ' pct' : p.ivRegime.ivHv != null ? ' x' + (+p.ivRegime.ivHv).toFixed(2) : ''}` : '';
-            const _tickSub = _isSpread ? _sub(`${_sName(p.structure)} ${_ks} · exp ${_exp}${_dte != null ? ` (${_dte >= 0 ? _dte + ' d' : 'expired'})` : ''}${p.breakeven != null ? ` · breakeven $${(+p.breakeven).toFixed(2)}` : ''}${_ivTxt}`)
+            const _tickSub = _isSpread ? _sub(`${_sName(p.structure)} ${_ks} · exp ${_exp}${_dte != null ? ` (${_dte >= 0 ? _dte + ' d' : 'expired'})` : ''}${p.breakeven != null ? ` · breakeven ${_p2(+p.breakeven)}` : ''}${_ivTxt}`)
               : isOpt ? _sub(`${_isPut ? 'PUT' : 'CALL'} $${(+p.optionStrike).toFixed(2).replace(/\.00$/, '')} · exp ${_exp}${_dte != null ? ` (${_dte >= 0 ? _dte + ' d' : 'expired'})` : ''}${p.delta != null ? ` · Δ ${(+p.delta).toFixed(2)}` : ''}${p.iv != null ? ` · IV ${Math.round(p.iv * 100)}%` : ''}`)
               : isFx ? _sub(`currency · USD per ${escapeHtml(_ccy)}`)
               : /^(TLT|IEF|SHY|TIP|AGG|BND|BNDX|GOVT|LQD|HYG|JNK|EMB)$/.test(p.ticker) ? _sub('bond ETF') : '';
@@ -42222,11 +42488,11 @@ function renderBetsTab() {
             return `
             <tr class="bot-position-row" data-poskey="${escapeHtml(_pkey)}" style="cursor:pointer;${_isSel ? 'background:rgba(212,162,76,0.12);outline:1px solid var(--amber)' : ''}" title="Click to chart ${p.ticker}'s price performance with entry/target/stop">
               <td style="font-family:var(--mono);font-weight:700">${_isSel ? '<span style="color:var(--amber)">▸ </span>' : ''}<span class="bot-ticker-link" data-ticker="${isFx ? escapeHtml(_fxPair(_ccy)) : p.ticker}" style="cursor:pointer;color:var(--amber);text-decoration:underline;text-decoration-style:dotted" title="Open ${isFx ? escapeHtml(_fxPair(_ccy)) : p.ticker} in Valuation">${isFx ? escapeHtml(_ccy) : p.ticker}</span>${_tickSub}${_frozen}</td>
-              <td style="font-family:var(--mono);font-size:11px">${_isSpread ? `<span style="color:${_bull ? 'var(--pos)' : 'var(--neg)'};font-weight:700">${_bull ? '▲' : '▼'} ${_bull ? 'BULL' : 'BEAR'} ${p.structure && /put/.test(p.structure) ? 'PUT' : 'CALL'}</span>${_sub(`${p.credit ? 'credit' : 'debit'} spread · max loss $${(p.notional || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}${p.maxGain ? ` · max gain $${p.maxGain.toLocaleString(undefined, { maximumFractionDigits: 0 })}` : ''}`)}` : isOpt ? `<span style="color:${_isPut ? 'var(--neg)' : 'var(--pos)'};font-weight:700">${_isPut ? '▼ PUT' : '▲ CALL'}</span>${_sub('bought · max loss = premium')}` : dirBadge(p.direction)}${p.instrument === 'leveraged_etf' && p.leveragedEtf ? ` <span style="color:#4ec9a8;font-weight:700">${p.leveragedEtf}</span>` : ''}</td>
+              <td style="font-family:var(--mono);font-size:11px">${_isSpread ? `<span style="color:${_bull ? 'var(--pos)' : 'var(--neg)'};font-weight:700">${_bull ? '▲' : '▼'} ${_bull ? 'BULL' : 'BEAR'} ${p.structure && /put/.test(p.structure) ? 'PUT' : 'CALL'}</span>${_sub(`${p.credit ? 'credit' : 'debit'} spread · max loss ${_m0(p.notional || 0)}${p.maxGain ? ` · max gain ${_m0(p.maxGain)}` : ''}`)}` : isOpt ? `<span style="color:${_isPut ? 'var(--neg)' : 'var(--pos)'};font-weight:700">${_isPut ? '▼ PUT' : '▲ CALL'}</span>${_sub('bought · max loss = premium')}` : dirBadge(p.direction)}${p.instrument === 'leveraged_etf' && p.leveragedEtf ? ` <span style="color:#4ec9a8;font-weight:700">${p.leveragedEtf}</span>` : ''}</td>
               <td style="font-family:var(--mono);font-size:11px;font-weight:700;color:var(--ink)">${_isSpread ? `${p.contracts} spread${p.contracts === 1 ? '' : 's'}${_sub('2 legs × 100 shares')}` : isOpt ? `${p.contracts} contract${p.contracts === 1 ? '' : 's'}${_sub('× 100 shares')}` : isFx ? `${p.shares.toLocaleString(undefined,{maximumFractionDigits:0})} ${escapeHtml(_ccy)}` : p.shares.toLocaleString(undefined,{maximumFractionDigits:2})}</td>
-              <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${_isSpread ? `$${(_optAvg || 0).toFixed(2)}${_sub(`${p.credit ? 'credit' : 'debit'} / sh · $${(p.premPaid * 100).toLocaleString(undefined,{maximumFractionDigits:0})} ${p.credit ? 'received' : 'paid'}`)}` : isOpt ? `$${(_optAvg || 0).toFixed(2)}${_sub(`premium / sh · $${p.premPaid ? (p.premPaid * 100).toLocaleString(undefined,{maximumFractionDigits:0}) : '0'} paid`)}` : _px(avgEntry)}</td>
-              <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${_isSpread ? `$${Math.abs(_optLast || 0).toFixed(2)}${_sub(`${p.credit ? 'cost to close' : 'worth'} / sh${p.markAt ? ' · ' + escapeHtml(String(p.markAt).slice(5, 16).replace('T', ' ')) : ''}${p.lastPrice != null ? ` · ${escapeHtml(p.ticker)} $${p.lastPrice.toFixed(2)}` : ''}`)}` : isOpt ? `$${(_optLast || 0).toFixed(2)}${_sub(`premium${p.markAt ? ' · ' + escapeHtml(String(p.markAt).slice(5, 16).replace('T', ' ')) : ''}${p.lastPrice != null ? ` · ${escapeHtml(p.ticker)} $${p.lastPrice.toFixed(2)}` : ''}`)}` : _px(p.lastPrice)}</td>
-              <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">$${p.notional.toLocaleString(undefined,{maximumFractionDigits:0})}</td>
+              <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${_isSpread ? `${_p2(_optAvg || 0)}${_sub(`${p.credit ? 'credit' : 'debit'} / sh · ${_m0(p.premPaid * 100)} ${p.credit ? 'received' : 'paid'}`)}` : isOpt ? `${_p2(_optAvg || 0)}${_sub(`premium / sh · ${p.premPaid ? _m0(p.premPaid * 100) : _m0(0)} paid`)}` : _px(avgEntry)}</td>
+              <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${_isSpread ? `${_p2(Math.abs(_optLast || 0))}${_sub(`${p.credit ? 'cost to close' : 'worth'} / sh${p.markAt ? ' · ' + escapeHtml(String(p.markAt).slice(5, 16).replace('T', ' ')) : ''}${p.lastPrice != null ? ` · ${escapeHtml(p.ticker)} ${_p2(p.lastPrice)}` : ''}`)}` : isOpt ? `${_p2(_optLast || 0)}${_sub(`premium${p.markAt ? ' · ' + escapeHtml(String(p.markAt).slice(5, 16).replace('T', ' ')) : ''}${p.lastPrice != null ? ` · ${escapeHtml(p.ticker)} ${_p2(p.lastPrice)}` : ''}`)}` : _px(p.lastPrice)}</td>
+              <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${_m0(p.notional)}</td>
               <td style="font-family:var(--mono);font-size:11px;font-weight:700;color:${pnlColor(p.pnl)}">${fmtPnl(p.pnl)}</td>
               <td style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)" title="${p.lots} separate entries rolled into this position">${p.lots}${p.lots > 1 ? ' adds' : ''}</td>
             </tr>`;
@@ -42265,7 +42531,7 @@ function renderBetsTab() {
           for (const L of legsToday) {
             const col = L.side === 'buy' ? (L.dir < 0 ? 'var(--neg)' : 'var(--pos)') : 'var(--ink-dim)';
             const amt = L.side === 'buy'
-              ? (L.value != null ? '$' + L.value.toLocaleString(undefined, { maximumFractionDigits: 0 }) : '<span title="The device sold this trade without recording a share count - its size is unknowable; its realized P/L is exact.">size not recorded</span>')
+              ? (L.value != null ? _m0(L.value) : '<span title="The device sold this trade without recording a share count - its size is unknowable; its realized P/L is exact.">size not recorded</span>')
               : (L.pl != null ? fmtPnl(L.pl) : '—');
             const _b = _betById.get(L.betId);
             const _opt = _b && _b.instrument === 'option';
@@ -42303,8 +42569,8 @@ function renderBetsTab() {
               <strong class="bot-ticker-link" data-ticker="${b.ticker}" style="color:var(--amber);font-family:var(--mono);cursor:pointer;text-decoration:underline;text-decoration-style:dotted" title="Open ${b.ticker} in Valuation">${b.ticker}</strong>
               <span style="font-family:var(--mono);font-size:10px">${dirBadge(b.direction)}${b.instrument === 'option' ? ` <span style="color:#c08ae0;font-weight:700">${(b.optionType||'').toUpperCase()}</span>` : b.instrument === 'leveraged_etf' ? ` <span style="color:#4ec9a8;font-weight:700" title="${b.leveragedEtfMultiplier}x leveraged ETF on ${b.ticker}">${b.leveragedEtf}</span>` : (b.leverage > 1 ? ` <span style="color:#e0b04c">${b.leverage}x</span>` : '')}${b.hedge ? ' 🛡' : ''}</span>
             </div>
-            <div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim)">$${(b.dollars ?? b.notional ?? 0).toFixed(0)} · conf ${((b.confidence||0) * 100).toFixed(0)}% · entry ${b.entryPrice != null ? '$' + Number(b.entryPrice).toFixed(2) : '—'}</div>
-            <div style="font-family:var(--mono);font-size:9px;color:var(--pos);margin-top:3px">cash after: $${b.cashAfter != null ? Number(b.cashAfter).toLocaleString(undefined, {maximumFractionDigits: 0}) : '—'}</div>
+            <div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim)">${_m0(b.dollars ?? b.notional ?? 0)} · conf ${((b.confidence||0) * 100).toFixed(0)}% · entry ${b.entryPrice != null ? _p2(Number(b.entryPrice)) : '—'}</div>
+            <div style="font-family:var(--mono);font-size:9px;color:var(--pos);margin-top:3px">cash after: ${b.cashAfter != null ? _m0(Number(b.cashAfter)) : '$—'}</div>
             <div style="font-family:var(--mono);font-size:8px;color:var(--ink-faint);margin-top:2px">${b.horizonType ? b.horizonType + ' (' + b.horizonDays + 'd)' : ''}${b.tradeStyle ? ' · ' + b.tradeStyle : ''}${b.dalioEnv ? ' · ' + b.dalioEnv : ''}</div>
             <div style="font-size:10px;color:var(--ink-faint);margin-top:6px;line-height:1.4">${(b.rationale || []).slice(0, 2).map(escapeHtml).join(' · ')} <span style="color:var(--amber)">· tap for receipt ›</span></div>
           </div>
@@ -42382,8 +42648,8 @@ function renderBetsTab() {
       <td style="font-family:var(--mono);font-weight:700"><span class="bot-ticker-link" data-ticker="${L.ticker}" style="cursor:pointer;color:var(--amber);text-decoration:underline;text-decoration-style:dotted" title="Open ${L.ticker}">${L.ticker}</span> <span style="color:var(--ink-faint);font-size:9px">${dirTxt}</span></td>
       <td><span class="leg-badge leg-badge--${badgeClass}">${L.label}</span></td>
       <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)"${L.derived ? ' title="Shares from the recorded fraction of the position; price back-solved from the recorded P/L"' : ''}>${L.unsized ? '<span title="Sold by the device without a share count - size unknowable; the P/L is exact" style="color:var(--ink-faint)">not recorded</span>' : L.shares ? (L.derived ? '≈' : '') + L.shares.toLocaleString(undefined,{maximumFractionDigits:2}) + (L.opt ? ' ctr' : '') : '\u2014'}</td>
-      <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${L.price != null ? (L.derived ? '≈' : '') + '$' + L.price.toFixed(2) : '\u2014'}</td>
-      <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${L.value != null ? '$' + L.value.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014'}</td>
+      <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${L.price != null ? (L.derived ? '≈' : '') + _p2(L.price) : '\u2014'}</td>
+      <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${L.value != null ? _m0(L.value) : '\u2014'}</td>
       <td style="font-family:var(--mono);font-size:11px;font-weight:700;color:${isSell && L.pl != null ? pnlColor(L.pl) : 'var(--ink-faint)'}" title="${isSell ? 'Realized vs average cost' : 'Buys/adds book cost basis — P/L is realized on the sell'}">${isSell && L.pl != null ? fmtPnl(L.pl) : '\u2014'}</td>
       <td style="font-family:var(--mono);font-size:10px;color:${st === 'OPEN' ? 'var(--amber)' : 'var(--ink-faint)'}">${st}${isSell ? '' : ' \u203a'}</td>
     </tr>
@@ -42406,7 +42672,7 @@ function renderBetsTab() {
     const _opt = _bets.length && _bets.every(b => b.instrument === 'option') ? _bets[0] : null;
     const _plan = _bets.map(b => {
       const r = b.lastReview || {}, hc = b.horizonClass || (b.horizonType === 'core' ? 'long' : b.horizonType ? 'medium' : '');
-      const what = b.instrument === 'option' ? `${String(b.optionType || '').toUpperCase()} $${b.optionStrike} ${b.optionExpiry ? new Date(b.optionExpiry + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) + " '" + String(b.optionExpiry).slice(2, 4) : ''} ×${b.optionContracts || 1} · premium $${(+b.optionPremium || 0).toFixed(2)}${b.optionMark != null ? ' → $' + (+b.optionMark).toFixed(2) : ''}` : '';
+      const what = b.instrument === 'option' ? `${String(b.optionType || '').toUpperCase()} $${b.optionStrike} ${b.optionExpiry ? new Date(b.optionExpiry + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) + " '" + String(b.optionExpiry).slice(2, 4) : ''} ×${b.optionContracts || 1} · premium ${_p2(+b.optionPremium || 0)}${b.optionMark != null ? ' → $' + (+b.optionMark).toFixed(2) : ''}` : '';
       const day = r.daysHeld != null ? `day ${r.daysHeld} of ~${b.horizonDaysPlanned || '—'}${b.minHoldDays && r.daysHeld < b.minHoldDays ? ` (min hold ${b.minHoldDays})` : ''}` : '';
       const cat = b.catalyst && b.catalyst.date && b.catalyst.days != null && b.catalyst.days >= 0 ? `earnings ${b.catalyst.date}` : '';
       const dec = r.decision ? `<span style="color:${r.decision === 'close' || r.decision === 'flag' ? 'var(--neg)' : r.decision === 'trim' ? 'var(--amber)' : 'var(--ink-dim)'};font-weight:700">${escapeHtml(String(r.decision).toUpperCase())}</span>: ${escapeHtml(r.reason || '')}${r.at ? ` <span style="color:var(--ink-faint)">(${escapeHtml(r.at)})</span>` : ''}` : '';
@@ -42418,8 +42684,8 @@ function renderBetsTab() {
       <td style="font-family:var(--mono);font-weight:700"><span class="bot-ticker-link" data-ticker="${p.ticker}" style="color:var(--amber);text-decoration:underline;text-decoration-style:dotted">${p.ticker}</span></td>
       <td style="font-family:var(--mono);font-size:10px;font-weight:700;color:${p.dir < 0 ? 'var(--neg)' : 'var(--pos)'}">${p.dir < 0 ? 'SHORT' : 'LONG'}</td>
       <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${_opt ? `${_opt.optionContracts || 1} ctr` : p.shares.toLocaleString(undefined,{maximumFractionDigits:2})}</td>
-      <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">$${(_opt ? (+_opt.optionPremium || 0) : p.avgCost).toFixed(2)}</td>
-      <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${_opt ? (_opt.optionMark != null ? '$' + (+_opt.optionMark).toFixed(2) : '\u2014') : (p.live != null ? '$' + p.live.toFixed(2) : '\u2014')}</td>
+      <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${_p2(_opt ? (+_opt.optionPremium || 0) : p.avgCost)}</td>
+      <td style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${_opt ? (_opt.optionMark != null ? _p2(+_opt.optionMark) : '\u2014') : (p.live != null ? _p2(p.live) : '\u2014')}</td>
       <td style="font-family:var(--mono);font-size:11px;font-weight:700;color:${upl != null ? pnlColor(upl) : 'var(--ink-faint)'}">${upl != null ? fmtPnl(upl) : '\u2014'}</td>
       <td style="font-family:var(--mono);font-size:11px;font-weight:700;color:${p.realized > 0 ? 'var(--pos)' : p.realized < 0 ? 'var(--neg)' : 'var(--ink-faint)'}">${p.realized ? fmtPnl(p.realized) : '\u2014'}</td>
     </tr>${_sub}`;
@@ -42436,9 +42702,9 @@ function renderBetsTab() {
         </table>
       </div>
       <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:10px;font-family:var(--mono);font-size:11px" title="Cash (bankroll = starting + realized) + unrealized marks = total value — the same number the equity chart plots.">
-        <span style="color:var(--ink-faint)">Cash (bankroll): <strong style="color:var(--ink)">$${perf.bankroll.toLocaleString(undefined,{maximumFractionDigits:0})}</strong></span>
+        <span style="color:var(--ink-faint)">Cash (bankroll): <strong style="color:var(--ink)">${_m0(perf.bankroll)}</strong></span>
         <span style="color:var(--ink-faint)">Unrealized (open): <strong style="color:${_acct.totalUnrealized >= 0 ? 'var(--pos)' : 'var(--neg)'}">${fmtPnl(_acct.totalUnrealized)}</strong></span>
-        <span style="color:var(--ink-faint)">= Total value: <strong style="color:${pnlColor(perf.totalPnl)}">$${perf.currentValue.toLocaleString(undefined,{maximumFractionDigits:0})}</strong></span>
+        <span style="color:var(--ink-faint)">= Total value: <strong style="color:${pnlColor(perf.totalPnl)}">${_m0(perf.currentValue)}</strong></span>
         <span style="color:var(--ink-faint)">Realized since start: <strong style="color:${perf.realizedPnl >= 0 ? 'var(--pos)' : 'var(--neg)'}">${fmtPnl(perf.realizedPnl)}</strong></span>
         ${_acct.totalDividends ? `<span style="color:var(--ink-faint)" title="Booked on each ex-date: income on longs, paid by shorts - part of cash and of realized">Dividends: <strong style="color:${_acct.totalDividends >= 0 ? 'var(--pos)' : 'var(--neg)'}">${fmtPnl(_acct.totalDividends)}</strong></span>` : ''}
       </div>
