@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z187';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency)
+const VALUATIO_BUILD = '20260615z220';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -14580,10 +14580,10 @@ async function fnHOLD(ticker) {
 // season. US equities live in TRAPP2 / TRAPP2-2; we try the known data roots and
 // cache the result in-session so repeated company-tab opens don't re-fetch.
 const _repoFinancialsCache = {};
-async function fetchRepoFinancials(ticker) {
-  const tk = String(ticker || '').toUpperCase();
-  if (!tk) return null;
-  if (tk in _repoFinancialsCache) return _repoFinancialsCache[tk];
+// z220: the SEC statements as filed (TRAPP2-ANALYTICS data/fin/<T>.json) first, the book's Yahoo file in the gaps, your
+// Review fixes on top - finmerge.js, the same rules as the pipeline's audit (fin_audit.py). Without finmerge.js: the
+// book's file as before.
+async function _fetchBooksFinancials(tk) {
   const bases = [];
   // Prefer the configured data base, then the known equity repos.
   const cfg = (typeof getGitHubDataBase === 'function') ? getGitHubDataBase() : null;
@@ -14597,22 +14597,37 @@ async function fetchRepoFinancials(ticker) {
   let networkError = false;
   for (const base of bases) {
     try {
-      const r = await fetch(`${base}financials/${tk}.json`, { cache: 'no-cache' });
-      if (r.ok) {
-        const j = await r.json();
-        _repoFinancialsCache[tk] = j;
-        return j;
-      }
+      const r = await fetch(`${base}financials/${encodeURIComponent(tk)}.json`, { cache: 'no-cache' });
+      if (r.ok) return { doc: await r.json(), absent: false };
       if (r.status === 404) sawDefinite404 = true;  // file genuinely absent in this repo
     } catch { networkError = true; }  // fetch threw — transient, don't cache as "absent"
   }
-  // Only negative-cache when we got a definitive 404 from at least one repo AND
-  // no transient network error muddied the result. A pure network failure leaves
-  // the cache empty so a later open (after the network recovers) can retry —
-  // otherwise one blip would hide financials for the whole session.
-  if (sawDefinite404 && !networkError) {
-    _repoFinancialsCache[tk] = null;
+  return { doc: null, absent: sawDefinite404 && !networkError };
+}
+async function _fetchSecStatements(tk) {
+  try {
+    const r = await fetch(`${GH_RAW}/TRAPP2-ANALYTICS/main/data/fin/${encodeURIComponent(tk)}.json`, { cache: 'no-cache' });
+    if (r.ok) return { doc: await r.json(), absent: false };
+    return { doc: null, absent: r.status === 404 };          // a foreign issuer / an ETF: no SEC statements
+  } catch { return { doc: null, absent: false }; }
+}
+async function fetchRepoFinancials(ticker) {
+  const tk = String(ticker || '').toUpperCase();
+  if (!tk) return null;
+  if (tk in _repoFinancialsCache) return _repoFinancialsCache[tk];
+  const FM = (typeof window !== 'undefined') ? window.FinMerge : null;
+  const [y, sec] = await Promise.all([_fetchBooksFinancials(tk), FM ? _fetchSecStatements(tk) : Promise.resolve({ doc: null, absent: true })]);
+  if (y.doc || sec.doc) {
+    let out = y.doc;
+    if (FM) {
+      try { out = FM.merge(y.doc, sec.doc, FM.fixesFor(tk)); out._yahooUpdated = y.doc ? y.doc.updated || null : null; out._secUpdated = sec.doc ? sec.doc.updated || null : null; }
+      catch (e) { console.warn('[financials] merge failed - the book\'s file as is', e); out = y.doc; }
+    }
+    if (out) { _repoFinancialsCache[tk] = out; return out; }
   }
+  // Only negative-cache when both said "not found" (a definite 404) - a pure network failure leaves the cache empty
+  // so a later open (after the network recovers) can retry - otherwise one blip would hide financials for the session.
+  if (y.absent && sec.absent) _repoFinancialsCache[tk] = null;
   return null;
 }
 
@@ -14640,7 +14655,7 @@ async function fnFA(ticker) {
     repoFinMeta = repoFin;
     if (repoFin && (repoFin.income?.length || repoFin.balance?.length || repoFin.cashflow?.length)) {
       fmpData = { income: repoFin.income || [], balance: repoFin.balance || [], cashflow: repoFin.cashflow || [] };
-      finSource = `repo · ${repoFin.source || 'yahoo'}${repoFin.updated ? ' · ' + repoFin.updated.slice(0, 10) : ''}`;
+      finSource = (window.FinMerge && repoFin.source) ? window.FinMerge.sourceLabel(repoFin) : `repo · ${repoFin.source || 'yahoo'}${repoFin.updated ? ' · ' + repoFin.updated.slice(0, 10) : ''}`;   // z220
     }
   } catch {}
   // FMP fallback only when the repo had nothing.
@@ -18552,21 +18567,8 @@ document.querySelectorAll('#fin-view-control .seg-btn').forEach(btn => {
 async function loadFinancials(ticker, forceRefresh = false) {
   const el = document.getElementById('financials-content');
   if (!el) return;
-
-  if (!getFmpKey()) {
-    el.innerHTML = `
-      <div class="empty" style="padding:40px;text-align:center;line-height:1.7">
-        <div style="color:var(--amber);font-size:16px;margin-bottom:12px">Financial Modeling Prep API key required</div>
-        <p style="color:var(--ink-dim);font-family:var(--mono);font-size:12px">
-          Free tier: 250 calls/day · <a href="https://site.financialmodelingprep.com/register" target="_blank" style="color:var(--amber)">financialmodelingprep.com/register</a>
-        </p>
-        <p style="color:var(--ink-dim);font-family:var(--mono);font-size:11px;margin-top:14px">
-          Then click <strong>Data Sources</strong> → paste the FMP key → Save.
-        </p>
-      </div>
-    `;
-    return;
-  }
+  // z220: no FMP-key gate here - the statements come from the repos (SEC as filed + the books' Yahoo files) first; the
+  // key is asked for below only when the repos have nothing for this ticker.
 
   // Cache check (avoid re-fetching when toggling statements)
   const cacheKey = ticker + ':' + state.financials.period;
@@ -18592,7 +18594,8 @@ async function loadFinancials(ticker, forceRefresh = false) {
       const cf  = wantQuarterly ? (repoFin.cashflowQuarterly || []) : (repoFin.cashflow || []);
       if (inc.length || bal.length || cf.length) {
         state.financials.ticker = cacheKey;
-        state.financials.data = { income: inc, balance: bal, cashflow: cf, _source: 'repo', _ccy: repoFin.financialCurrency || repoFin.currency || null };   // z187: the statements' currency
+        state.financials.data = { income: inc, balance: bal, cashflow: cf, _source: 'repo', _ccy: repoFin.financialCurrency || repoFin.currency || null,   // z187: the statements' currency
+          _merged: repoFin.source ? repoFin : null };   // z220: both period tables, the TTM, the newest balance sheet, every field's source
         renderFinancials();
         return;
       }
@@ -36104,7 +36107,8 @@ function renderReviewHub() {
   const thesisItems = queue.filter(q => q.type === 'thesis');
   const fieldEditItems = queue.filter(q => q.type === 'fieldEdit');
   // Anything else queued via flagForReview() (derivative links, FX, etc.)
-  const knownTypes = new Set(['sentiment', 'ticker', 'news', 'thesis', 'fieldEdit']);
+  const knownTypes = new Set(['sentiment', 'ticker', 'news', 'thesis', 'fieldEdit', 'dataCheck']);   // z220: dataCheck -> datareview.js
+  const dataItems = queue.filter(q => q.type === 'dataCheck');
   const genericItems = queue.filter(q => !knownTypes.has(q.type));
 
   // Field-edit card — shows every changed field as BEFORE → AFTER for a ticker,
@@ -36208,13 +36212,16 @@ function renderReviewHub() {
       </div>
     </div>`;
 
-  const pendingSection = queue.length ? `
+  // z220: the Market Wrap's checks and the Financials audit's cards (data/review/open.json) + this browser's cross-checks
+  const dataSection = (window.DataReview) ? window.DataReview.section(dataItems) : '';
+  const modelQueue = queue.filter(q => q.type !== 'dataCheck');
+  const pendingSection = modelQueue.length ? `
     <div style="margin-bottom:20px">
       <div class="regime-section-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <span>PENDING REVIEW · ${queue.length}</span>
+        <span>PENDING REVIEW · ${modelQueue.length}</span>
         <span style="display:flex;gap:6px">
           <button class="btn btn-ghost" style="font-size:9px;padding:3px 10px" onclick="reviewApproveSelected()" title="Approve only the items you've checked">✓ Approve selected</button>
-          <button class="btn" style="font-size:9px;background:var(--pos);padding:3px 10px" onclick="reviewAutoApproveAll()" title="Accept the system's current value for every pending item at once">✓✓ Auto-approve all (${queue.length})</button>
+          <button class="btn" style="font-size:9px;background:var(--pos);padding:3px 10px" onclick="reviewAutoApproveAll()" title="Accept the system's current value for every pending item at once (data checks are decided one by one, in DATA CHECKS)">✓✓ Auto-approve all (${modelQueue.length})</button>
         </span>
       </div>
       <div class="gt-section-sub">The system is unsure about these. Your call retrains the model so it recognizes the phrasing next time. Check one or more and "Approve selected", or "Auto-approve all" to accept every current value at once.</div>
@@ -36269,7 +36276,7 @@ function renderReviewHub() {
       </div>
     </div>`;
 
-  body.innerHTML = pendingSection + lexSection + otherSection + `
+  body.innerHTML = dataSection + pendingSection + lexSection + otherSection + `
     <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--rule)">
       <div class="regime-section-title">XTRAPP BACKEND</div>
       <div class="gt-section-sub">The lexicon + tracked posts persist to the XTRAPP repo (data/xtrapp_data.json), wiring into the app like the other data feeds. Export to commit, and the app reads it back on load.</div>
@@ -36410,15 +36417,17 @@ function reviewApproveSelected() {
 if (typeof window !== 'undefined') window.reviewApproveSelected = reviewApproveSelected;
 
 async function reviewAutoApproveAll() {
-  const queue = loadReviewQueue();
+  // z220: the data checks (missing / stale / disagreeing data) are decided one by one - accepting "the current value"
+  // of a missing balance-sheet line would only hide it
+  const queue = loadReviewQueue().filter(q => q.type !== 'dataCheck');
   if (!queue.length) return;
   if (typeof confirm === 'function' && !await appConfirm(`Auto-approve all ${queue.length} pending items, accepting the current value for each?`)) return;
   let approved = 0;
   for (const q of [...queue]) {
     if (_reviewApproveOne(q)) approved++;
   }
-  // Belt-and-suspenders: clear anything that didn't self-remove.
-  saveReviewQueue([]);
+  // Belt-and-suspenders: clear anything that didn't self-remove (the data checks stay).
+  saveReviewQueue(loadReviewQueue().filter(q => q.type === 'dataCheck'));
   renderReviewHub();
   if (typeof flashStatus === 'function') flashStatus(`Auto-approved ${approved} review item(s) — model retrained, changes queued for XTRAPP`, 'success');
 }
@@ -36708,8 +36717,9 @@ function _buildXtrappPayload() {
     bot: (typeof loadBotState === 'function') ? loadBotState() : null,
     botWeights: (typeof loadBotWeights === 'function') ? loadBotWeights() : {},
     // Open review items so the human-in-the-loop queue follows you too.
-    reviewQueue: (typeof loadReviewQueue === 'function') ? loadReviewQueue() : [],
+    reviewQueue: (typeof loadReviewQueue === 'function') ? loadReviewQueue().filter(x => !(x && x.feed)) : [],   // z220: the data-check feed reloads itself
     reviewResolved: (typeof loadReviewResolved === 'function') ? loadReviewResolved() : {},   // z137
+    finFixes: (window.FinMerge ? window.FinMerge.loadFixes() : {}),                                // z220: values entered in Review
     // Unified edit log + edits queue (timestamped manual edits: grades [3-mo TTL],
     // reclassifications, leadership, sector/function — all permanent except grades).
     // XTRAPP is the universal overwrite store; on refresh these re-sync and stale
@@ -37634,6 +37644,17 @@ async function _fetchXtrappDataInner() {
         } catch {}
       }
     } catch {}
+    // z220: the financial-statement fixes - per ticker and line, the newer setAt wins (a removal travels as {del})
+    if (j.finFixes && typeof j.finFixes === 'object' && window.FinMerge) {
+      try {
+        const before = JSON.stringify(window.FinMerge.loadFixes());
+        const merged = window.FinMerge.mergeFixes(window.FinMerge.loadFixes(), j.finFixes);
+        if (JSON.stringify(merged) !== before) {
+          window.FinMerge.saveFixes(merged);
+          for (const t of Object.keys(j.finFixes)) { try { delete _repoFinancialsCache[t]; } catch {} }
+        }
+      } catch (e) { console.warn('[xtrapp] finFixes merge failed:', e.message); }
+    }
     // z137: decisions (tombstones) merge FIRST, so neither copy can resurrect a decided item
     if (j.reviewResolved && typeof j.reviewResolved === 'object') {
       try { saveReviewResolved(Object.assign({}, j.reviewResolved, loadReviewResolved())); } catch {}

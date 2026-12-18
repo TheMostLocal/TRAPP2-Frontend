@@ -14,6 +14,10 @@
 //                               regime certainty (TRAPP2-1 via its mirror), QUANT's live regime gate (the quant_state
 //                               row the QUANT tab reads), Today's Trends, Data Health, the mirror itself.
 //  "Copy report" puts all of it on the clipboard as plain text - paste it into a chat to check the data together.
+//  z220 - the Financials checks (the financial statements audit: missing fields, statements behind the newest 10-Q /
+//  10-K, SEC vs Yahoo, balance sheets that don't add up) and THE REVIEW LINK: every error / stale check and every
+//  Financials card is in Review (data/review/open.json -> datareview.js). A check decided there shows "reviewed" here
+//  and no longer counts on the badge; "In Review" opens the hub.
 //  The button's badge counts errors + stale inputs (red when there is an error). Public files only; stores one
 //  preference (the last tab) in localStorage.
 // ============================================================
@@ -22,7 +26,7 @@
   if (typeof window === 'undefined' || window.__valuatioWrap) return;
   window.__valuatioWrap = true;
 
-  const VER = 'z216';
+  const VER = 'z220';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const TAB_KEY = 'valuatio.wrap.tab';
   const TABS = [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['checks', 'Checks']];
@@ -222,6 +226,14 @@
     return list.sort((a, b) => (ORDER[a.sev] ?? 9) - (ORDER[b.sev] ?? 9));
   }
   const counts = list => list.reduce((o, c) => { o[c.sev] = (o[c.sev] || 0) + 1; return o; }, {});
+  // z220: what still needs a person - a check decided in Review (c.reviewed) is shown, not counted
+  const openCounts = list => counts(list.filter(c => !c.reviewed));
+  const reviewedLabel = c => c.reviewed ? `reviewed ${fmtET(c.reviewed)}` : '';
+  function goReview() {
+    close();
+    try { if (typeof switchTab === 'function') switchTab('review'); } catch (e) {}
+    try { if (window.DataReview) window.DataReview.sync(true); } catch (e) {}
+  }
 
   // ---------------------------------------------------------------- the report ----
   function report() {
@@ -235,9 +247,11 @@
     if (mods) L.push('modules: ' + mods);
     const list = allChecks(), n = counts(list);
     L.push('', `CHECKS - ${['error', 'stale', 'divergence', 'watch', 'ok'].map(k => `${n[k] || 0} ${k}`).join(' · ')}`);
+    if (w && w.review) L.push(`REVIEW - ${w.review.open} open in Review (data/review/open.json) · ${w.review.reviewed} reviewed`);
     list.forEach(c => {
       const s = SEV[c.sev] || SEV.watch;
-      L.push(`${s.icon} ${s.label} [${c.area}${c.client ? ' · this browser' : ''}] ${c.title}`);
+      const rv = c.reviewed ? ` [${reviewedLabel(c)}]` : c.review ? ' [in Review]' : '';
+      L.push(`${s.icon} ${s.label} [${c.area}${c.client ? ' · this browser' : ''}] ${c.title}${rv}`);
       if (c.sev !== 'ok') {
         if (c.detail) L.push('   ' + c.detail);
         if (c.fix) L.push('   Fix: ' + c.fix);
@@ -364,15 +378,18 @@
   }
   function checkItem(c) {
     const s = SEV[c.sev] || SEV.watch;
-    return `<div class="wrap-chk" style="border-left-color:${s.color}"><div class="t"><span style="color:${s.color};font-weight:700">${s.icon} ${s.label}</span> <span class="wrap-faint">${esc(c.area)}${c.client ? ' · this browser' : ''}</span><br>${esc(c.title)}</div>`
+    const rv = c.reviewed ? `<div class="r" style="color:var(--pos)">✓ ${esc(reviewedLabel(c))}</div>`
+      : (c.review && c.sev !== 'ok') ? `<div class="r"><button class="btn btn-ghost wrap-review" type="button" data-review="1">In Review →</button>${c.values && c.values.open ? ` <span class="wrap-faint">${c.values.open} card${c.values.open === 1 ? '' : 's'}</span>` : ''}</div>` : '';
+    return `<div class="wrap-chk" style="border-left-color:${s.color};${c.reviewed ? 'opacity:.72' : ''}"><div class="t"><span style="color:${s.color};font-weight:700">${s.icon} ${s.label}</span> <span class="wrap-faint">${esc(c.area)}${c.client ? ' · this browser' : ''}</span><br>${esc(c.title)}</div>`
       + (c.detail && c.sev !== 'ok' ? `<div class="d">${esc(c.detail)}</div>` : '')
-      + (c.fix ? `<div class="f">Fix: ${esc(c.fix)}</div>` : '') + '</div>';
+      + (c.fix ? `<div class="f">Fix: ${esc(c.fix)}</div>` : '') + rv + '</div>';
   }
   function checksView() {
     const w = st.wrap, list = allChecks(), n = counts(list);
+    const rvLine = (w && w.review) ? `<div class="wrap-note" style="color:var(--ink-dim)">Review: <strong>${w.review.open}</strong> open (every error / stale check + every Financials card) · ${w.review.reviewed} reviewed · <button class="btn btn-ghost wrap-review" type="button" data-review="1" style="padding:2px 8px;font-size:9.5px">Open Review →</button></div>` : '';
     let h = `<div class="wrap-sec"><div class="wrap-chips">${['error', 'stale', 'divergence', 'watch', 'ok'].map(k => `<span class="wrap-chip" style="border-color:${SEV[k].color};color:${SEV[k].color}">${SEV[k].icon} ${n[k] || 0} ${k}</span>`).join('')}</div>`
       + '<div class="wrap-note">error = fix the data · stale = older than its schedule · divergence = two independent measures disagree (not an error) · watch = worth a look</div>'
-      + (st.probe ? '' : '<div class="wrap-note">Reading what this browser sees…</div>') + '</div>';
+      + rvLine + (st.probe ? '' : '<div class="wrap-note">Reading what this browser sees…</div>') + '</div>';
     const bad = list.filter(c => c.sev !== 'ok'), good = list.filter(c => c.sev === 'ok');
     h += `<div class="wrap-sec">${bad.map(checkItem).join('') || '<div class="wrap-small">Nothing to fix.</div>'}`
       + (good.length ? `<details class="wrap-details"><summary>${good.length} checks agree</summary>${good.map(checkItem).join('')}</details>` : '') + '</div>';
@@ -394,12 +411,13 @@
     document.querySelectorAll('#wrap-tabs .seg-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.tab === st.tab);
       b.setAttribute('aria-selected', b.dataset.tab === st.tab ? 'true' : 'false');
-      if (b.dataset.tab === 'checks') { const n = counts(allChecks()); const k = (n.error || 0) + (n.stale || 0); b.textContent = k ? `Checks · ${k}` : 'Checks'; }
+      if (b.dataset.tab === 'checks') { const n = openCounts(allChecks()); const k = (n.error || 0) + (n.stale || 0); b.textContent = k ? `Checks · ${k}` : 'Checks'; }
     });
     const w = st.wrap, sub = $('wrap-sub');
     if (sub) sub.innerHTML = w ? `<span>Built ${esc(fmtET(w.generatedAt))} · ${esc(ago(w.generatedAt))}</span><span>Session ${esc(w.session.label)} · ${esc(w.session.state)}</span>` : `<span>${esc(st.wrapErr || 'Loading…')}</span>`;
     const keep = body.scrollTop;
     body.innerHTML = st.tab === 'checks' ? checksView() : periodView(st.tab);
+    body.querySelectorAll('[data-review]').forEach(b => b.addEventListener('click', goReview));   // z220
     body.scrollTop = st.tab === body.dataset.tab ? keep : 0;
     body.dataset.tab = st.tab;
   }
@@ -408,7 +426,7 @@
     const b = $('wrap-badge');
     if (!b) return;
     const list = ((st.wrap && st.wrap.checks) || []).concat(st.probe ? clientChecks(st.wrap, st.probe) : []);
-    const n = counts(list), k = (n.error || 0) + (n.stale || 0);
+    const n = openCounts(list), k = (n.error || 0) + (n.stale || 0);
     if (!k) { b.style.display = 'none'; return; }
     b.style.display = '';
     b.textContent = k > 9 ? '9+' : String(k);
@@ -484,6 +502,8 @@
   #wrap-drawer .wrap-chk .t { font-family:var(--mono); font-size:10.5px; line-height:1.5; color:var(--ink); overflow-wrap:anywhere; }
   #wrap-drawer .wrap-chk .d { font-family:var(--mono); font-size:9.5px; line-height:1.55; color:var(--ink-dim); margin-top:4px; overflow-wrap:anywhere; }
   #wrap-drawer .wrap-chk .f { font-family:var(--mono); font-size:9.5px; line-height:1.5; color:var(--amber); margin-top:4px; overflow-wrap:anywhere; }
+  #wrap-drawer .wrap-chk .r { font-family:var(--mono); font-size:9.5px; margin-top:6px; }
+  #wrap-drawer .wrap-chk .r .btn { padding:3px 9px; font-size:9.5px; }
   #wrap-drawer .wrap-details summary { cursor:pointer; font-family:var(--mono); font-size:10px; color:var(--ink-dim); letter-spacing:.06em; margin:4px 0 8px; }
   #wrap-drawer .wrap-pre { white-space:pre-wrap; overflow-wrap:anywhere; font-family:var(--mono); font-size:9.5px; line-height:1.5; color:var(--ink-dim); background:var(--bg); border:1px solid var(--rule); padding:10px; max-height:320px; overflow:auto; margin:0; }
   #wrap-drawer .wrap-foot { display:flex; flex-wrap:wrap; gap:8px; padding:12px 22px; border-top:1px solid var(--rule); background:var(--bg-card); flex-shrink:0; }
@@ -555,6 +575,7 @@
     setTimeout(() => loadWrap(false), 4000);                    // the badge, after the app's own first loads
     setInterval(() => { if (!document.hidden) loadWrap(false); }, 600000);
   }
-  window.ValuatioWrap = { open, close, report: () => report(), refresh: () => refresh(true) };
+  window.ValuatioWrap = { open, close, report: () => report(), refresh: () => refresh(true),
+    openChecks: () => { st.tab = 'checks'; tabSave('checks'); return open(); } };   // z220: Review -> the report
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
