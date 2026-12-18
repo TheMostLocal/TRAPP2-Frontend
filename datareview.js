@@ -15,12 +15,17 @@
 //  + THIS BROWSER'S CROSS-CHECK: where a Google Sheet is loaded on this device (Data Sources), the Financials page
 //  compares the statements with the sheet's own figures - EPS (TTM), shares, revenue (TTM) - and a gap goes to the
 //  same Review queue. The sheets carry quote-level figures only (no balance sheet), so they can check, not fill.
+//  z225 - BULK FILL (owner 12-18: "a 'use suggested all' button ... being there instead of missing is priority",
+//  "this would also apply to 'use yahoo'"). "Use all suggested" fills every field that HAS a suggested value - one
+//  card's, or every card the current filter shows; fields without one stay open, nothing is written blank.
+//  "Use all Yahoo" takes Yahoo's figure on every SEC-vs-Yahoo card the filter shows. Same fixes, same notes as the
+//  one-field buttons (plus bulk: true), so a later re-check of suggested values can find exactly what was taken.
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.DataReview) return;
 
-  const VER = 'z220';
+  const VER = 'z225';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const SCHEMA = 'valuatio-review-feed/v1';
   const QKEY = () => (typeof REVIEW_QUEUE_KEY !== 'undefined' ? REVIEW_QUEUE_KEY : 'valuatio.reviewQueue.v1');
@@ -100,6 +105,12 @@
     refreshHub();
   }
 
+  // ---------------------------------------------------------------- what a bulk fill can take ----
+  const areaOf = q => q.source === 'Market Wrap' ? 'wrap' : q.source === 'Financials audit' ? 'fin' : 'local';
+  const sugIdx = q => (q && q.kind === 'missing' ? (q.fields || []) : []).reduce((a, f, i) => (f && f.suggested && num(f.suggested.value) != null ? a.concat(i) : a), []);
+  const yahooOk = q => !!(q && q.kind === 'disagree' && q.values && num(q.values.yahoo) != null && q.stmt && q.period && q.field && q.ticker);
+  const bulkCounts = list => (list || []).reduce((n, q) => ({ sug: n.sug + sugIdx(q).length, yahoo: n.yahoo + (yahooOk(q) ? 1 : 0) }), { sug: 0, yahoo: 0 });
+
   // ---------------------------------------------------------------- the cards ----
   function header(q) {
     const s = SEV[q.sev] || SEV.watch;
@@ -130,6 +141,8 @@
     if (q.kind === 'missing' && (q.fields || []).length) {
       body = fieldRows(q);
       actions.push(btn('Save values', `DataReview.save('${id}')`, 'pos'));
+      const nSug = sugIdx(q).length;
+      if (nSug > 1) actions.push(btn(`Use all ${nSug} suggested`, `DataReview.suggestedAll('${id}')`, 'ghost'));
     } else if (q.kind === 'disagree' && q.values && num(q.values.yahoo) != null) {
       body = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin:4px 0">SEC ${esc(fmtV(q.values.sec))} · Yahoo ${esc(fmtV(q.values.yahoo))}</div>`;
       actions.push(btn('Keep the SEC figure', `DataReview.done('${id}')`, 'pos'), btn("Use Yahoo's", `DataReview.useYahoo('${id}')`, 'ghost'));
@@ -149,11 +162,11 @@
   function section(items) {
     if (!st.feed && !st.busy && Date.now() - st.at > 60000) { st.at = Date.now(); sync(false); }
     const list = (items || []).slice().sort((a, b) => (ORDER[a.sev] ?? 9) - (ORDER[b.sev] ?? 9) || (b.mcap || 0) - (a.mcap || 0));
-    const areaOf = q => q.source === 'Market Wrap' ? 'wrap' : q.source === 'Financials audit' ? 'fin' : 'local';
     const n = { all: list.length, fin: 0, wrap: 0, local: 0 }, sev = {};
     list.forEach(q => { n[areaOf(q)]++; sev[q.sev] = (sev[q.sev] || 0) + 1; });
     const shown = list.filter(q => st.filter === 'all' || areaOf(q) === st.filter);
     const page = shown.slice(0, st.limit);
+    const bulk = bulkCounts(shown);
     const chip = (k, label) => `<button class="seg-btn ${st.filter === k ? 'active' : ''}" style="font-size:9.5px" onclick="DataReview.filter('${k}')">${label} · ${n[k]}</button>`;
     const f = st.feed;
     const meta = f ? `feed built ${esc(new Date(f.generatedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))} ET · ${f.counts && f.counts.reviewed ? f.counts.reviewed + ' already reviewed' : ''}` : esc(st.err || 'reading the feed…');
@@ -162,6 +175,8 @@
         <span>DATA CHECKS · ${list.length}${sev.error ? ` · <span style="color:var(--red, var(--neg))">${sev.error} error</span>` : ''}${sev.stale ? ` · <span style="color:var(--amber)">${sev.stale} stale</span>` : ''}</span>
         <span style="display:flex;gap:6px;flex-wrap:wrap">
           ${btn('↻ Re-read', 'DataReview.sync(true)', 'ghost')}
+          ${bulk.sug ? btn(`Use all suggested · ${bulk.sug}`, 'DataReview.suggestedShown()', 'ghost') : ''}
+          ${bulk.yahoo ? btn(`Use all Yahoo · ${bulk.yahoo}`, 'DataReview.useYahooShown()', 'ghost') : ''}
           ${shown.length ? btn(`✓ Mark these ${shown.length} reviewed`, 'DataReview.doneShown()', 'ghost') : ''}
         </span>
       </div>
@@ -224,10 +239,46 @@
     flash(`${q.ticker}: Yahoo's ${q.field} used`);
     decide(id);
   }
+  // z225 bulk fill: the one-field logic, applied to every field / card that has the value - never a blank
+  function fillSuggested(q) {                   // -> number of fields filled on this card
+    const idx = sugIdx(q);
+    if (!idx.length || !window.FinMerge) return 0;
+    idx.forEach(i => { const f = q.fields[i]; window.FinMerge.setFix(q.ticker, fixKey(f), { value: f.suggested.value, note: 'suggested: ' + (f.suggested.how || ''), bulk: true }); });
+    afterFix(q, new Set(idx));                  // a card with fields still open stays in Review with just those
+    return idx.length;
+  }
+  function suggestedAll(id) {
+    const q = find(id);
+    const n = fillSuggested(q);
+    if (n) flash(`${q.ticker}: ${n} suggested value${n === 1 ? '' : 's'} saved${(q.fields || []).length > n ? ` - ${(q.fields || []).length - n} without a suggestion still open` : ''}`);
+  }
+  const shownQ = () => { const res = resolved(); return rawQ().filter(q => q && q.type === 'dataCheck' && !res[q.id] && (st.filter === 'all' || areaOf(q) === st.filter)); };
+  async function suggestedShown() {
+    const cards = shownQ().filter(q => sugIdx(q).length);
+    const total = cards.reduce((s, q) => s + sugIdx(q).length, 0);
+    if (!total || !window.FinMerge) return;
+    const ok = typeof appConfirm === 'function' ? await appConfirm(`Use the suggested value for ${total} field${total === 1 ? '' : 's'} on ${cards.length} card${cards.length === 1 ? '' : 's'}? Each is saved as a fix (it rides in XTRAPP to every device). Fields without a suggestion stay open.`) : true;
+    if (!ok) return;
+    let n = 0;
+    cards.forEach(q => { n += fillSuggested(find(q.id)); });
+    refreshHub();
+    flash(`${n} suggested value${n === 1 ? '' : 's'} saved across ${cards.length} card${cards.length === 1 ? '' : 's'}`);
+  }
+  async function useYahooShown() {
+    const cards = shownQ().filter(yahooOk);
+    if (!cards.length || !window.FinMerge) return;
+    const ok = typeof appConfirm === 'function' ? await appConfirm(`Use Yahoo's figure over the SEC's on ${cards.length} card${cards.length === 1 ? '' : 's'}? Each is saved as a fix (it rides in XTRAPP to every device).`) : true;
+    if (!ok) return;
+    cards.forEach(q => {
+      window.FinMerge.setFix(q.ticker, `${q.stmt}|${q.period}|${q.field}`, { value: q.values.yahoo, note: "Yahoo's figure over the SEC's (your review)", bulk: true });
+      decide(q.id);
+    });
+    refreshHub();
+    flash(`Yahoo's figure used on ${cards.length} card${cards.length === 1 ? '' : 's'}`);
+  }
   function done(id) { decide(id); }
   async function doneShown() {
     const res = resolved();
-    const areaOf = q => q.source === 'Market Wrap' ? 'wrap' : q.source === 'Financials audit' ? 'fin' : 'local';
     const ids = rawQ().filter(q => q && q.type === 'dataCheck' && !res[q.id] && (st.filter === 'all' || areaOf(q) === st.filter)).map(q => q.id);
     if (!ids.length) return;
     const ok = typeof appConfirm === 'function' ? await appConfirm(`Mark these ${ids.length} data checks reviewed? They leave Review on every device and stay down until the problem changes.`) : true;
@@ -296,7 +347,7 @@
     setTimeout(() => sync(false), 6000);                       // after the app's own first loads
     setInterval(() => { if (!document.hidden) sync(false); }, 15 * 60000);
   }
-  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, na, useYahoo, done, doneShown, open, wrap,
+  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap,
     filter: k => { st.filter = k; st.limit = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
     more: () => { st.limit += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); }, state: st };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

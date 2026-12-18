@@ -1023,13 +1023,10 @@ async function _consensusFromBooks() {
 }
 
 async function fetchSignalsConsensus() {
-  const base = DYNAMIC_DATA_BASE;  // always TRAPP2-1 — consensus is written there
-  const url = base + 'signals_consensus.json';
+  // z224: no longer asks TRAPP2-1 for signals_consensus.json first - nothing has written it since z140, so every
+  // load cost a failed mirror read (~50 a day). Built from the books' own signals.json, as the fallback always did.
   try {
-    const r = await fetch(url, { cache: 'no-cache' });
-    let json = null;
-    if (r.ok) json = await r.json();
-    else json = await _consensusFromBooks();                     // z140: the books' own signals.json
+    const json = await _consensusFromBooks();
     if (!json) { console.warn('[signals] no consensus file and no book signals'); return null; }
     _signalsConsensus = json;
     try { localStorage.setItem(SIGNALS_CONSENSUS_KEY, JSON.stringify(json)); } catch {}
