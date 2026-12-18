@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z224';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222)
+var APP_JS_BUILD = '20260615z226';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222)
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -7881,6 +7881,7 @@ function openSourcesModal() {
   if (portAnonEl && typeof getPortSupabaseAnon === 'function') portAnonEl.value = getPortSupabaseAnon();
   const portStatus = document.getElementById('port-supabase-status');
   if (portStatus) portStatus.textContent = (typeof portSupabaseConfigured === 'function' && portSupabaseConfigured()) ? '● connected' : '';
+  if (typeof portAuthRender === 'function') portAuthRender();
   // Analytics (TRAPP2-ANALYTICS) Supabase fields.
   const anUrlEl = document.getElementById('analytics-supabase-url-input');
   if (anUrlEl && typeof getAnalyticsSupabaseUrl === 'function') anUrlEl.value = getAnalyticsSupabaseUrl();
@@ -7953,6 +7954,33 @@ document.getElementById('port-supabase-sync-btn')?.addEventListener('click', asy
   if (typeof portSupabaseLoad === 'function') await portSupabaseLoad();
   if (btn) { btn.textContent = 'Sync Portfolio Now ↗'; btn.disabled = false; }
   if (typeof renderPortfolioTab === 'function') renderPortfolioTab();
+});
+
+// z226: Portfolio sign-in buttons (Data Sources → Portfolio).
+async function _portAuthSubmit(kind) {
+  const emailEl = document.getElementById('port-auth-email'), pwEl = document.getElementById('port-auth-password');
+  const email = (emailEl && emailEl.value || '').trim(), password = (pwEl && pwEl.value) || '';
+  const flash = (m, t) => { if (typeof flashStatus === 'function') flashStatus(m, t); };
+  if (!email || !password) { flash('Enter your email and a password', 'error'); return; }
+  const btn = document.getElementById(kind === 'signup' ? 'port-auth-signup-btn' : 'port-auth-signin-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = kind === 'signup' ? await portAuthSignUp(email, password) : await portAuthSignIn(email, password);
+    if (pwEl) pwEl.value = '';
+    if (!res.ok) { flash(`Portfolio ${kind === 'signup' ? 'sign-up' : 'sign-in'} failed: ${res.msg}`, 'error'); return; }
+    if (kind === 'signup' && !res.signedIn) { flash('Account made. Open the email Supabase sent, confirm it, then sign in here.', 'success'); return; }
+    flash(`Signed in as ${portAuthEmail() || email}`, 'success');
+    portAuthRender();
+    if (typeof portSupabaseLoad === 'function') { await portSupabaseLoad(); if (typeof renderPortfolioTab === 'function') renderPortfolioTab(); }
+  } finally { if (btn) btn.disabled = false; portAuthRender(); }
+}
+document.getElementById('port-auth-signin-btn')?.addEventListener('click', () => _portAuthSubmit('signin'));
+document.getElementById('port-auth-signup-btn')?.addEventListener('click', () => _portAuthSubmit('signup'));
+document.getElementById('port-auth-password')?.addEventListener('keydown', e => { if (e.key === 'Enter') _portAuthSubmit('signin'); });
+document.getElementById('port-auth-signout-btn')?.addEventListener('click', async () => {
+  await portAuthSignOut();
+  portAuthRender();
+  if (typeof flashStatus === 'function') flashStatus('Signed out · the portfolio stays in this browser only', 'success');
 });
 
 // Analytics Supabase (read-only — pipeline writes, app reads).
@@ -9481,7 +9509,7 @@ function renderConnectionsPanel() {
   const keyList = keys.map(([n, k]) => `${has(k) ? '✓' : '✗'} ${n}${localStorage.getItem(k) === KEY_VIA_PROXY ? ' (proxy)' : ''}`).join(' · ') +
     (_keyProxyBase ? ` · key proxy: ${_keyProxyBase.replace(/^https:\/\//, '').split('/')[0]}` : '');
   const nKeys = keys.filter(([, k]) => has(k)).length;
-  const portOk = has('valuatio.portSupabase.url') && has('valuatio.portSupabase.anon');
+  const portOk = has('valuatio.portSupabase.url') && has('valuatio.portSupabase.anon') && (typeof portAuthSignedIn === 'function' && portAuthSignedIn());
   const anaOk = has('valuatio.analyticsSupabase.url') && has('valuatio.analyticsSupabase.anon');
   const botOk = has(SUPABASE_URL_STORAGE) && has(SUPABASE_ANON_STORAGE);
   const ghOk = has('valuatio.github.token');
@@ -9492,7 +9520,7 @@ function renderConnectionsPanel() {
       ${row(has(SHEET_URL_STORAGE), 'Data sources', 'Stock Book data URLs (the four books\' master.csv) and source preference', btn('Open Data Sources', '_homeOpenSources()'))}
       ${row(nKeys >= 3, `API keys · ${nKeys}/${keys.length} set`, keyList, btn('Edit keys', '_homeOpenSources()'))}
       ${row(botOk, 'Supabase · Bot', 'TRAPP2-BOT project (bot trades + equity)', btn('Edit', '_homeOpenSources()'))}
-      ${row(portOk, 'Supabase · Portfolio', 'PORT + ANALYTICS project (portfolio_positions)', btn('Edit', "(()=>{const u=prompt('Portfolio Supabase project URL',localStorage.getItem('valuatio.portSupabase.url')||'');if(u==null)return;const a=prompt('Publishable / anon key',localStorage.getItem('valuatio.portSupabase.anon')||'');if(a==null)return;setPortSupabaseConfig(u.trim(),a.trim());renderConnectionsPanel();})()"))}
+      ${row(portOk, 'Supabase · Portfolio', 'PORT + ANALYTICS project (portfolio_positions) · ' + ((typeof portAuthSignedIn === 'function' && portAuthSignedIn()) ? 'signed in' : 'signed out — sign in under Data Sources'), btn((typeof portAuthSignedIn === 'function' && portAuthSignedIn()) ? 'Account' : 'Sign in', '_homeOpenSources()') + btn('Edit', "(()=>{const u=prompt('Portfolio Supabase project URL',localStorage.getItem('valuatio.portSupabase.url')||'');if(u==null)return;const a=prompt('Publishable / anon key',localStorage.getItem('valuatio.portSupabase.anon')||'');if(a==null)return;setPortSupabaseConfig(u.trim(),a.trim());renderConnectionsPanel();})()"))}
       ${row(anaOk, 'Supabase · Analytics', 'PORT + ANALYTICS project (research grades, analytics_kv)', btn('Edit', "(()=>{const u=prompt('Analytics Supabase project URL',localStorage.getItem('valuatio.analyticsSupabase.url')||'');if(u==null)return;const a=prompt('Publishable / anon key',localStorage.getItem('valuatio.analyticsSupabase.anon')||'');if(a==null)return;setAnalyticsSupabaseConfig(u.trim(),a.trim());renderConnectionsPanel();})()"))}
       <div style="color:var(--ink-faint);font-size:9.5px;margin-top:6px">Keys stay in this browser (localStorage); each device needs its own. ○ = missing.</div>
     </div>`;
@@ -37393,15 +37421,120 @@ function setPortSupabaseConfig(url, anon) {
   if (url) localStorage.setItem(PORT_SUPABASE_URL_STORAGE, url.trim().replace(/\/+$/, '')); else localStorage.removeItem(PORT_SUPABASE_URL_STORAGE);
   if (anon) localStorage.setItem(PORT_SUPABASE_ANON_STORAGE, anon.trim()); else localStorage.removeItem(PORT_SUPABASE_ANON_STORAGE);
 }
-function portSupabaseConfigured() { return !!(getPortSupabaseUrl() && getPortSupabaseAnon()); }
+// z226: portfolio sync also needs a signed-in session. portfolio_positions is
+// owner-only (RLS), so signed out the portfolio stays in this browser only.
+function portSupabaseConfigured() { return !!(getPortSupabaseUrl() && getPortSupabaseAnon() && portAuthSignedIn()); }
 
 function _portSupabaseHeaders(extra) {
   const anon = getPortSupabaseAnon();
+  const sess = _portAuthGet();
   return Object.assign({
     'apikey': anon,
-    'Authorization': `Bearer ${anon}`,
+    'Authorization': `Bearer ${sess ? sess.access_token : anon}`,
     'Content-Type': 'application/json',
   }, extra || {});
+}
+
+// ---- z226: Portfolio sign-in (Supabase Auth, email + password) ----
+// Plain REST against the PORT project's /auth/v1 (the app has no supabase-js).
+// The session (access + refresh token, never the password) lives in this
+// browser's localStorage; the access token is refreshed before it expires.
+const PORT_AUTH_STORAGE = 'valuatio.portSupabase.session';
+function _portAuthGet() {
+  try { const x = JSON.parse(localStorage.getItem(PORT_AUTH_STORAGE) || 'null'); return (x && x.access_token && x.refresh_token) ? x : null; } catch { return null; }
+}
+function _portAuthSave(j) {
+  if (!j || !j.access_token || !j.refresh_token) return null;
+  const x = {
+    access_token: j.access_token, refresh_token: j.refresh_token,
+    expires_at: j.expires_at ? j.expires_at * 1000 : Date.now() + (j.expires_in || 3600) * 1000,
+    email: (j.user && j.user.email) || '', user_id: (j.user && j.user.id) || '',
+  };
+  try { localStorage.setItem(PORT_AUTH_STORAGE, JSON.stringify(x)); } catch { return null; }
+  return x;
+}
+function portAuthSignedIn() { return !!_portAuthGet(); }
+function portAuthEmail() { const x = _portAuthGet(); return x ? x.email : ''; }
+async function _portAuthPost(path, body, bearer) {
+  const anon = getPortSupabaseAnon();
+  const r = await fetch(`${getPortSupabaseUrl()}/auth/v1/${path}`, {
+    method: 'POST',
+    headers: { 'apikey': anon, 'Authorization': `Bearer ${bearer || anon}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  let j = null; try { j = await r.json(); } catch {}
+  return { ok: r.ok, status: r.status, j };
+}
+function _portAuthErr(res) { const j = (res && res.j) || {}; return j.error_description || j.msg || j.message || j.error || `HTTP ${res && res.status}`; }
+let _portAuthRefreshing = null;
+// Refresh the access token when it has under 2 min left (or when forced).
+// A refresh token the server rejects ends the session; a network error keeps it.
+async function portAuthEnsureFresh(force) {
+  const x = _portAuthGet();
+  if (!x || !getPortSupabaseUrl() || !getPortSupabaseAnon()) return false;
+  if (!force && x.expires_at - Date.now() > 120000) return true;
+  if (_portAuthRefreshing) return _portAuthRefreshing;
+  _portAuthRefreshing = (async () => {
+    try {
+      const res = await _portAuthPost('token?grant_type=refresh_token', { refresh_token: x.refresh_token });
+      if (res.ok && _portAuthSave(res.j)) return true;
+      if (res.status >= 400 && res.status < 500) { try { localStorage.removeItem(PORT_AUTH_STORAGE); } catch {} portAuthRender(); }
+      return false;
+    } catch { return false; } finally { _portAuthRefreshing = null; }
+  })();
+  return _portAuthRefreshing;
+}
+async function portAuthSignIn(email, password) {
+  if (!getPortSupabaseUrl() || !getPortSupabaseAnon()) return { ok: false, msg: 'Save the portfolio project URL and anon key first' };
+  const res = await _portAuthPost('token?grant_type=password', { email, password });
+  if (res.ok && _portAuthSave(res.j)) return { ok: true };
+  return { ok: false, msg: _portAuthErr(res) };
+}
+async function portAuthSignUp(email, password) {
+  if (!getPortSupabaseUrl() || !getPortSupabaseAnon()) return { ok: false, msg: 'Save the portfolio project URL and anon key first' };
+  const back = encodeURIComponent(location.origin + location.pathname);
+  const res = await _portAuthPost(`signup?redirect_to=${back}`, { email, password });
+  if (!res.ok) return { ok: false, msg: _portAuthErr(res) };
+  if (res.j && res.j.access_token && _portAuthSave(res.j)) return { ok: true, signedIn: true };
+  return { ok: true, signedIn: false };
+}
+async function portAuthSignOut() {
+  const x = _portAuthGet();
+  try { localStorage.removeItem(PORT_AUTH_STORAGE); } catch {}
+  if (x) { try { await _portAuthPost('logout', {}, x.access_token); } catch {} }
+}
+// Show the signed-in state in the Data Sources modal (Portfolio section).
+function portAuthRender() {
+  const st = document.getElementById('port-auth-status');
+  const inn = portAuthSignedIn();
+  if (st) st.textContent = inn ? `● signed in as ${portAuthEmail() || 'owner'}` : '○ signed out · the portfolio stays in this browser only';
+  const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+  show('port-auth-email', !inn); show('port-auth-password', !inn);
+  show('port-auth-signin-btn', !inn); show('port-auth-signup-btn', !inn); show('port-auth-signout-btn', inn);
+  const ps = document.getElementById('port-supabase-status');
+  if (ps) ps.textContent = portSupabaseConfigured() ? '● connected' : '';
+}
+// A confirmation link that lands back on the app carries the session in the
+// hash (#access_token=...&refresh_token=...). Take it, then clear the hash.
+(function _portAuthFromHash() {
+  try {
+    if (typeof location === 'undefined' || !/access_token=/.test(location.hash || '')) return;
+    const q = new URLSearchParams(location.hash.slice(1));
+    const saved = _portAuthSave({ access_token: q.get('access_token'), refresh_token: q.get('refresh_token'),
+      expires_at: +q.get('expires_at') || 0, expires_in: +q.get('expires_in') || 3600 });
+    history.replaceState(null, '', location.pathname + location.search);
+    if (saved) {
+      // fill in the email from /auth/v1/user
+      fetch(`${getPortSupabaseUrl()}/auth/v1/user`, { headers: { 'apikey': getPortSupabaseAnon(), 'Authorization': `Bearer ${saved.access_token}` } })
+        .then(r => r.ok ? r.json() : null).then(u => { if (u && u.email) { saved.email = u.email; saved.user_id = u.id || ''; localStorage.setItem(PORT_AUTH_STORAGE, JSON.stringify(saved)); } portAuthRender(); })
+        .catch(() => {});
+    }
+  } catch {}
+})();
+if (typeof window !== 'undefined') {
+  setInterval(() => { if (portAuthSignedIn()) portAuthEnsureFresh(); }, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && portAuthSignedIn()) portAuthEnsureFresh(); });
+  Object.assign(window, { portAuthSignedIn, portAuthEmail, portAuthSignIn, portAuthSignUp, portAuthSignOut, portAuthEnsureFresh, portAuthRender });
 }
 
 // Stable id for a portfolio position/record. Prefer an explicit id; else build
@@ -37568,6 +37701,7 @@ function _portSupabaseRow(rec) {
 // lands in Supabase on the spot — no bulk step needed).
 async function portSupabaseUpsert(rec) {
   if (!portSupabaseConfigured()) return false;
+  await portAuthEnsureFresh();
   try {
     const r = await fetch(`${getPortSupabaseUrl()}/rest/v1/${PORT_SUPABASE_TABLE}?on_conflict=id`, {
       method: 'POST',
@@ -37583,6 +37717,7 @@ async function portSupabaseUpsert(rec) {
 // position/watch/track is removed locally, so the mirror stays in sync).
 async function portSupabaseDelete(id) {
   if (!portSupabaseConfigured() || !id) return false;
+  await portAuthEnsureFresh();
   try {
     const r = await fetch(`${getPortSupabaseUrl()}/rest/v1/${PORT_SUPABASE_TABLE}?id=eq.${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -37642,7 +37777,8 @@ function _stableTxnId(t) {
 }
 
 async function portSupabaseSyncAll() {
-  if (!portSupabaseConfigured()) { if (typeof flashStatus === 'function') flashStatus('Portfolio Supabase not configured — add the TRAPP2-PORT URL + anon key in Data Sources', 'error'); return 0; }
+  if (!portSupabaseConfigured()) { if (typeof flashStatus === 'function') flashStatus(portAuthSignedIn() ? 'Portfolio Supabase not configured — add the TRAPP2-PORT URL + anon key in Data Sources' : 'Sign in under Data Sources → Portfolio to sync the portfolio', 'error'); return 0; }
+  if (!(await portAuthEnsureFresh())) { if (typeof flashStatus === 'function') flashStatus('Portfolio sign-in expired — sign in again under Data Sources', 'error'); return 0; }
   // Make sure live prices are available so the enriched market value / P&L
   // columns populate (the #1 reason holdings synced with blank pnl/marketValue
   // was syncing before the Stock Book / quotes had loaded).
@@ -37803,6 +37939,7 @@ async function portSupabaseSyncAll() {
 // the last result on window._portSupabaseLastVerify for the console / UI.
 async function portSupabaseVerifyUsd() {
   if (!portSupabaseConfigured()) return null;
+  await portAuthEnsureFresh();
   const r = await fetch(`${getPortSupabaseUrl()}/rest/v1/${PORT_SUPABASE_TABLE}?select=id,position,updated_at`, { headers: _portSupabaseHeaders() });
   if (!r.ok) { console.warn('[port-supabase] verify read failed', r.status); return null; }
   const rows = await r.json();
@@ -37903,6 +38040,7 @@ if (typeof window !== 'undefined') window.mergePortfolioRecords = mergePortfolio
 // Load the portfolio back from Supabase (fresh-device restore).
 async function portSupabaseLoad() {
   if (!portSupabaseConfigured()) return null;
+  if (!(await portAuthEnsureFresh())) return null;
   try {
     const r = await fetch(`${getPortSupabaseUrl()}/rest/v1/${PORT_SUPABASE_TABLE}?select=id,position&order=updated_at.asc`, { headers: _portSupabaseHeaders() });
     if (!r.ok) { console.warn('[port-supabase] load failed', r.status); return null; }
