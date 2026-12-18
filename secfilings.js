@@ -12,6 +12,11 @@
    data/sec/people/<letter>.json - each person's roles across companies (the profile).
    · Valuation → 'Filings · insiders · short' card: SecFilings.cardHtml(tk, doc) (marketextras.js calls it)
    · CEO / Leadership tool: SecFilings.mountLeaders(tk) puts 'From SEC filings' at the top (app.js fnCEO calls it)
+   z228 - THE MANAGEMENT SCORE (owner 12-17: "Good management should be followed, bad management shown"): 0-100 from
+   the filings (TRAPP2-ANALYTICS pipeline/management_score.py -> data/sec/management/<letter>.json): turnover (8-K
+   5.02), conduct (5.02 sentences, 4.02 / 4.01 / 5.05 / 3.01 / 1.03), insiders (Form 4 selling clusters, open-market
+   buys, sales soon after a 10b5-1 adoption), pay after a CEO / CFO exit, officer tenure. Shown on top of both views
+   with every reason, its points and its filing; 'not scored' when too few filings are read yet.
    ========================================================================== */
 (function () {
   'use strict';
@@ -37,6 +42,40 @@
     return v;
   }
   const doc = tk => J(`data/sec/${encodeURIComponent(tk)}.json`);
+
+  // ------------------------------------------------------------------------------------- z228: the management score
+  const shardOf = tk => { const c = String(tk || '_').charAt(0).toLowerCase(); return /[a-z0-9]/.test(c) ? c : '_'; };
+  async function mgmtOf(tk) {
+    tk = String(tk || '').toUpperCase();
+    const sh = await J(`data/sec/management/${encodeURIComponent(shardOf(tk))}.json`, 30);
+    return ((sh && sh.scores) || {})[tk] || null;
+  }
+  const MCOL = s => (s == null ? 'var(--ink-faint)' : s >= 75 ? 'var(--pos)' : s >= 60 ? 'var(--ink)' : s >= 45 ? 'var(--amber)' : 'var(--neg)');
+  function mgmtHtml(tk, m) {
+    if (!m) return '';
+    const head = `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:.08em;margin:2px 0 4px">MANAGEMENT SCORE · FROM THE FILINGS</div>`;
+    const W = m.window || {};
+    const read = `read: 8-K 5.02 ${W.k502 ? 'line by line ✓' : 'not read line by line yet'} · ${num(W.events)} 8-K${W.events === 1 ? '' : 's'} · ${num(W.form4)} Form 4 trade${W.form4 === 1 ? '' : 's'} · ${num(W.form144)} Form 144 · ${num(W.plans)} 10b5-1 plan row${W.plans === 1 ? '' : 's'}${W.from ? ` · ${esc(W.from)} → ${esc(W.to || '')}` : ''}`;
+    if (m.score == null) {
+      return `<div class="secf-mgmt" style="margin:0 0 8px">${head}<div style="${ROW}"><b style="${DIM}">not scored</b> <span style="${DIM}">- ${esc(m.why || 'too few filings read yet')}</span></div><div style="font-family:var(--mono);font-size:9px;${DIM};margin-top:3px">${read}</div></div>`;
+    }
+    const col = MCOL(m.score), pct = Math.max(0, Math.min(100, m.score));
+    const bar = `<div style="position:relative;height:6px;background:var(--rule);border-radius:3px;margin:5px 0 2px;max-width:320px" title="0-100 · the mark is 60 (nothing adverse on file)">
+        <div style="position:absolute;left:0;top:0;bottom:0;width:${pct}%;background:${col};border-radius:3px;opacity:.85"></div>
+        <div style="position:absolute;left:60%;top:-2px;bottom:-2px;width:1px;background:var(--ink-faint)"></div></div>`;
+    const rs = (m.reasons || []).map(r => `<div style="${ROW}"><b style="color:${r.pts > 0 ? 'var(--pos)' : r.pts < 0 ? 'var(--neg)' : 'inherit'};display:inline-block;min-width:2.4em">${r.pts > 0 ? '+' : r.pts < 0 ? '−' : ''}${Math.abs(r.pts)}</b> ${r.date ? `<span style="${DIM}">${esc(r.date)}</span> ` : ''}${esc(r.text)} ${r.url ? link(r.url, 'filing ↗') : ''}</div>`).join('');
+    return `<div class="secf-mgmt" style="margin:0 0 8px">${head}
+      <div style="display:flex;align-items:baseline;gap:8px;font-family:var(--mono)"><span style="font-size:22px;font-weight:800;color:${col};line-height:1">${m.score}</span><span style="font-size:11px;font-weight:700;color:${col};text-transform:uppercase;letter-spacing:.06em">${esc(m.label)}</span><span style="font-size:9.5px;${DIM}">60 ${m.points >= 0 ? '+' : '−'} ${Math.abs(m.points || 0)}</span></div>${bar}
+      ${rs || `<div style="${ROW};${DIM}">nothing adverse or positive on file in the window - 60</div>`}
+      <div style="font-family:var(--mono);font-size:9px;${DIM};margin-top:4px;line-height:1.5">${read}<br>60 = nothing adverse on file. Turnover (8-K 5.02), conduct (5.02 wording, 4.02 restatement, 4.01 auditor, 5.05 ethics waiver, 3.01 delisting, 1.03 bankruptcy), insiders (3+ sellers in 30 days, open-market buys, a sale within 90 days of a 10b5-1 adoption), pay after a CEO / CFO exit, officer tenure. 75+ strong · 60-74 steady · 45-59 watch · 30-44 weak · under 30 poor. A summary of what was filed - not a judgement of people.</div></div>`;
+  }
+  async function fillMgmt(tk) {
+    const el = document.getElementById(`secf-mgmt-${tk}`);
+    if (!el || el.dataset.done) return;
+    el.dataset.done = '1';
+    const m = await mgmtOf(tk);
+    if (el.isConnected) el.innerHTML = m ? mgmtHtml(tk, m) : '';
+  }
 
   function roleLine(r) {
     const when = r.start || r.end ? `${r.start || '…'} → ${r.end || (r.status === 'former' ? '?' : 'now')}` : (r.asOf ? `as of ${r.asOf}` : '');
@@ -81,7 +120,8 @@
 
   function cardHtml(tk, d) {
     if (!d) return '';
-    return `<div id="secf-card-${esc(tk)}">${changesHtml(d)}${f144Html(d)}${periodicHtml(d)}<div style="font-family:var(--mono);font-size:9px;${DIM};margin-top:6px;line-height:1.5">Read from SEC EDGAR by TRAPP2-ANALYTICS (8-K Item 5.02, Form 144, Form 4, the 10-Q / 10-K's XBRL) twice a day. Leadership history and profiles: the CEO / Leadership tool.</div></div>`;
+    setTimeout(() => fillMgmt(String(tk).toUpperCase()), 0);     // z228: the score on top, filled from its shard
+    return `<div id="secf-card-${esc(tk)}"><div id="secf-mgmt-${esc(String(tk).toUpperCase())}"></div>${changesHtml(d)}${f144Html(d)}${periodicHtml(d)}<div style="font-family:var(--mono);font-size:9px;${DIM};margin-top:6px;line-height:1.5">Read from SEC EDGAR by TRAPP2-ANALYTICS (8-K Item 5.02, Form 144, Form 4, the 10-Q / 10-K's XBRL) twice a day. Leadership history and profiles: the CEO / Leadership tool.</div></div>`;
   }
 
   // ------------------------------------------------------------------------------------- the Leadership tool
@@ -90,7 +130,7 @@
     return ((sh && sh.people) || {})[key] || null;
   }
 
-  function leadersHtml(tk, d) {
+  function leadersHtml(tk, d, m) {
     const L = (d && d.leadership) || {};
     const P = Object.entries(L.people || {}).filter(([, p]) => (p.roles || []).length || p.sold144);
     const rank = p => { const r = p.roles || []; return r.some(x => /^(CEO|Interim CEO)$/.test(x.title) && x.status !== 'former') ? 0 : r.some(x => /CFO|Chair|President/.test(x.title) && x.status !== 'former') ? 1 : r.some(x => x.status !== 'former' && x.kind === 'officer') ? 2 : r.some(x => x.status !== 'former') ? 3 : 4; };
@@ -108,7 +148,7 @@
     return `<div id="secf-leaders" class="company-card" style="margin:0 0 14px">
       <div style="font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--ink-dim);text-transform:uppercase">From SEC filings · ${esc(tk)}</div>
       <div style="font-family:var(--mono);font-size:9.5px;${DIM};margin-top:3px;line-height:1.5">8-K Item 5.02 is the source for changes (who left, who was appointed, effective when); Form 4 / Form 144 titles fill in where no 8-K said ('reported'). An interim role ends when a successor is appointed ('end inferred'). Tap a person for their history here and at other companies.</div>
-      ${ch ? H('CHANGES') + ch : ''}${H('PEOPLE')}${ppl || `<div style="${ROW};${DIM}">no filings read yet for ${esc(tk)}</div>`}
+      ${m ? `<div style="margin-top:8px">${mgmtHtml(tk, m)}</div>` : ''}${ch ? H('CHANGES') + ch : ''}${H('PEOPLE')}${ppl || `<div style="${ROW};${DIM}">no filings read yet for ${esc(tk)}</div>`}
       ${(d.k502Review || []).length ? `<div style="${ROW};color:var(--amber)">${d.k502Review.length} Item 5.02 filing(s) with no change recognised - ${d.k502Review.slice(-3).map(x => link(edgar(d.cik, x.acc), esc(x.filed))).join(' · ')}</div>` : ''}
     </div>`;
   }
@@ -117,11 +157,11 @@
     tk = String(tk || '').toUpperCase();
     const body = document.getElementById('fn-overlay-body');
     if (!body || !tk) return;
-    const d = await doc(tk);
+    const [d, m] = await Promise.all([doc(tk), mgmtOf(tk)]);   // z228: the management score beside the people
     if (!d || !document.getElementById('fn-overlay-body')) return;
     const old = document.getElementById('secf-leaders');
     if (old) old.remove();
-    body.insertAdjacentHTML('afterbegin', leadersHtml(tk, d));
+    body.insertAdjacentHTML('afterbegin', leadersHtml(tk, d, m));
     body.querySelectorAll('#secf-leaders details.secf-person').forEach(el => el.addEventListener('toggle', async () => {
       if (!el.open || el.dataset.loaded) return;
       el.dataset.loaded = '1';
@@ -132,5 +172,5 @@
     }));
   }
 
-  window.SecFilings = { cardHtml, mountLeaders, doc, _leadersHtml: leadersHtml };
+  window.SecFilings = { cardHtml, mountLeaders, doc, mgmtOf, mgmtHtml, VER: 'z228', _leadersHtml: leadersHtml };
 })();
