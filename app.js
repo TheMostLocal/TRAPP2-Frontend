@@ -6086,10 +6086,18 @@ function recalculate() {
 // All formatters return a single string — use withTitle() helper to wrap with
 // a tooltip showing the exact value when displayed in HTML contexts.
 
-function fmt$(n, dec = 2) {
+function fmt$(n, dec = 2, at) {
   if (n == null || !isFinite(n)) return '—';
   let $s = '$', $x = '';
-  if (_CCY_LENS) { n = n * _CCY_LENS.factor; $s = _CCY_LENS.symbol; $x = _CCY_LENS.suffix || ''; }   // z123: valuation in a local currency · z217: in an asset (numeraire.js)
+  // z123: valuation in a local currency · z217: in an asset (numeraire.js) · z224: the UNITS MASTER SWITCH - with a unit
+  // picked, every fmt$ in the app is in it: an amount with no date at today's price, fmt$(v, dec, day) at that day's
+  // (a fill, a close, a saved valuation) - before the unit's history: '—'. Saved text uses fmtUSD (always dollars).
+  const L = _CCY_LENS || ((typeof window !== 'undefined' && window.Numeraire && window.Numeraire.active()) ? window.Numeraire.lensNow() : null);
+  if (L) {
+    let k = L.factor;
+    if (at != null && L.at) { k = L.at(at); if (k == null) return '—'; }
+    n = n * k; $s = L.symbol; $x = L.suffix || '';
+  }
   const abs = Math.abs(n);
   if (abs >= 1e12) return $s + (n/1e12).toFixed(2) + 'T' + $x;
   if (abs >= 1e9)  return $s + (n/1e9).toFixed(2)  + 'B' + $x;
@@ -6102,12 +6110,28 @@ function fmt$(n, dec = 2) {
     // Show enough digits to see the first non-zero digit + 2 more
     effectiveDec = Math.min(8, Math.max(2, -Math.floor(Math.log10(abs)) + 2));
   }
-  if (_CCY_LENS && _CCY_LENS.numeraire && dec === 2 && abs >= 1 && abs < 10) effectiveDec = 4;   // z217: 1.6272 MSFT, not 1.63
+  if (L && L.numeraire && dec === 2 && abs >= 1 && abs < 10) effectiveDec = 4;   // z217: 1.6272 MSFT, not 1.63
   const sign  = n < 0 ? '-' : '';
   const num   = Math.abs(n).toLocaleString(undefined, {
     minimumFractionDigits: effectiveDec, maximumFractionDigits: effectiveDec,
   });
   return sign + $s + num + $x;
+}
+
+// z224: dollars, whatever the UNITS switch says - for text that is SAVED (notes, ledger memos), so a note written
+// while gold is the unit still reads '@ $123.45' tomorrow
+function fmtUSD(n, dec = 2) {
+  const save = _CCY_LENS; _CCY_LENS = { factor: 1, symbol: '$', suffix: '' };
+  try { return fmt$(n, dec); } finally { _CCY_LENS = save; }
+}
+if (typeof window !== 'undefined') window.fmtUSD = fmtUSD;
+// z224: a quarter's EPS in the UNITS switch = a flow over that quarter (the mean of 1 / unit price across it)
+function _epsQ(v, periodEnd) {
+  const N = (typeof window !== 'undefined' && window.Numeraire && window.Numeraire.active()) ? window.Numeraire : null;
+  if (!N || !/^\d{4}-\d{2}-\d{2}/.test(String(periodEnd || ''))) return fmt$(v);
+  const end = String(periodEnd).slice(0, 10), start = new Date(Date.parse(end + 'T00:00:00Z') - 91 * 864e5).toISOString().slice(0, 10);
+  const k = N.uOver(start, end);
+  return k == null ? '—' : N.fmtU(v * k);
 }
 
 function fmtPct(n, dec = 2) {
@@ -6581,7 +6605,7 @@ function renderValuationPositionBar(stock) {
           position: posLabel,
           notes: [{
             ts: new Date().toISOString(),
-            text: `Added to ${posLabel} from Valuation tab @ ${fmt$(stock.price || 0)}`,
+            text: `Added to ${posLabel} from Valuation tab @ ${fmtUSD(stock.price || 0)}`,   // z224: saved text - dollars
             priceAtNote: stock.price || null,
           }],
         });
@@ -6654,21 +6678,32 @@ function renderPositionBarCard(pos, stock) {
     const pl = direction * (currentValue - cost) - (direction === 1 ? (pos.fees || 0) : -(pos.fees || 0));
     const plPct = (pl / Math.abs(cost)) * 100;
     cardClass += pl >= 0 ? ' profit' : ' loss';
-    lineHtml = `${pos.qty} @ ${fmt$(pos.costBasis)} → ${fmt$(stock.price)}`;
-    perfHtml = `<div class="vpb-card-perf ${pl >= 0 ? 'pos' : 'neg'}">${pl >= 0 ? '+' : ''}${fmt$(pl)} (${plPct >= 0 ? '+' : ''}${plPct.toFixed(2)}%)</div>`;
+    lineHtml = `${pos.qty} @ ${fmt$(pos.costBasis, 2, pos.addedAt || pos.createdAt)} → ${fmt$(stock.price)}`;
+    // z224: in a UNIT the gain is today's value in units less the cost in units on the day it was bought
+    const _N = (window.Numeraire && window.Numeraire.active()) ? window.Numeraire : null;
+    const _cU = _N ? _N.toU(cost, pos.addedAt || pos.createdAt) : null, _vU = _N ? _N.toU(currentValue, null) : null;
+    if (_N && _cU != null && _vU != null) {
+      const plU = direction * (_vU - _cU), pctU = plU / Math.abs(_cU) * 100;
+      cardClass = cardClass.replace(/ (profit|loss)$/, '') + (plU >= 0 ? ' profit' : ' loss');
+      perfHtml = `<div class="vpb-card-perf ${plU >= 0 ? 'pos' : 'neg'}">${_N.fmtU(plU, { sign: true })} (${pctU >= 0 ? '+' : ''}${pctU.toFixed(2)}%)</div>`;
+    } else
+    perfHtml = `<div class="vpb-card-perf ${pl >= 0 ? 'pos' : 'neg'}">${pl >= 0 ? '+' : ''}${_N ? fmtUSD(pl) + ' (USD)' : fmt$(pl)} (${plPct >= 0 ? '+' : ''}${plPct.toFixed(2)}%)</div>`;
   } else if (isSold && pos.realizedPL != null) {
     // Closed position with realized P/L recorded
     cardClass += pos.realizedPL >= 0 ? ' profit' : ' loss';
     lineHtml = pos.qty ? `${pos.qty} sold` : 'Sold';
-    perfHtml = `<div class="vpb-card-perf ${pos.realizedPL >= 0 ? 'pos' : 'neg'}">${pos.realizedPL >= 0 ? '+' : ''}${fmt$(pos.realizedPL)} realized</div>`;
+    perfHtml = `<div class="vpb-card-perf ${pos.realizedPL >= 0 ? 'pos' : 'neg'}">${pos.realizedPL >= 0 ? '+' : ''}${(window.Numeraire && window.Numeraire.active()) ? fmtUSD(pos.realizedPL) + ' (USD - its buy and sell days aren\'t on this card)' : fmt$(pos.realizedPL)} realized</div>`;
   } else {
     // Passive position (Watching/Tracking/Avoid) — show price change since added
     cardClass += ' passive';
     // The first note may have priceAtNote captured at add time
     const priceAtAdd = pos.notes?.[0]?.priceAtNote;
     if (priceAtAdd && stock.price) {
-      const pctChange = ((stock.price - priceAtAdd) / priceAtAdd) * 100;
-      lineHtml = `${fmt$(priceAtAdd)} → ${fmt$(stock.price)}`;
+      const _addDay = pos.notes?.[0]?.ts || pos.addedAt || pos.createdAt;
+      const _N2 = (window.Numeraire && window.Numeraire.active()) ? window.Numeraire : null;   // z224: % in the unit
+      const _a = _N2 ? _N2.toU(priceAtAdd, _addDay) : null, _b = _N2 ? _N2.toU(stock.price, null) : null;
+      const pctChange = (_a != null && _b != null) ? (_b / _a - 1) * 100 : ((stock.price - priceAtAdd) / priceAtAdd) * 100;
+      lineHtml = `${fmt$(priceAtAdd, 2, _addDay)} → ${fmt$(stock.price)}`;
       perfHtml = `<div class="vpb-card-perf ${pctChange >= 0 ? 'pos' : 'neg'}">${pctChange >= 0 ? '+' : ''}${pctChange.toFixed(2)}% since add</div>`;
     } else if (stock.price) {
       lineHtml = `Watching @ ${fmt$(stock.price)}`;
@@ -7130,7 +7165,7 @@ function renderSaved() {
         <div class="s-tic">${v.ticker}</div>
         <div class="s-name">${v.name}</div>
         <div class="s-val">
-          ${fmt$(v.price)} → ${fmt$(v.fairValue)}
+          ${fmt$(v.price, 2, v.savedAt)} → ${fmt$(v.fairValue, 2, v.savedAt)}
           <span style="color:${mosColor}">(${mos >= 0 ? '+' : ''}${mos?.toFixed(1)}%)</span>
         </div>
         <div class="s-date">${new Date(v.savedAt).toLocaleString()}</div>
@@ -11777,8 +11812,8 @@ function renderTieIn() {
         <div class="tie-tic">${v.ticker}</div>
         <div class="tie-name">${v.name}${sectorName ? ' · ' + sectorName : ''}</div>
         <div style="font-family:var(--mono);font-size:11px;color:var(--ink-dim);">
-          Saved fair value: <strong style="color:var(--ink)">${fmt$(v.fairValue)}</strong>
-          vs price <strong style="color:var(--ink)">${fmt$(v.price)}</strong>
+          Saved fair value: <strong style="color:var(--ink)">${fmt$(v.fairValue, 2, v.savedAt)}</strong>
+          vs price <strong style="color:var(--ink)">${fmt$(v.price, 2, v.savedAt)}</strong>
         </div>
         <div class="tie-verdict ${verdict}">${verdictText}</div>
       </div>
@@ -13019,8 +13054,8 @@ async function renderStockBookValuations(content) {
                 <td class="sb-name">${v.name || '—'}</td>
                 <td class="sb-sector">${v.sector || '—'}</td>
                 <td>${new Date(v.savedAt).toLocaleDateString()}</td>
-                <td>${v.price != null ? fmt$(v.price) : '—'}</td>
-                <td>${v.fairValue != null ? fmt$(v.fairValue) : '—'}</td>
+                <td>${v.price != null ? fmt$(v.price, 2, v.savedAt) : '—'}</td>
+                <td>${v.fairValue != null ? fmt$(v.fairValue, 2, v.savedAt) : '—'}</td>
                 <td style="color:${mosColor}">${mos != null ? (mos>=0?'+':'') + mos.toFixed(1) + '%' : '—'}</td>
                 <td class="sb-action-cell">
                   <button class="sb-icon-btn" data-act="reload" data-id="${v.id}">Reload</button>
@@ -13398,7 +13433,7 @@ async function openSheetDiagnostics() {
                 <table class="fn-table" style="width:100%;font-size:10px;margin-top:6px">
                   <thead><tr><th>Date</th><th>Price</th></tr></thead>
                   <tbody>
-                    ${sampleData.slice(-5).map(p => `<tr><td>${p.date}</td><td>${fmt$(p.price)}</td></tr>`).join('')}
+                    ${sampleData.slice(-5).map(p => `<tr><td>${p.date}</td><td>${fmt$(p.price, 2, p.date)}</td></tr>`).join('')}
                   </tbody>
                 </table>
               </div>` : ''}
@@ -14565,7 +14600,7 @@ async function fnHOLD(ticker) {
         <div><div class="l">% From High</div><div class="v down">${(((price - high52) / high52) * 100).toFixed(2)}%</div></div>
         <div><div class="l">% From Low</div><div class="v up">+${(((price - low52) / low52) * 100).toFixed(2)}%</div></div>
         <div><div class="l">Avg of Range</div><div class="v">${fmt$((high52 + low52) / 2)}</div></div>
-        ${priceWhen ? `<div><div class="l">Price When Added</div><div class="v">${fmt$(priceWhen)}</div></div>` : ''}
+        ${priceWhen ? `<div><div class="l">Price When Added</div><div class="v">${(window.Numeraire && window.Numeraire.active()) ? fmtUSD(priceWhen) + ' <span style="font-size:9px;color:var(--ink-faint)">USD · no date on file</span>' : fmt$(priceWhen)}</div></div>` : ''}
         ${plPct != null ? `<div><div class="l">P/L Since Added</div><div class="v ${plPct > 0 ? 'up' : 'down'}">${plPct >= 0 ? '+' : ''}${plPct.toFixed(2)}%</div></div>` : ''}
         ${status ? `<div><div class="l">Status</div><div class="v">${status}</div></div>` : ''}
       </div>
@@ -14691,11 +14726,19 @@ async function fnFA(ticker) {
     const NUMFA = _NUM_FA;
     const faUsd = finCcy !== 'USD' && (!!NUMFA || ((state.ccyLens || {})[ticker] || 'USD') !== 'LOCAL');
     const faHist = faUsd ? await fxHistoryUsdPer(finCcy) : null;
+    if (NUMFA && window.Numeraire && window.Numeraire.ccyLoad) { try { await window.Numeraire.ccyLoad(finCcy); } catch (e) {} }
     const faSpot = finCcy === 'USD' ? 1 : _fxRateToUSD(finCcy);
     const FA_NOT_MONEY = /shares|shs|ratio|margin|percent|pct|calendarYear|^date$|period|employees/i;
     const faC = (y, key, kind) => {
       let v = y[key];
       if (v == null || !isFinite(v) || FA_NOT_MONEY.test(key)) return v;
+      // z224: UNITS - one combined rate per day (the statement's currency -> USD -> the unit), over the row's OWN period
+      // (a quarter ~91 days, a year 365); a balance at the period-end close
+      if (NUMFA && window.Numeraire && window.Numeraire.stmtAt) {
+        const days = /^Q/i.test(String(y.period || '')) ? 91 : 365;
+        const m = y.date ? window.Numeraire.stmtAt(finCcy, y.date, kind, days) : null;
+        return m != null ? v * m : null;
+      }
       if (faUsd) {
         const r = (faHist && y.date) ? fxRateAt(faHist, y.date, kind === 'flow' ? 365 : 0) : null;
         const k = r || faSpot;
@@ -15100,9 +15143,9 @@ function fnEE(ticker) {
                 return `
                   <tr>
                     <td>${e.period}</td>
-                    <td>${e.estimate != null ? fmt$(e.estimate) : '—'}</td>
-                    <td>${e.actual != null ? fmt$(e.actual) : '—'}</td>
-                    <td class="${cls}">${surprise != null ? (surprise >= 0 ? '+' : '') + fmt$(surprise) : '—'}</td>
+                    <td>${e.estimate != null ? _epsQ(e.estimate, e.period) : '—'}</td>
+                    <td>${e.actual != null ? _epsQ(e.actual, e.period) : '—'}</td>
+                    <td class="${cls}">${surprise != null ? (surprise >= 0 ? '+' : '') + _epsQ(surprise, e.period) : '—'}</td>
                     <td class="${cls}">${surprisePct != null ? (surprisePct >= 0 ? '+' : '') + surprisePct.toFixed(1) + '%' : '—'}</td>
                   </tr>
                 `;
@@ -17459,8 +17502,8 @@ function fnPORT() {
                 <td>${v.ticker}</td>
                 <td style="text-align:left">${v.name || '—'}</td>
                 <td style="text-align:left;color:var(--ink-dim)">${v.sector || '—'}</td>
-                <td>${v.price != null ? fmt$(v.price) : '—'}</td>
-                <td>${v.fairValue != null ? fmt$(v.fairValue) : '—'}</td>
+                <td>${v.price != null ? fmt$(v.price, 2, v.savedAt) : '—'}</td>
+                <td>${v.fairValue != null ? fmt$(v.fairValue, 2, v.savedAt) : '—'}</td>
                 <td class="${mos > 0 ? 'pos' : mos < 0 ? 'neg' : ''}">${mos != null ? (mos >= 0 ? '+' : '') + mos.toFixed(1) + '%' : '—'}</td>
                 <td style="color:var(--ink-dim);font-size:10px">${new Date(v.savedAt).toLocaleDateString()}</td>
               </tr>
@@ -24388,7 +24431,7 @@ function voidTransaction(txId, reason) {
   t.cashReversed = t.type === 'sell' ? -proceeds : 0;
   saveTransactions(all);
   if (t.type === 'sell' && isFinite(proceeds) && typeof addToCashPosition === 'function') addToCashPosition(-proceeds);
-  if (typeof flashStatus === 'function') flashStatus(`Voided ${t.type.toUpperCase()} ${t.ticker} ${t.qty} — ${fmt$(Math.abs(proceeds))} reversed from cash`, 'success');
+  if (typeof flashStatus === 'function') flashStatus(`Voided ${t.type.toUpperCase()} ${t.ticker} ${t.qty} — ${fmtUSD(Math.abs(proceeds))} reversed from cash`, 'success');
   try { if (typeof renderStockBook === 'function') renderStockBook(); } catch {}
   return true;
 }
@@ -24481,7 +24524,7 @@ function postCashCorrection() {
                       reason: `cash reconciliation: stored ${r.stored} vs expected ${r.expected} (opening ${r.opening} + ledger ${r.flow})`,
                       cashBefore: r.stored, cashAfter: r.expected });
   setCashPosition(r.expected);
-  if (typeof flashStatus === 'function') flashStatus(`Cash corrected to ${fmt$(r.expected)} (${amount >= 0 ? '+' : ''}${fmt$(amount)} adjustment recorded)`, 'success');
+  if (typeof flashStatus === 'function') flashStatus(`Cash corrected to ${fmtUSD(r.expected)} (${amount >= 0 ? '+' : ''}${fmtUSD(amount)} adjustment recorded)`, 'success');
   try { renderStockBook(); } catch {}
   return true;
 }
@@ -25119,7 +25162,7 @@ function _saveEquityFromModal() {
   const noteTs = dateStr ? addedAt : new Date().toISOString();
   const action = pos === 'Short' ? 'Shorted' : 'Bought';
   const autoNoteText = qty && cost
-    ? `${action} ${qty} @ ${fmt$(cost)} on ${dateStr || new Date().toISOString().slice(0, 10)}${notesText ? ` · ${notesText}` : ''}`
+    ? `${action} ${qty} @ ${fmtUSD(cost)} on ${dateStr || new Date().toISOString().slice(0, 10)}${notesText ? ` · ${notesText}` : ''}`
     : notesText;
   const notes = autoNoteText
     ? [{ ts: noteTs, text: autoNoteText, priceAtNote: cost, backdated: !!dateStr && dateStr !== new Date().toISOString().slice(0, 10) }]
@@ -25167,7 +25210,7 @@ function _saveOptionFromModal() {
   // For short position: proceeds in is premium received; max loss theoretically unlimited for short call.
   const addedAt = new Date().toISOString();
   const noteText = qty && premium
-    ? `${action === 'Long' ? 'Bought to open' : action === 'Short' ? 'Sold to open' : action} ${qty} ${root} ${typeName} ${exp} ${strike} @ ${fmt$(premium)}${notesText ? ` · ${notesText}` : ''}`
+    ? `${action === 'Long' ? 'Bought to open' : action === 'Short' ? 'Sold to open' : action} ${qty} ${root} ${typeName} ${exp} ${strike} @ ${fmtUSD(premium)}${notesText ? ` · ${notesText}` : ''}`
     : `${action} option ${occTicker}${notesText ? ` · ${notesText}` : ''}`;
 
   const newId = addToPortfolio({
@@ -25226,7 +25269,7 @@ function _saveFutureFromModal() {
   if (!tic) { appAlert('Future symbol required'); return; }
   const addedAt = new Date().toISOString();
   const noteText = qty && cost
-    ? `${pos} ${qty} ${tic} @ ${fmt$(cost)}${notesText ? ` · ${notesText}` : ''}`
+    ? `${pos} ${qty} ${tic} @ ${fmtUSD(cost)}${notesText ? ` · ${notesText}` : ''}`
     : (notesText || `${pos} ${tic}`);
   addToPortfolio({
     ticker: tic, position: pos, qty: ACTIVE_POSITIONS.includes(pos) ? qty : null,

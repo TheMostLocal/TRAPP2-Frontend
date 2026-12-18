@@ -24,7 +24,7 @@ function _ledgerCheckBannerHtml() {
     const t = o.tx, proceeds = (t.proceeds != null) ? +t.proceeds : (+t.qty || 0) * (+t.price || 0) - (+t.fee || 0);
     return `<div style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-top:6px">
       <span><strong>${escapeHtml(o.ticker)}</strong> — SELL ${t.qty} on ${d(t.ts)} @ ${fmt$(+t.price || 0)}, but the ledger held ${o.heldBefore} (over by ${o.excess}).</span>
-      <button class="btn btn-ghost" style="padding:4px 10px;font-size:10px" onclick="if(confirm('Void this SELL and reverse ${fmt$(proceeds)} from cash? The row stays in the ledger, marked VOID.')){voidTransaction('${t.id}','oversell: sold ${o.excess} more than the ledger held');}">Void sale · reverse ${fmt$(proceeds)}</button>
+      <button class="btn btn-ghost" style="padding:4px 10px;font-size:10px" onclick="if(confirm('Void this SELL and reverse ${fmtUSD(proceeds)} from cash? The row stays in the ledger, marked VOID.')){voidTransaction('${t.id}','oversell: sold ${o.excess} more than the ledger held');}">Void sale · reverse ${fmt$(proceeds)}</button>
     </div>`;
   }).join('');
   const vrows = voided.map(t => `<div style="margin-top:4px;color:var(--ink-faint)"><s>${escapeHtml((t.type || '').toUpperCase())} ${escapeHtml(t.ticker || '')} ${t.qty} @ ${fmt$(+t.price || 0)} · ${d(t.ts)}</s> — VOID ${d(t.voidedAt)} (${escapeHtml(t.voidReason || '')}${t.cashReversed ? ', cash ' + fmt$(t.cashReversed) : ''})</div>`).join('');
@@ -60,7 +60,7 @@ function _cashReconHtml() {
     ${row('Stored cash', fmt$(r.stored))}
     ${row('Difference', signed(r.diff), ok ? '' : 'color:var(--red);font-weight:700')}
     ${r.adjusted ? row('Corrections already posted', signed(r.adjusted), 'color:var(--ink-faint)') : ''}
-    ${ok ? '' : `<div style="margin-top:6px"><button class="btn" style="padding:5px 12px;font-size:10px" onclick="if(confirm('Set cash to ${fmt$(r.expected)} and record a ${signed(r.expected - r.stored)} ADJUSTMENT row?')){postCashCorrection();}">Post correction → ${fmt$(r.expected)}</button>
+    ${ok ? '' : `<div style="margin-top:6px"><button class="btn" style="padding:5px 12px;font-size:10px" onclick="if(confirm('Set cash to ${fmtUSD(r.expected)} and record a ${signed(r.expected - r.stored)} ADJUSTMENT row?')){postCashCorrection();}">Post correction → ${fmt$(r.expected)}</button>
       <span style="color:var(--ink-faint);margin-left:8px">records an ADJUSTMENT row; nothing is deleted</span></div>`}
   </div>`;
 }
@@ -1999,7 +1999,7 @@ function renderTransactionsLedger(content, summary, subTabs) {
         const v = parseFloat(setMatch[1].replace(/[,$\s]/g, ''));
         if (!isFinite(v)) { appAlert('Not a valid number'); return; }
         setCashPosition(v);
-        flashStatus(`Cash reconciled to ${fmt$(v)} (no deposit logged)`, 'success');
+        flashStatus(`Cash reconciled to ${fmtUSD(v)} (no deposit logged)`, 'success');
         renderStockBookPortfolio(content);
         return;
       }
@@ -2145,7 +2145,7 @@ function openSellModal(entryId) {
     const noteText = (document.getElementById('sell-note')?.value || '').trim();
     const soldAt = new Date().toISOString();
     const todayStr = soldAt.slice(0, 10);
-    const autoNote = `Sold ${qty} @ ${fmt$(price)} on ${todayStr}${noteText ? ` · ${noteText}` : ''}`;
+    const autoNote = `Sold ${qty} @ ${fmtUSD(price)} on ${todayStr}${noteText ? ` · ${noteText}` : ''}`;   // z224: saved text - dollars
     const existing = findPortfolioEntry(entry.id);
     if (existing) {
       const updatedNotes = [
@@ -2182,7 +2182,7 @@ function openSellModal(entryId) {
     }
     const modal = document.getElementById('portfolio-sell-modal');
     if (modal) modal.remove();
-    flashStatus(`Sold ${qty} ${entry.ticker} @ ${fmt$(price)} · +${fmt$(proceeds)} to cash (fee ${fmt$(fee)})`, 'success');
+    flashStatus(`Sold ${qty} ${entry.ticker} @ ${fmtUSD(price)} · +${fmtUSD(proceeds)} to cash (fee ${fmtUSD(fee)})`, 'success');
     renderStockBook();
   }
 }
