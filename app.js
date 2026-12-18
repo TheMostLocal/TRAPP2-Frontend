@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z223';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222)
+var APP_JS_BUILD = '20260615z224';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222)
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -1023,13 +1023,10 @@ async function _consensusFromBooks() {
 }
 
 async function fetchSignalsConsensus() {
-  const base = DYNAMIC_DATA_BASE;  // always TRAPP2-1 — consensus is written there
-  const url = base + 'signals_consensus.json';
+  // z224: no longer asks TRAPP2-1 for signals_consensus.json first - nothing has written it since z140, so every
+  // load cost a failed mirror read (~50 a day). Built from the books' own signals.json, as the fallback always did.
   try {
-    const r = await fetch(url, { cache: 'no-cache' });
-    let json = null;
-    if (r.ok) json = await r.json();
-    else json = await _consensusFromBooks();                     // z140: the books' own signals.json
+    const json = await _consensusFromBooks();
     if (!json) { console.warn('[signals] no consensus file and no book signals'); return null; }
     _signalsConsensus = json;
     try { localStorage.setItem(SIGNALS_CONSENSUS_KEY, JSON.stringify(json)); } catch {}
