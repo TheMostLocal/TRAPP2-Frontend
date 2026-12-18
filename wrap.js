@@ -18,6 +18,10 @@
 //  10-K, SEC vs Yahoo, balance sheets that don't add up) and THE REVIEW LINK: every error / stale check and every
 //  Financials card is in Review (data/review/open.json -> datareview.js). A check decided there shows "reviewed" here
 //  and no longer counts on the badge; "In Review" opens the hub.
+//  z223 - IN CONTEXT (Daily tab, under the headline): the wrap's context facts - today's S&P 500 against history, one
+//  computed sentence each (TRAPP2-ANALYTICS pipeline/context_facts.py: the year-to-date rank among calendar years since
+//  1957, and when notable the distance from the 52-week high, a streak, the biggest move in a while, volatility at an
+//  extreme). Hover a sentence for its basis. Copy report carries them too.
 //  The button's badge counts errors + stale inputs (red when there is an error). Public files only; stores one
 //  preference (the last tab) in localStorage.
 // ============================================================
@@ -26,7 +30,7 @@
   if (typeof window === 'undefined' || window.__valuatioWrap) return;
   window.__valuatioWrap = true;
 
-  const VER = 'z220';
+  const VER = 'z223';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const TAB_KEY = 'valuatio.wrap.tab';
   const TABS = [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['checks', 'Checks']];
@@ -267,6 +271,7 @@
         if (!x) return;
         L.push('', `${t} - ${x.label} (${x.from} -> ${x.through}, ${x.sessions} session${x.sessions === 1 ? '' : 's'})`, x.headline);
         (x.bullets || []).forEach(b => L.push('- ' + b));
+        if (k === 'daily') ctxFacts(w).forEach(f => L.push('- in context: ' + f.text));
       });
       [['prevWeek', 'LAST WEEK'], ['prevMonth', 'LAST MONTH']].forEach(([k, t]) => { const x = P[k]; if (x) L.push('', `${t} - ${x.headline}`); });
       L.push('', 'INPUTS (as the wrap read them)');
@@ -358,6 +363,15 @@
       + `bot ${num(b.pnl) != null ? `<span style="color:${col(b.pnl)}">${usd(b.pnl)}</span> (${pct(b.ret)})` : 'n/a'}`
       + `${num(b.vsSpx) != null ? ` · ${sign(b.vsSpx)}${Math.abs(b.vsSpx).toFixed(2)} pts vs S&P` : ''}</div></div>`;
   }
+  function ctxFacts(w) {           // z223
+    const c = (w && w.context) || {};
+    return (c.facts || []).filter(f => f && f.text);
+  }
+  function contextBlock(w) {
+    const fs = ctxFacts(w);
+    if (!fs.length) return '';
+    return `<div class="wrap-sec"><div class="modal-label">In context</div><ul class="wrap-list">${fs.map(f => `<li title="${esc(f.basis || '')}">${esc(f.text)}</li>`).join('')}</ul></div>`;
+  }
   function periodView(k) {
     const w = st.wrap;
     if (!w) return emptyView();
@@ -366,6 +380,7 @@
     const meta = `${dshort(p.from)} close → ${dshort(p.through)} · ${p.sessions} session${p.sessions === 1 ? '' : 's'} · ${p.final ? 'final' : 'provisional'}${p.complete ? '' : (k === 'daily' ? '' : ' · to date')}`;
     let h = `<div class="wrap-sec"><div class="wrap-period"><span>${esc(p.label)}</span><span class="wrap-faint">${esc(meta)}</span></div>`
       + `<div class="wrap-headline">${esc(p.headline)}</div></div>`;
+    if (k === 'daily') h += contextBlock(w);
     h += `<div class="wrap-sec"><div class="modal-label">Markets</div>${marketsGrid(p.markets || [])}</div>`;
     const sg = sectorsGrid(p.markets || []);
     if (sg) h += `<div class="wrap-sec"><div class="modal-label">Sectors</div>${sg}</div>`;
