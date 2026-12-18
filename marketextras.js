@@ -1,5 +1,7 @@
 /* ==========================================================================
    marketextras.js — z158. Official sources in the app:
+   z219: the card adds secfilings.js' sections (8-K 5.02 leadership changes, Form 144 planned sales, the latest 10-Q /
+   10-K read) and the Form 4 rows show option / RSU rows, the 10b5-1 box and the shares held after.
    · Valuation → "Filings · insiders · short": SEC 8-K events (red flags), Form 4 insider buys / sells,
      FINRA short volume and short interest, and fundamentals AS FILED with the SEC (XBRL)
    · Macro Data → "Volatility & Sentiment": CBOE VIX term structure and SKEW, Treasury auctions and debt,
@@ -54,12 +56,13 @@
       ${red.length ? `<div style="font-family:var(--mono);font-size:11px;color:var(--neg);margin:4px 0">⚠ red-flag filing in the last 30 days: ${red.map(c => `${esc(c)} ${esc(label(c))}`).join(' · ')}</div>` : ''}
       ${caution.length ? `<div style="font-family:var(--mono);font-size:11px;color:var(--amber);margin:4px 0">caution: ${caution.map(c => `${esc(c)} ${esc(label(c))}`).join(' · ')}</div>` : ''}
       ${H('8-K EVENTS · LAST 180 DAYS')}${ev.length ? ev.slice(0, 8).map(e => `<div style="font-family:var(--mono);font-size:10.5px;padding:2px 0;border-bottom:1px solid var(--rule)"><span style="color:var(--ink-faint)">${esc(e.date)}</span> ${(e.labels || []).filter(l => l !== 'exhibits').map(esc).join(' · ') || esc(e.form)}</div>`).join('') : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">none on file</div>'}
+      ${window.SecFilings ? window.SecFilings.cardHtml(tk, doc) : ''}
       ${H('INSIDERS · LAST 90 DAYS (FORM 4)')}${ins ? `<div style="display:flex;flex-wrap:wrap;gap:6px 20px;font-family:var(--mono);font-size:11px">
           <div>bought ${money(ins.buyValue)} <span style="color:var(--ink-faint)">· ${ins.buyers} insider${ins.buyers === 1 ? '' : 's'}</span></div>
           <div>sold ${money(ins.sellValue)} <span style="color:var(--ink-faint)">· ${ins.sellers}</span></div>
           <div>net ${ins.net >= 0 ? `<span style="color:var(--pos)">${money(ins.net)}</span>` : `<span style="color:var(--neg)">${money(ins.net)}</span>`}</div>
           ${ins.cluster ? '<div style="color:var(--pos)">cluster buying (3+ insiders in 30 days)</div>' : ''}${ins.ceoCfoBuy ? '<div style="color:var(--pos)">CEO / CFO bought</div>' : ''}</div>
-        ${tx.map(t => `<div style="font-family:var(--mono);font-size:10px;padding:2px 0;border-bottom:1px solid var(--rule)"><span style="color:var(--ink-faint)">${esc(t.date)}</span> ${esc(t.owner)} <span style="color:var(--ink-faint)">(${esc(t.role || 'insider')})</span> · ${esc(CODE[t.code] || t.code)} · ${num(t.shares, 0)} sh${t.price ? ' @ $' + num(t.price, 2) : ''}</div>`).join('')}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">none on file</div>'}
+        ${tx.map(t => `<div style="font-family:var(--mono);font-size:10px;padding:2px 0;border-bottom:1px solid var(--rule)"><span style="color:var(--ink-faint)">${esc(t.date)}</span> ${esc(t.owner)} <span style="color:var(--ink-faint)">(${esc(t.role || 'insider')})</span> · ${esc(CODE[t.code] || t.code)}${t.deriv ? ' <span style="color:var(--ink-faint)">(' + esc(t.deriv) + ')</span>' : ''} · ${num(t.shares, 0)} sh${t.price ? ' @ $' + num(t.price, 2) : ''}${t.plan ? ' <span title="Rule 10b5-1 plan box checked on the Form 4" style="color:var(--ink-faint)">· 10b5-1</span>' : ''}${t.after != null ? ' <span style="color:var(--ink-faint)">· holds ' + num(t.after, 0) + '</span>' : ''}</div>`).join('')}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">none on file</div>'}
       ${H('SHORT SELLING (FINRA)')}<div style="display:flex;flex-wrap:wrap;gap:6px 20px;font-family:var(--mono);font-size:11px">
         ${vol ? `<div>short share of volume ${num(vol.ratio1d)}% <span style="color:var(--ink-faint)">today · ${num(vol.ratio5d)}% 5d · ${num(vol.ratio20d)}% 20d${vol.z != null ? ' · z ' + num(vol.z, 2) : ''}</span></div>` : ''}
         ${si ? `<div>short interest ${num(si.shares, 0)} sh ${sgn(si.changePct)} <span style="color:var(--ink-faint)">· ${num(si.daysToCover, 1)} days to cover · settled ${esc(si.settlementDate)}</span></div>` : '<div style="color:var(--ink-faint)">short interest not on file</div>'}</div>

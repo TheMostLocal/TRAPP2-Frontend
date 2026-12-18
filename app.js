@@ -15658,6 +15658,7 @@ async function fnCEO(ticker) {
           </div>
         </div>
       `);
+      if (window.SecFilings) window.SecFilings.mountLeaders(ticker);   // z219: the SEC filings' leadership, with or without Wikidata
       return;
     }
 
@@ -15880,6 +15881,7 @@ async function fnCEO(ticker) {
         ${groupSection('Founders', groups.Founders)}
       </div>
     `);
+    if (window.SecFilings) window.SecFilings.mountLeaders(ticker);   // z219: 8-K 5.02 / Form 4 / Form 144 leadership on top
   } catch (e) {
     console.error('[fnCEO] error', e);
     setFnOverlayBody(`<div style="padding:40px;text-align:center;color:var(--red);font-family:var(--mono)">Error loading leadership: ${escapeHtml(e.message)}</div>`);
