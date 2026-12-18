@@ -321,18 +321,23 @@
     const host = document.getElementById('gg-hist-mount');
     if (!host || !GG.daily) return;
     const priceEl = document.getElementById('gg-price-readout'), pctEl = document.getElementById('gg-pct-readout'), subEl = document.getElementById('gg-sub-readout');
-    const all = GG.daily.points;
+    // z224: UNITS - the index level in the unit, each close at its day's price of the unit ($20 at inception = that day's units)
+    const NU = unitNow();
+    if (!NU && window.Numeraire && window.Numeraire.active && window.Numeraire.active()) window.Numeraire.ready().then(() => { if (document.getElementById('gg-hist-mount')) render(); }).catch(() => {});
+    const all = NU ? unitDaily(NU, GG.daily.points) : GG.daily.points;
+    const ukey = NU ? NU.code() : 'USD';
+    if (GG.ukey !== ukey) { GG.ukey = ukey; GG.intraday = undefined; }
     const avail = ivalsFor(GG.range), ivl = effInterval(GG.interval, avail);
     let pts, label;
     if (GG.range === '1D') {
-      if (GG.intraday === undefined) GG.intraday = await indexIntraday(GG.daily);
+      if (GG.intraday === undefined) { const r = await indexIntraday(GG.daily); GG.intraday = NU && r ? unitIntraday(NU, r, (GG.daily.points.filter(p => String(p.t).slice(0, 10) < r.date).pop() || {}).t) : r; }
       pts = GG.intraday ? GG.intraday.points : [];
       label = GG.intraday ? `${GG.intraday.date} · 0930–1600 ET · ${GG.intraday.source || '15-min tape'}` : 'no intraday data for the latest session';
     } else {
       const r = RANGES.find(x => x[0] === GG.range)[1];
       pts = windowed(all, r);
       if (ivl !== 'D') pts = resample(pts, ivl);
-      label = GG.range === 'ALL' ? `since inception (${GG.daily.inception}, $${BASE_VALUE.toFixed(2)})` : GG.range;
+      label = GG.range === 'ALL' ? `since inception (${GG.daily.inception}, $${BASE_VALUE.toFixed(2)}${NU && all.length ? ` = ${NU.fmtU(all[0].v)}` : ''})` : GG.range;
     }
     const bar = RANGES.map(([k]) => `<button class="seg-btn ${GG.range === k ? 'active' : ''}" data-vcr="${k}" style="font-size:10px">${k}</button>`).join('');
     host.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 4px"><span class="seg-control" style="font-size:10px">${bar}</span>${ivlBar(avail, ivl, 'data-vci')}</div><div class="vc-chart"></div>
@@ -340,14 +345,14 @@
     const setHeader = (p, base, sub) => {
       if (!p || !base) return;
       const ch = (p.v / base.v - 1) * 100, c = ch >= 0 ? 'var(--pos)' : 'var(--neg)';
-      if (priceEl) { priceEl.textContent = '$' + p.v.toFixed(2); priceEl.style.color = c; }
+      if (priceEl) { priceEl.textContent = NU ? NU.fmtU(p.v) : '$' + p.v.toFixed(2); priceEl.style.color = c; }
       if (pctEl) { pctEl.textContent = (ch >= 0 ? '+' : '') + ch.toFixed(2) + '%'; pctEl.style.color = c; }
       if (subEl) subEl.textContent = sub;
     };
     // z134: on 1D the change is from the previous close (dotted), while the line itself starts at the official open
     const prevPt = GG.range === '1D' && GG.intraday && GG.intraday.base ? { v: GG.intraday.base, t: '' } : null;
     const resetHeader = () => pts.length ? setHeader(pts[pts.length - 1], prevPt || pts[0], label + ' · scrub the chart') : null;
-    drawStockChart(host.querySelector('.vc-chart'), pts, Object.assign({ label: 'GoodGlobe Index', empty: label,
+    drawStockChart(host.querySelector('.vc-chart'), pts, Object.assign({ label: NU ? `GoodGlobe Index in ${NU.label()}` : 'GoodGlobe Index', empty: label, axisFmt: NU ? unitMoney(NU).axis : undefined,
       onScrub: (p, base) => setHeader(p, prevPt || base, whenLabel(p, ivl, GG.range === '1D')), onReset: resetHeader },
       prevPt ? { isUp: p => p.v >= prevPt.v, baseline: prevPt.v, baselineLabel: 'previous close' } : {}));
     resetHeader();
@@ -482,11 +487,27 @@
   }
   // z122: time-weighted return and market P/L carried on every point (from the window's
   // first point), so a weekly / monthly point still reads exactly - flows never count as P/L.
-  function withReturns(pts) {
+  // z224: UNITS (the master switch, numeraire.js) - a dollar series in the unit: each daily point at ITS day's price of the
+  // unit, each flow on its day; the latest session's intraday points at today's, its base (the previous close) at that
+  // close's day. null = the switch is off or the unit's history isn't in yet (the caller draws dollars and re-renders).
+  function unitNow() { const N = window.Numeraire; return N && typeof N.active === 'function' && N.active() && typeof N.loaded === 'function' && N.loaded() ? N : null; }
+  function unitDaily(N, pts) {
+    return pts.map(p => { const k = N.u(String(p.t).slice(0, 10)); if (k == null) return null; const q = Object.assign({}, p, { v: p.v * k }); if (p.flow) q.flow = p.flow * k; return q; }).filter(Boolean);
+  }
+  function unitIntraday(N, r, prevDay) {
+    if (!r) return r;
+    const kb = prevDay ? N.u(prevDay) : null, kn = N.uNow();
+    if (kb == null || !(kn > 0)) return null;
+    const base = r.base * kb, flowK = kn;
+    return Object.assign({}, r, { base, prevClose: r.prevClose != null ? r.prevClose * kb : r.prevClose,
+      points: r.points.map(p => (p._base ? Object.assign({}, p, { v: base }) : Object.assign({}, p, { v: p.v * kn, cumFlow: (p.cumFlow || 0) * flowK, twr: p.twr != null ? (p.v * kn) / (base + (p.cumFlow || 0) * flowK) : p.twr }))) });
+  }
+  const unitMoney = N => ({ m2: v => N.fmtU(v), mS: v => N.fmtU(v, { sign: true }), axis: v => N.fmtUnits(v, true) });
+  function withReturns(pts, raw) {
     let f = 1, cf = 0;
     return pts.map((p, i) => {
       if (i > 0) { const prev = pts[i - 1].v; if (prev > 0) f *= (p.v - (p.flow || 0)) / prev; cf += p.flow || 0; }
-      return Object.assign({}, p, { twr: f, cumFlow: +cf.toFixed(2) }, i === 0 ? { _base: true } : {});
+      return Object.assign({}, p, { twr: f, cumFlow: raw ? cf : +cf.toFixed(2) }, i === 0 ? { _base: true } : {});   // z224: raw in a unit (0.8159 oz is not 0.82)
     });
   }
   // 1D: today's positions x the books' 15-min tape + today's cash; the base is the previous close
@@ -532,24 +553,30 @@
     return renderAccount();
   }
   async function renderAccount() {
-    const host = document.getElementById('acct-value-mount'), s = ACC.series;
-    if (!host || !s) return;
+    const host = document.getElementById('acct-value-mount'), s0 = ACC.series;
+    if (!host || !s0) return;
+    // z224: UNITS - the account in the unit (each close at its day's price of the unit, each deposit on its day)
+    const NU = unitNow();
+    if (!NU && window.Numeraire && window.Numeraire.active && window.Numeraire.active()) window.Numeraire.ready().then(() => { if (document.getElementById('acct-value-mount')) renderAccount(); }).catch(() => {});
+    const s = NU ? Object.assign({}, s0, { points: unitDaily(NU, s0.points), flows: s0.flows.map(f => { const k = NU.u(f.t); return k != null ? Object.assign({}, f, { amount: f.amount * k }) : null; }).filter(Boolean), opening: null }) : s0;
+    const ukey = NU ? NU.code() : 'USD';
+    if (ACC.ukey !== ukey) { ACC.ukey = ukey; ACC.intraday = undefined; }
     const avail = ivalsFor(ACC.range), ivl = effInterval(ACC.interval, avail), intra = ACC.range === '1D';
     let pts, label;
     if (intra) {
-      if (ACC.intraday === undefined) ACC.intraday = await accountIntraday(s);
+      if (ACC.intraday === undefined) { const r = await accountIntraday(s0); ACC.intraday = NU && r ? unitIntraday(NU, r, (s0.points.filter(p => p.t < r.date).pop() || {}).t) : r; }
       pts = ACC.intraday ? ACC.intraday.points : [];
       label = ACC.intraday ? `${ACC.intraday.date} · intraday (15-min tape)` : 'no intraday tape for the latest session';
     } else {
-      pts = withReturns(windowed(s.points, RANGES.find(x => x[0] === ACC.range)[1]));
+      pts = withReturns(windowed(s.points, RANGES.find(x => x[0] === ACC.range)[1]), !!NU);
       if (ivl !== 'D') pts = resample(pts, ivl);
       label = ACC.range === 'ALL' ? `since ${pts.length ? whenLabel(Object.assign({}, pts[0], { _base: false }), 'D', false) : '—'}` : ACC.range;
     }
     const from = pts.length ? pts[0].t : '', fromDay = String(from).slice(0, 10);
     const flowsIn = s.flows.filter(f => (intra ? f.t === (ACC.intraday && ACC.intraday.date) : f.t > fromDay));
     const netFlow = flowsIn.reduce((a, f) => a + f.amount, 0);
-    const money2 = v => '$' + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const money0 = v => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+    const money2 = NU ? unitMoney(NU).m2 : v => '$' + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const money0 = NU ? unitMoney(NU).mS : v => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
     const bar = RANGES.map(([k]) => `<button class="seg-btn ${ACC.range === k ? 'active' : ''}" data-acr="${k}" style="font-size:10px">${k}</button>`).join('');
     host.innerHTML = `<div>
         <div style="display:flex;align-items:baseline;gap:10px;margin-top:3px;flex-wrap:wrap">
@@ -562,7 +589,7 @@
       <div class="acct-chart"></div>
       <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:4px;line-height:1.5">
         Cash + holdings at each close (1D: on the 15-min tape), rebuilt from the transaction ledger · % is time-weighted and P/L is market P/L — deposits / withdrawals are taken out (▲ deposit ▼ withdrawal: ${flowsIn.length} in range, net ${money0(netFlow)}) ·
-        opening capital $${Math.round(s.opening).toLocaleString()} (${esc(s.openingSource)})${s.virtual ? ` · ${s.virtual} position(s) older than the ledger enter at their added date and cost` : ''}${s.reconciled && s.reconciled.length ? ` · share path taken from current positions for ${esc(s.reconciled.join(', '))} (the ledger's share count didn't match)` : ''}${s.cashGap && Math.abs(s.cashGap) >= 1 ? ` · <span style="color:var(--red)">stored cash differs from the ledger by $${Math.abs(s.cashGap).toLocaleString()} — see Transactions → Cash reconciliation</span>` : ''}${ACC.range === 'ALL' ? ` · all-time time-weighted ${s.twrPct >= 0 ? '+' : ''}${s.twrPct.toFixed(2)}%` : ''}</div>`;
+        ${NU ? `in ${esc(NU.label())}: each close at that day's price of ${esc(NU.short())}, each deposit on its day · ` : ''}opening capital $${Math.round(s0.opening).toLocaleString()} (${esc(s0.openingSource)})${s.virtual ? ` · ${s.virtual} position(s) older than the ledger enter at their added date and cost` : ''}${s.reconciled && s.reconciled.length ? ` · share path taken from current positions for ${esc(s.reconciled.join(', '))} (the ledger's share count didn't match)` : ''}${s.cashGap && Math.abs(s.cashGap) >= 1 ? ` · <span style="color:var(--red)">stored cash differs from the ledger by $${Math.abs(s.cashGap).toLocaleString()} — see Transactions → Cash reconciliation</span>` : ''}${ACC.range === 'ALL' ? ` · all-time time-weighted ${s.twrPct >= 0 ? '+' : ''}${s.twrPct.toFixed(2)}%` : ''}</div>`;
     const priceEl = host.querySelector('#acct-price-readout'), pctEl = host.querySelector('#acct-pct-readout'), subEl = host.querySelector('#acct-sub-readout');
     const setHeader = (p, base, sub) => {
       if (!p || !base) return;
@@ -572,8 +599,8 @@
       subEl.textContent = `${sub} · market P/L ${money0(pnl)}`;
     };
     const resetHeader = () => pts.length ? setHeader(pts[pts.length - 1], pts[0], `${label} · scrub the chart`) : null;
-    drawStockChart(host.querySelector('.acct-chart'), pts, { label: 'Account value', empty: label,
-      markers: flowsIn.map(f => ({ t: f.t, kind: f.amount >= 0 ? 'in' : 'out', label: `${f.t}: ${f.amount >= 0 ? 'deposit' : 'withdrawal'} $${Math.abs(f.amount).toLocaleString()}` })),
+    drawStockChart(host.querySelector('.acct-chart'), pts, { label: NU ? `Account value in ${NU.label()}` : 'Account value', empty: label, axisFmt: NU ? unitMoney(NU).axis : undefined,
+      markers: flowsIn.map(f => ({ t: f.t, kind: f.amount >= 0 ? 'in' : 'out', label: `${f.t}: ${f.amount >= 0 ? 'deposit' : 'withdrawal'} ${NU ? NU.fmtU(Math.abs(f.amount)) : '$' + Math.abs(f.amount).toLocaleString()}` })),
       onScrub: (p, base) => setHeader(p, base, whenLabel(p, ivl, intra)), onReset: resetHeader });
     resetHeader();
     host.querySelectorAll('[data-acr]').forEach(b => b.onclick = () => { ACC.range = b.dataset.acr; renderAccount(); });
@@ -596,8 +623,9 @@
     const all = (s.points || []).filter(p => p && p.t && isFinite(p.v));
     if (all.length < 2) { host.innerHTML = '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);padding:16px 0">Not enough history yet.</div>'; return; }
     const flows = (s.flows || []).filter(f => f && f.t && f.amount);
-    const money2 = v => '$' + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const moneyS = v => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const NU = cfg.unit ? unitNow() : null;           // z224: the caller converted the series to the unit
+    const money2 = NU ? unitMoney(NU).m2 : v => '$' + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const moneyS = NU ? unitMoney(NU).mS : v => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const draw = async () => {
       if (!host.isConnected) return;
       const avail = ivalsFor(st.range), ivl = effInterval(st.interval, avail), intra = st.range === '1D';
@@ -608,7 +636,7 @@
         pts = st.intraday ? st.intraday.points : [];
         label = st.intraday ? `${st.intraday.date} · intraday` : 'no intraday marks for the latest session';
       } else {
-        pts = withReturns(windowed(all, RANGES.find(x => x[0] === st.range)[1]));
+        pts = withReturns(windowed(all, RANGES.find(x => x[0] === st.range)[1]), !!NU);
         if (ivl !== 'D') pts = resample(pts, ivl);
         label = st.range === 'ALL' ? `since ${whenLabel(Object.assign({}, all[0], { _base: false }), 'D', false)}` : st.range;
       }
@@ -634,7 +662,7 @@
         se.textContent = `${sub} · put in ${money2(cap)}`;
       };
       const resetHeader = () => (pts.length ? setHeader(pts[pts.length - 1], pts[0], `${label} · scrub the chart`) : null);
-      drawStockChart(host.querySelector('.vc-chart'), pts, { label: cfg.title || 'Value', empty: label,
+      drawStockChart(host.querySelector('.vc-chart'), pts, { label: cfg.title || 'Value', empty: label, axisFmt: NU ? unitMoney(NU).axis : undefined,
         isUp: (p, base) => pnlOf(p, base) >= 0, baseline: (p) => capOf(p, pts[0]), baselineLabel: 'capital put in (opening value + deposits)',
         markers: flowsIn.map(f => ({ t: f.t, kind: f.amount >= 0 ? 'in' : 'out', label: `${f.t}: ${f.label || (f.amount >= 0 ? 'capital in' : 'capital out')} ${moneyS(f.amount)}` })),
         onScrub: (p, base) => setHeader(p, base, whenLabel(p, ivl, intra)), onReset: resetHeader });
