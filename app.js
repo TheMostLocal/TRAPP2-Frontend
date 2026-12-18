@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z197';
+var APP_JS_BUILD = '20260615z223';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222)
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -38209,6 +38209,9 @@ async function analyticsSupabaseLoadKV(category) {
 //   anon INSERT/UPDATE policies on research_grades + regime_snapshots (see the
 //   analytics_anon_write.sql in the SUPABASE-ANALYTICS-SYNC package). Pipeline and
 //   app both upsert on the same PK, so they coexist — last writer wins per row.
+//   z223: no longer. Anon writes on research_grades / regime_snapshots are revoked (the pipelines push them with the
+//   service key); the app pushes only its own analytics_kv rows (probability:, call:, calls:). See
+//   TRAPP2-ANALYTICS supabase/anon_write_lock.sql.
 function _analyticsWriteHeaders(extra) {
   const anon = getAnalyticsSupabaseAnon();
   return { 'apikey': anon, 'Authorization': `Bearer ${anon}`, 'Content-Type': 'application/json', ...(extra || {}) };
@@ -38300,17 +38303,17 @@ async function analyticsSupabasePushRegime() {
 async function analyticsSupabasePushAll() {
   if (!analyticsSupabaseConfigured()) { if (typeof flashStatus === 'function') flashStatus('Analytics Supabase not configured', ''); return { grades: 0, regime: 0, kv: 0 }; }
   _analyticsLastPushError = null;
-  const grades = await analyticsSupabasePushGrades();
-  const regime = await analyticsSupabasePushRegime();
+  // z223: research_grades + regime_snapshots are the pipelines' alone now (service key; anon can only read them),
+  // so the app no longer pushes them - a push from a browser overwrote the pipeline's rows (last writer won).
+  const grades = 0, regime = 0;
   const kv = await analyticsSupabasePushKV();
   if (typeof flashStatus === 'function') {
     if (_analyticsLastPushError === 'forbidden') {
-      flashStatus('Analytics push blocked (401/403) — run analytics_anon_write.sql in your analytics project so the anon key can write, then retry.', 'error');
-    } else if (grades === 0 && regime === 0 && kv === 0) {
-      if (_analyticsLastPushError === 'no-regime') flashStatus('Regime not loaded and no grades to push. Open Research + let regime load, then sync.', 'warn');
-      else flashStatus('Nothing to push yet — open Research once so grades load, then sync.', 'warn');
+      flashStatus('Analytics push blocked (401/403) — the anon key may write only probability:, call: and calls: rows in analytics_kv (z223).', 'error');
+    } else if (kv === 0) {
+      flashStatus('Nothing to push yet — no theses or calls saved.', 'warn');
     } else {
-      flashStatus(`Pushed ${grades} grades + ${regime} regime + ${kv} analytics rows to Supabase`, 'success');
+      flashStatus(`Pushed ${kv} analytics rows (theses + calls) to Supabase`, 'success');
     }
   }
   return { grades, regime, kv, error: _analyticsLastPushError };
@@ -38318,8 +38321,8 @@ async function analyticsSupabasePushAll() {
 
 // Push key-value analytics the app holds → analytics_kv table. Currently:
 //   • probability:<TICKER>  — each probability thesis the user has set
-//   • regime:drivers        — the current regime's signal drivers
-//   • regime:probabilities  — the current regime's probability vector
+//   • call:<id> + calls:leaderboard:<window> — analyst calls and their win-rate rollup
+//   (z223: regime:* rows are the pipeline's)
 // keyed so the table's `category` (text before ':') groups them.
 async function analyticsSupabasePushKV() {
   if (!analyticsSupabaseConfigured()) return 0;
@@ -38352,12 +38355,8 @@ async function analyticsSupabasePushKV() {
         }
       }
     }
-    // Regime drivers + probabilities (handy for a dashboard).
-    if (typeof state !== 'undefined' && state.marketRegime) {
-      if (state.marketRegime.drivers) rows.push({ key: 'regime:drivers', value: state.marketRegime.drivers, updated_at: now });
-      if (state.marketRegime.probabilities) rows.push({ key: 'regime:probabilities', value: state.marketRegime.probabilities, updated_at: now });
-      if (state.marketRegime.scores) rows.push({ key: 'regime:scores', value: state.marketRegime.scores, updated_at: now });
-    }
+    // z223: regime:* rows are the pipeline's (sync_analytics_to_supabase.py writes the same three keys); the anon key
+    // can no longer write them.
   } catch {}
   if (!rows.length) return 0;
   let sent = 0;
