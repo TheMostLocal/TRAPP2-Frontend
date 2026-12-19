@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z229';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z237';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -4987,6 +4987,7 @@ async function getPriceHistory(ticker, opts = {}) {
       const histBase = b.replace(/\/+$/, '') + '/history/';
       const deep = await fetchPerTickerHistory(histBase, TIC).catch(() => null);
       if (deep && deep.length >= 2) {
+        try { _histBookSet(String(TIC).toUpperCase(), histBase); } catch {}   // z237
         // Register this base so subsequent tickers + the manifest path reuse it.
         state._historyManifest = state._historyManifest || {};
         if (!state._historyManifest.baseUrl) state._historyManifest.baseUrl = histBase;
@@ -22284,6 +22285,44 @@ if (typeof window !== 'undefined') window.captureIntradaySnapshot = captureIntra
 // Falls back to the legacy getGitHubDataBase() if set.
 // Result cached in priceHistCache (12h TTL) so subsequent reads are instant.
 const GITHUB_HISTORY_INFLIGHT = new Map();
+// z237: which book holds a ticker's daily history file, remembered once it's found. The manifest base is the macro
+// book's (TRAPP2-1), but a stock's file lives in TRAPP2 / TRAPP2-2 / TRAPP2-3 / TRAPP2-4 - so every first look at a stock
+// asked TRAPP2-1 (the mirror, then GitHub) and missed: 39 "TRAPP2-1 files on neither the mirror nor GitHub" in the 12-19
+// report (history/KO.json, TSM, PG ... - the bot's positions). Now: the book that had it last time, else the patterns
+// scan's book for it, else (a stock) the equity books before TRAPP2-1; an index / FX / future / crypto pair the macro
+// book first.
+const HIST_BOOK_KEY = 'valuatio.histBook';
+function _histBookGet(t) {
+  try { return (JSON.parse(localStorage.getItem(HIST_BOOK_KEY) || '{}') || {})[t] || null; } catch { return null; }
+}
+function _histBookSet(t, base) {
+  try {
+    const m = JSON.parse(localStorage.getItem(HIST_BOOK_KEY) || '{}') || {};
+    if (m[t] === base) return;
+    m[t] = base;
+    const ks = Object.keys(m);
+    if (ks.length > 4000) ks.slice(0, ks.length - 4000).forEach(k => delete m[k]);
+    localStorage.setItem(HIST_BOOK_KEY, JSON.stringify(m));
+  } catch {}
+}
+function _histBases(ticker, manifestBase) {
+  const T = String(ticker || '').toUpperCase(), out = [];
+  const add = b => { if (b && out.indexOf(b) < 0) out.push(b); };
+  const book = r => GH_RAW + '/' + r + '/main/data/history/';
+  add(_histBookGet(T));
+  try {
+    const c = window.patternsState && window.patternsState.current;
+    const b = c && c.tickers && c.tickers[T] && c.tickers[T].b;
+    if (b) add(book(String(b).replace(/-main$/, '')));
+  } catch {}
+  const macro = /^\^|=X$|=F$|-USD$/.test(T) || (typeof _isCnIndexCode === 'function' && _isCnIndexCode(T));
+  const books = macro ? ['TRAPP2-1', 'TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'] : ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-1'];
+  const mb = manifestBase && /\/(TRAPP2(?:-\d)?)\/main\/data\/history\/$/.exec(manifestBase);
+  if (manifestBase && !mb) add(manifestBase);        // a manifest that isn't one of the books (the user's own): as before
+  books.forEach(r => add(book(r)));
+  return out;
+}
+
 async function fetchGitHubHistory(ticker) {
   // Cache check
   const cache = loadPriceHistCache();
@@ -22300,11 +22339,17 @@ async function fetchGitHubHistory(ticker) {
     if (legacyBase) base = legacyBase.replace(/\/+$/, '') + '/history/';
   }
   if (!base) return null;
+  const bases = _histBases(ticker, base);                // z237: the ticker's own book first
 
   if (GITHUB_HISTORY_INFLIGHT.has(ticker)) return GITHUB_HISTORY_INFLIGHT.get(ticker);
   const promise = (async () => {
     try {
-      const history = await fetchPerTickerHistory(base, ticker);
+      let history = null;
+      for (const b of bases) {                           // z237: book by book; the one that has it is remembered
+        history = await fetchPerTickerHistory(b, ticker).catch(() => null);
+        if (history && history.length >= 2) { _histBookSet(String(ticker || '').toUpperCase(), b); break; }
+        history = null;
+      }
       if (!history || history.length < 2) return null;
       // Save to in-memory + capped localStorage cache.
       // (Don't merge into SHEET_CACHE_KEY — that single key would burst the
