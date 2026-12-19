@@ -1,5 +1,12 @@
 /* ==========================================================================
    datatab.js — DATA tab: multi-view data explorer (z95, WIP v1)
+   z232 (v8, STATUS §6e / §1c): the Curve view shows the bot's closed trades by the curve at entry - win rate and average
+   return by last-month move type and by shape, n and sessions per bucket, the difference vs the rest with its 90 %
+   interval, Benjamini-Hochberg - and every other recorded context (bond trend, stock / bond correlation, HY spread,
+   mode, regime, quad) under it (TRAPP2-ANALYTICS data/derived/context_evidence.json). Evidence, not a signal.
+   z232 (v8): the inflation panel under the curve - the 10Y breakeven, the 5y5y forward and the 10Y real yield by trading
+   day over the range (the same FRED series as the read: T10YIE, T5YIFR, DFII10 or DGS10 - T10YIE that day; a missing
+   day breaks the line - nothing carried forward), one fixed scale for the range, the scrub date marked.
 
    Datasets (v1):
      • Implied-volatility surface — moneyness (strike ÷ spot, 80–120%) × expiry
@@ -651,9 +658,91 @@
       ${inv.length ? `<span style="color:var(--red)">inverted · ${inv.join(' · ')}</span>` : ''}
       ${mv ? `<span>vs ${esc(lab)}: <strong style="color:var(--ink)">${esc(mv.label)}</strong> <span style="color:var(--ink-faint)">(2Y ${mv.d2 > 0 ? '+' : ''}${mv.d2} · 10Y ${mv.d10 > 0 ? '+' : ''}${mv.d10} bp)</span></span>` : ''}</div>`;
   }
+  function infScale(D, start) {                              // one fixed scale per range - a moving line is a real move
+    const vals = [];
+    for (let i = start; i < D.dates.length; i++) { const r = realStats(D, i); if (r) for (const [key] of INF_SER) if (r[key] != null) vals.push(r[key]); }
+    return vals.length < 2 ? null : niceScale(Math.min(...vals), Math.max(...vals), 4);
+  }
+  // ---- z232 (v8): the inflation panel - breakeven, 5y5y and the real yield by trading day, the scrub date marked ----
+  const INF_SER = [['be10', '10Y breakeven', '#e0b04c'], ['fwd', '5y5y forward', '#9b87f5'], ['real10', '10Y real (TIPS)', '#4fb3a9']];
+  function inflationHtml(D, start, k, sc) {
+    const n = D.dates.length, m = n - start;
+    if (m < 2) return '';
+    const S0 = sc || (() => {
+      const vals = [];
+      for (let i = start; i < n; i++) { const r = realStats(D, i); if (r) for (const [key] of INF_SER) if (r[key] != null) vals.push(r[key]); }
+      return vals.length < 2 ? null : niceScale(Math.min(...vals), Math.max(...vals), 4);
+    })();
+    if (!S0) return '';
+    const [lo, hi, st] = S0, H = 128, T = 8, B = 18, L = CL, R = CW - CR;
+    const X = i => +(L + (i - start) / Math.max(1, m - 1) * (R - L)).toFixed(2), Y = v => +(T + (hi - v) / (hi - lo) * (H - T - B)).toFixed(2);
+    const dec = st >= 1 ? 0 : st >= 0.5 ? 1 : 2;
+    let g = '';
+    for (let v = lo; v <= hi + 1e-9; v += st) {
+      const y = Y(v);
+      g += `<line x1="${L}" y1="${y}" x2="${R}" y2="${y}" stroke="${C_RULE}" stroke-width="0.6"${Math.abs(v) < 1e-9 ? '' : ' stroke-dasharray="2 3"'}/>`
+         + `<text x="${L - 4}" y="${y + 3}" text-anchor="end" font-size="9" fill="${C_FAINT}">${v.toFixed(dec)}</text>`;
+    }
+    const rs = [];
+    for (let i = start; i < n; i++) rs.push(realStats(D, i) || {});
+    for (const [key, , col] of INF_SER) {
+      let d = '', pen = false;
+      rs.forEach((r, j) => { const v = r[key]; if (v == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${X(start + j)} ${Y(v)} `; pen = true; });
+      if (d) g += `<path d="${d.trim()}" fill="none" stroke="${col}" stroke-width="1.3"/>`;
+    }
+    g += `<line x1="${X(k)}" y1="${T}" x2="${X(k)}" y2="${H - B}" stroke="var(--ink,#e8e2d4)" stroke-width="0.8" stroke-dasharray="2 2"/>`
+       + `<text x="${L}" y="${H - 5}" font-size="9" fill="${C_FAINT}">${esc(D.dates[start])}</text>`
+       + `<text x="${R}" y="${H - 5}" text-anchor="end" font-size="9" fill="${C_FAINT}">${esc(D.dates[n - 1])}</text>`;
+    const at = realStats(D, k) || {};
+    const leg = INF_SER.map(([key, lab, col]) => `<span><svg width="14" height="6" style="vertical-align:middle"><line x1="0" y1="3" x2="14" y2="3" stroke="${col}" stroke-width="2"/></svg> ${lab} <strong style="color:var(--ink)">${at[key] == null ? '—' : at[key].toFixed(2) + '%'}</strong></span>`).join('');
+    return `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:10px 2px 3px">Inflation and real rates by trading day · % · the dashed line = ${esc(D.dates[k])}</div>
+      <div style="background:var(--bg-elev);border:1px solid var(--rule);border-radius:6px;padding:2px"><svg viewBox="0 0 ${CW} ${H}" style="width:100%;display:block" role="img" aria-label="10-year breakeven, 5y5y forward and 10-year real yield over the range">${g}</svg></div>
+      <div style="display:flex;flex-wrap:wrap;gap:3px 12px;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim);margin:4px 2px">${leg}</div>
+      <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin:0 2px;line-height:1.5">Breakeven = what the bond market prices for inflation (nominal − TIPS yield). 5y5y = the inflation it prices for the five years after the next five. Real = the yield after that inflation. FRED T10YIE, T5YIFR, DFII10 (else DGS10 − T10YIE that day); a missing day breaks the line.</div>`;
+  }
+
+  // ---- z232: the bot's trades by the market context at entry (TRAPP2-ANALYTICS pipeline/context_evidence.py) ----
+  const EV_VERDICT = { 'worse': ['var(--neg,#d0645a)', 'worse'], 'better': ['var(--pos,#4caf7d)', 'better'], 'too few': ['var(--ink-faint,#8a8476)', 'too few'],
+    'no difference yet': ['var(--ink-dim,#b9b2a3)', 'no difference yet'] };
+  const fmtPct = (v, d = 1) => v == null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(d)}%`;
+  const fmtPts = v => v == null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
+  function evidenceRows(ctx, cur) {
+    return (ctx.buckets || []).map(b => {
+      const vc = EV_VERDICT[b.verdict] || [b.verdict && b.verdict.startsWith('leans worse') ? 'var(--amber,#e0b04c)' : 'var(--ink-dim,#b9b2a3)', b.verdict || '—'];
+      const sw = MOVE_COL[b.value] ? `<span style="display:inline-block;width:8px;height:8px;background:${MOVE_COL[b.value]};border-radius:2px;margin-right:5px"></span>` : '';
+      const now = cur && b.value === cur;
+      const why = !b.restN ? 'nothing to compare with - every trade with this context recorded had it'
+        : b.sessions < 5 ? `${b.sessions} entry session${b.sessions === 1 ? '' : 's'} here; 5 needed`
+        : `the other trades span ${b.restSessions} session${b.restSessions === 1 ? '' : 's'}; 5 needed`;
+      const diff = b.delta == null ? `vs the rest: not tested (${why})`
+        : `vs the rest ${fmtPts(b.delta)} pts [${fmtPts(b.ci90[0])}, ${fmtPts(b.ci90[1])}] · q ${b.q == null ? '—' : b.q.toFixed(2)}`;
+      return `<div style="padding:4px 6px;border-top:1px solid var(--rule,#3a3a3a);${now ? 'background:rgba(224,176,76,.08);' : ''}">
+          <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span style="color:var(--ink,#e8e2d4)">${sw}${esc(b.value)}${now ? ' <span style="color:var(--amber,#e0b04c)">· this date</span>' : ''}</span>
+            <span style="margin-left:auto;color:${vc[0]};font-weight:700;text-transform:uppercase;letter-spacing:.04em;font-size:9px">${esc(vc[1])}</span></div>
+          <div style="color:var(--ink-dim,#b9b2a3);line-height:1.5">${b.n} trade${b.n === 1 ? '' : 's'} (${b.sessions} session${b.sessions === 1 ? '' : 's'}) · won ${Math.round((b.winRate || 0) * 100)}% · mean ${fmtPct(b.meanRet, 2)} · median ${fmtPct(b.medianRet, 2)}</div>
+          <div style="color:var(--ink-faint,#8a8476)">${diff}</div></div>`;
+    }).join('');
+  }
+  function evidenceHtml(EV, cur) {
+    if (EV === null) return `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:10px 2px 0">The bot's trades by the curve: no evidence file yet (TRAPP2-ANALYTICS data/derived/context_evidence.json - the analytics refresh writes it).</div>`;
+    if (!EV || !Array.isArray(EV.contexts)) return '';
+    const by = k => EV.contexts.find(c => c.key === k);
+    const card = (ctx, cu) => ctx && (ctx.buckets || []).length ? `<div style="background:var(--bg-elev);border:1px solid var(--rule);border-radius:6px;margin-top:6px;overflow:hidden">
+        <div style="padding:5px 6px;color:var(--ink-dim,#b9b2a3)">${esc(ctx.label)} <span style="color:var(--ink-faint)">· ${ctx.trades} trades</span></div>${evidenceRows(ctx, cu)}</div>` : '';
+    const c = EV.counts || {}, others = EV.contexts.filter(x => !String(x.key).startsWith('curve.'));
+    return `<div style="font-family:var(--mono);font-size:10px;margin:12px 2px 0">
+        <div style="font-size:9px;letter-spacing:.08em;color:var(--ink-faint)">THE BOT'S TRADES BY THE CURVE AT ENTRY · EVIDENCE, NOT A SIGNAL</div>
+        ${card(by('curve.move'), cur)}${card(by('curve.shape'), null)}
+        <details style="margin-top:6px"><summary style="cursor:pointer;color:var(--ink-dim,#b9b2a3)">Every other recorded context (${others.length}): bond trend, stock / bond correlation, HY spread, mode, regime, quad</summary>${others.map(o => card(o, null)).join('')}</details>
+        <div style="font-size:9px;color:var(--ink-faint);margin-top:6px;line-height:1.55">${c.shareTrades || 0} closed share trades in ${c.sessions || 0} entry sessions (${c.optionTrades || 0} option trades counted, not mixed in - an option's return is on its premium) · each bucket vs the rest of the same context on session means (trades opened the same day share one context), Welch's t, 90 % interval, Benjamini-Hochberg q ≤ 10 % · 'worse' with 20+ trades may become a small, capped risk overlay on Collin's word (§1c) - until then nothing here changes a trade${(EV.promoted || []).length ? ` · <span style="color:var(--neg,#d0645a)">cleared the bar: ${EV.promoted.map(p => esc(p.context + ' = ' + p.value)).join(', ')}</span>` : ' · nothing has cleared the bar'} · as of ${esc(String(EV.asOf || '').slice(0, 16).replace('T', ' '))} UTC</div></div>`;
+  }
+
   async function renderCurve(view) {
     view.innerHTML = '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);padding:20px 0">Loading…</div>';
     const D = S.cache.ydaily || (S.cache.ydaily = await yieldDaily());
+    if (S.cache.ctxev === undefined) {                    // z232: the bot's trades by context - once per visit
+      try { S.cache.ctxev = await getJSON(`${RAW()}/TRAPP2-ANALYTICS/main/data/derived/context_evidence.json`); } catch (e) { S.cache.ctxev = null; }
+    }
     if (!document.getElementById('dt-view')) return;
     if (D.error) { delete S.cache.ydaily; view.innerHTML = `<div style="font-family:var(--mono);font-size:10.5px;color:var(--ink-faint);padding:16px 0">${esc(D.error)}</div>`; return; }
     const n = D.dates.length, start = rangeStart(D, S.months), skey = `ycs:${S.months}:${S.ccmp}:${S.cr}`;
@@ -689,6 +778,8 @@
         ${curveStatsHtml(D, k, kc, lab)}
         ${kc != null ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:8px 2px 2px">Change by maturity vs ${esc(lab)} · bp · up = higher yield</div>
           <div style="background:var(--bg-elev);border:1px solid var(--rule);border-radius:6px;padding:2px">${deltaSvg(D, k, kc, { xs: S.cx, d: sc.d })}</div>` : ''}
+        ${inflationHtml(D, start, k, S.cache[`yinf:${S.months}`] || (S.cache[`yinf:${S.months}`] = infScale(D, start)))}
+        ${evidenceHtml(S.cache.ctxev, sMode === '1m' ? labels[k - start] : null)}
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px;line-height:1.5">Points are the observed tenors at their true maturity (${S.cx === 'lin' ? 'linear' : 'log'} axis), joined by straight segments — no fitted curve. One fixed yield scale for the whole range, so a move while scrubbing is real. The move label reads the 2Y and 10Y (within ±3 bp = unchanged). Tap the chart for one tenor.</div>`;
       bind(k, kc, lab);
     };
@@ -808,6 +899,7 @@
     ['Research grades', 'TRAPP2-ANALYTICS/data/research_grades.json', 'analytics refresh', 'TRAPP2-ANALYTICS/main/data/research_grades.json'],
     ['News corpus', 'TRAPP2-ANALYTICS/data/news/latest.json', 'analytics refresh', 'TRAPP2-ANALYTICS/main/data/news/latest.json'],
     ['Bot journal + equity', 'TRAPP2-BOT/data/bot_training_data.json', 'daily run + 30-min equity tape', 'TRAPP2-BOT/main/data/bot_training_data.json'],
+    ['Bot trades by market context (evidence)', 'TRAPP2-ANALYTICS/data/derived/context_evidence.json', 'analytics refresh', 'TRAPP2-ANALYTICS/main/data/derived/context_evidence.json'],
     ['Portfolio snapshot', 'TRAPP2-PORT/data/portfolio_data.json', 'on Save to Repo', 'TRAPP2-PORT/main/data/portfolio_data.json'],
     ['Human corrections (XTRAPP)', 'XTRAPP/data/xtrapp_data.json', 'on every correction', 'XTRAPP/main/data/xtrapp_data.json'],
     ['Options IV surface history', 'TRAPP2-OPTIONS/data/surfaces/<T>.json', 'each options run', 'TRAPP2-OPTIONS/main/data/surfaces/SPY.json'],
