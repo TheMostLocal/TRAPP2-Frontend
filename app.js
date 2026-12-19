@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z227';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z229';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -35946,7 +35946,10 @@ async function loadSharedKeys() {
         }
       }
     } catch {}
-    const j = await fetchJsonMaybeGz(GH_RAW + '/TRAPP2-1/main/data/app_keys.json');
+    // z229: vendor keys never come from a public file - credentials live in the key proxy, Actions secrets and the Supabase
+    // vault only. The old TRAPP2-1 app_keys.json isn't fetched any more (it was gone - a miss on every visit); empty key
+    // slots, and slots still holding a key that file once seeded, go through the key proxy (below).
+    const j = null;
     let seededMap = {};
     try { seededMap = JSON.parse(localStorage.getItem(KEY_SEEDED_STORAGE) || '{}') || {}; } catch {}
     if (!j) {

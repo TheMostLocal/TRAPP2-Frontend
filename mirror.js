@@ -16,6 +16,8 @@
 //  Object names: characters the bucket refuses become "(" + UTF-8 hex + ")": history/^GSPC.json ->
 //  history/(5E)GSPC.json - the same rule as the runner (mirror.py) and the bot (t21_mirror.py).
 //  Off switch for one browser: localStorage['valuatio.t21mirror'] = 'off'. Console: __t21Mirror.stats, .status()
+//  z229: stats.missingPaths - which files were on neither (the Market Wrap's Copy report names them; Collin's 12-18
+//  report counted 21 without saying which).
 // ============================================================
 (function () {
   'use strict';
@@ -27,7 +29,7 @@
   var OFF_KEY = 'valuatio.t21mirror';
   var orig = window.fetch.bind(window);
   var enc = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
-  var stats = { mirror: 0, github: 0, missing: 0 };
+  var stats = { mirror: 0, github: 0, missing: 0, missingPaths: [] };
 
   function off() { try { return window.localStorage.getItem(OFF_KEY) === 'off'; } catch (e) { return false; } }
   function hexOf(ch) {
@@ -47,7 +49,16 @@
     if (!m || !REPOS[m[2]]) return null;
     return BASE + '/' + m[2] + '/main/' + key(decode(m[3]));
   }
-  function count(r) { stats[r && r.ok ? 'github' : 'missing']++; return r; }
+  function miss(url) {                                     // z229: remember which file (the path after main/)
+    var m = RAW.exec(String(url || ''));
+    var p = m ? decode(m[3]) : String(url || '');
+    if (stats.missingPaths.indexOf(p) < 0 && stats.missingPaths.length < 60) stats.missingPaths.push(p);
+  }
+  function count(r, url) {
+    if (r && r.ok) stats.github++;
+    else { stats.missing++; miss(url); }
+    return r;
+  }
 
   window.fetch = function (input, init) {
     var isReq = input && typeof input === 'object' && 'url' in input;
@@ -61,10 +72,10 @@
     if (sig) opts.signal = sig;
     return orig(murl, opts).then(function (r) {
       if (r.ok) { stats.mirror++; return r; }
-      return orig(input, init).then(count, function () { stats.missing++; return r; });
+      return orig(input, init).then(function (g) { return count(g, url); }, function () { stats.missing++; miss(url); return r; });
     }, function (err) {
       if (sig && sig.aborted) throw err;
-      return orig(input, init).then(count);
+      return orig(input, init).then(function (g) { return count(g, url); });
     });
   };
 
