@@ -22,15 +22,22 @@
 //  computed sentence each (TRAPP2-ANALYTICS pipeline/context_facts.py: the year-to-date rank among calendar years since
 //  1957, and when notable the distance from the 52-week high, a streak, the biggest move in a while, volatility at an
 //  extreme). Hover a sentence for its basis. Copy report carries them too.
+//  z236 - THE REPORT GOES BACK BY ITSELF (Collin 12-19: "the report automatically read back to the system and to you so
+//  that we can get the errors it's reporting fixed right away"). After the app's first loads, every hour while it's
+//  open, when it's put away and after Copy report, the report this browser would copy - with the checks only a browser
+//  can make - is written to XTRAPP data/frontend_report.json with the GitHub token this device already holds for XTRAPP
+//  (no token here: nothing is sent, and the Checks tab says so). Only when it changed (its checks, or the wrap behind
+//  it), at most every 15 minutes (and once in 6 hours to show it's alive). The scheduled triage run reads it with the
+//  wrap, Review and the bot's ledger audit and files what it found and fixed in TRAPP2-FIRM reports/.
 //  The button's badge counts errors + stale inputs (red when there is an error). Public files only; stores one
-//  preference (the last tab) in localStorage.
+//  preference (the last tab) and when the report was last sent in localStorage.
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.__valuatioWrap) return;
   window.__valuatioWrap = true;
 
-  const VER = 'z229';
+  const VER = 'z236';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const TAB_KEY = 'valuatio.wrap.tab';
   const TABS = [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['checks', 'Checks']];
@@ -46,7 +53,7 @@
   const GROUPS = [['index', 'Indices'], ['vol', 'Volatility'], ['rates', 'Rates'], ['credit', 'Credit'], ['fx', 'Dollar'],
     ['commodity', 'Commodities'], ['crypto', 'Crypto']];
 
-  const st = { wrap: null, wrapAt: 0, wrapErr: '', probe: null, tab: 'daily', busy: false };
+  const st = { wrap: null, wrapAt: 0, wrapErr: '', probe: null, tab: 'daily', busy: false, sent: null };
 
   // ---------------------------------------------------------------- helpers ----
   const $ = id => document.getElementById(id);
@@ -298,11 +305,72 @@
       document.body.removeChild(ta);
     }
     if (btn) { const t = btn.textContent; btn.textContent = ok ? 'Copied ✓' : 'Copy failed - use the preview'; setTimeout(() => { btn.textContent = t; }, 2200); }
+    sendReport('copy').then(() => { if (isOpen()) render(); });          // z236: what you copied goes back to the system too
     if (!ok) { st.tab = 'checks'; render(); const d = $('wrap-report-pre'); if (d) d.open = true; }
   }
   async function shareReport() {
     try { await navigator.share({ title: 'Valuatio frontend report', text: report() }); } catch (e) {}
   }
+
+  // ---------------------------------------------------------------- z236: the report back to the system ----
+  const SENT_KEY = 'valuatio.wrap.reportSent';
+  const SEND_MIN_MS = 15 * 60000, SEND_ALIVE_MS = 6 * 3600000;
+  const tokenHere = () => { try { return localStorage.getItem(typeof GH_TOKEN_KEY !== 'undefined' ? GH_TOKEN_KEY : 'valuatio.github.token') || ''; } catch (e) { return ''; } };
+  const sentLast = () => { try { return JSON.parse(localStorage.getItem(SENT_KEY) || '{}') || {}; } catch (e) { return {}; } };
+  function reportDoc() {
+    const w = st.wrap, p = st.probe, list = allChecks(), mi = p && p.mirror && p.mirror.stats;
+    return { _schema: 'valuatio.frontend-report/1', at: new Date().toISOString(), wrapJs: VER,
+             app: ((p && p.versions) || versions()).app || null,
+             wrap: w ? { build: w.build, generatedAt: w.generatedAt, session: (w.session || {}).label || null } : null,
+             counts: counts(list), open: openCounts(list),
+             checks: list.map(c => ({ id: c.id, sev: c.sev, area: c.area, client: !!c.client, title: c.title, detail: c.detail || '',
+                                      fix: c.fix || '', review: c.review || null, reviewed: c.reviewed || null })),
+             mirror: mi ? { on: !!p.mirror.on, mirror: mi.mirror, github: mi.github, missing: mi.missing, missingPaths: (mi.missingPaths || []).slice(0, 60) } : null,
+             text: report() };
+  }
+  const sigOf = d => JSON.stringify([d.wrap && d.wrap.generatedAt, d.checks.map(c => [c.id, c.sev, c.title])]);
+  async function sendReport(reason) {
+    const tok = tokenHere(), api = typeof GH_API_REPOS !== 'undefined' ? GH_API_REPOS : '';
+    if (!tok || !api) { st.sent = { ok: false, why: 'no GitHub token for XTRAPP on this device - Settings → GitHub token sends it' }; return false; }
+    if (!st.wrap) return false;
+    const last = sentLast(), now = Date.now();
+    if (reason !== 'copy' && last.at && now - last.at < SEND_MIN_MS) return false;
+    const d = reportDoc(), sig = sigOf(d);
+    if (last.sig === sig && last.at && now - last.at < SEND_ALIVE_MS) return false;
+    const url = api + '/XTRAPP/contents/data/frontend_report.json';
+    const headers = { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' };
+    const body = sha => JSON.stringify({ message: `frontend report ${d.at} (${reason})`, content: btoa(unescape(encodeURIComponent(JSON.stringify(d)))),
+                                         ...(sha ? { sha } : {}) });
+    try {
+      let r = last.sha ? await fetch(url, { method: 'PUT', headers, body: body(last.sha), keepalive: reason === 'hidden' }) : null;
+      if (!r || r.status === 409 || r.status === 422) {          // no sha yet, or another device wrote it since: read it, then write
+        const cur = await fetch(url, { headers, cache: 'no-store' });
+        const sha = cur.ok ? (await cur.json()).sha : undefined;
+        if (!cur.ok && cur.status !== 404) throw new Error('HTTP ' + cur.status);
+        r = await fetch(url, { method: 'PUT', headers, body: body(sha) });
+      }
+      if (!r.ok) throw new Error('HTTP ' + r.status + (r.status === 401 || r.status === 403 ? ' - the token cannot write XTRAPP' : ''));
+      const j = await r.json().catch(() => ({}));
+      localStorage.setItem(SENT_KEY, JSON.stringify({ at: now, sig, sha: (j.content || {}).sha || null }));
+      st.sent = { ok: true, at: d.at };
+      return true;
+    } catch (e) {
+      st.sent = { ok: false, at: new Date().toISOString(), why: String((e && e.message) || e) };
+      return false;
+    }
+  }
+  async function autoSend(reason) {
+    if (document.hidden && reason !== 'hidden') return;
+    try { if (reason !== 'hidden') { await loadWrap(false); if (!st.probe || Date.now() - Date.parse(st.probe.at) > 1800000) await probe(); } } catch (e) {}
+    await sendReport(reason);
+    if (isOpen()) render();
+  }
+  const sentLine = () => {
+    const l = sentLast();
+    if (st.sent && st.sent.ok === false) return `Report not sent to the system: ${st.sent.why}`;
+    return l.at ? `Report sent to the system ${fmtET(new Date(l.at).toISOString())} (XTRAPP data/frontend_report.json - the scheduled triage reads it)`
+      : (tokenHere() ? 'Report not sent yet this visit' : 'Report not sent: no GitHub token for XTRAPP on this device');
+  };
 
   // ---------------------------------------------------------------- render ----
   function fmtLast(r) {
@@ -409,7 +477,8 @@
     const rvLine = (w && w.review) ? `<div class="wrap-note" style="color:var(--ink-dim)">Review: <strong>${w.review.open}</strong> open (every error / stale check + every Financials card) · ${w.review.reviewed} reviewed · <button class="btn btn-ghost wrap-review" type="button" data-review="1" style="padding:2px 8px;font-size:9.5px">Open Review →</button></div>` : '';
     let h = `<div class="wrap-sec"><div class="wrap-chips">${['error', 'stale', 'divergence', 'watch', 'ok'].map(k => `<span class="wrap-chip" style="border-color:${SEV[k].color};color:${SEV[k].color}">${SEV[k].icon} ${n[k] || 0} ${k}</span>`).join('')}</div>`
       + '<div class="wrap-note">error = fix the data · stale = older than its schedule · divergence = two independent measures disagree (not an error) · watch = worth a look</div>'
-      + rvLine + (st.probe ? '' : '<div class="wrap-note">Reading what this browser sees…</div>') + '</div>';
+      + rvLine + (st.probe ? '' : '<div class="wrap-note">Reading what this browser sees…</div>')
+      + `<div class="wrap-note">${esc(sentLine())}</div>` + '</div>';
     const bad = list.filter(c => c.sev !== 'ok'), good = list.filter(c => c.sev === 'ok');
     h += `<div class="wrap-sec">${bad.map(checkItem).join('') || '<div class="wrap-small">Nothing to fix.</div>'}`
       + (good.length ? `<details class="wrap-details"><summary>${good.length} checks agree</summary>${good.map(checkItem).join('')}</details>` : '') + '</div>';
@@ -594,8 +663,12 @@
     if (!build()) return;
     setTimeout(() => loadWrap(false), 4000);                    // the badge, after the app's own first loads
     setInterval(() => { if (!document.hidden) loadWrap(false); }, 600000);
+    // z236: the report back to the system - 90 s in (the visit's mirror misses counted), hourly, and when put away
+    setTimeout(() => autoSend('load'), 90000);
+    setInterval(() => autoSend('hourly'), 3600000);
+    document.addEventListener('visibilitychange', () => { if (document.hidden && st.wrap) sendReport('hidden'); });
   }
-  window.ValuatioWrap = { open, close, report: () => report(), refresh: () => refresh(true),
+  window.ValuatioWrap = { open, close, report: () => report(), refresh: () => refresh(true), send: () => sendReport('copy'),
     openChecks: () => { st.tab = 'checks'; tabSave('checks'); return open(); } };   // z220: Review -> the report
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
