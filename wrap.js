@@ -30,7 +30,7 @@
   if (typeof window === 'undefined' || window.__valuatioWrap) return;
   window.__valuatioWrap = true;
 
-  const VER = 'z223';
+  const VER = 'z229';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const TAB_KEY = 'valuatio.wrap.tab';
   const TABS = [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['checks', 'Checks']];
@@ -217,7 +217,12 @@
     const m = p.mirror;
     if (!m) add('app.mirror', 'watch', 'App', 'mirror.js is not loaded - TRAPP2-1 reads go to GitHub (TRAPP2-1 is disabled there since 11-24)');
     else if (!m.on) add('app.mirror', 'watch', 'App', 'The TRAPP2-1 mirror is switched OFF in this browser (localStorage valuatio.t21mirror)');
-    else if (m.stats.missing) add('app.mirror', 'watch', 'App', `${m.stats.missing} TRAPP2-1 file(s) were on neither the mirror nor GitHub this visit`);
+    else if (m.stats.missing) {
+      const mp = (m.stats.missingPaths || []).map(x => String(x).replace(/^data\//, ''));     // z229: which ones
+      add('app.mirror', 'watch', 'App', `${m.stats.missing} TRAPP2-1 file(s) were on neither the mirror nor GitHub this visit`
+        + (mp.length ? `: ${mp.slice(0, 12).join(', ')}${mp.length > 12 ? ` +${mp.length - 12} more` : ''}` : ''),
+        'The local runner publishes these to the mirror; a file it never publishes (or a path the app asks for that no longer exists) misses every visit.');
+    }
     const rt = runnerTime(p.runner);
     if (m && m.on && rt && now.open && Date.now() - Date.parse(rt) > 45 * 60000) add('app.runner', 'stale', 'App', `The local runner's status was written ${ago(rt)}`, 'In the session it publishes every few minutes - check the Chromebook (valuatio status).');
     if (num(p.storage) != null && p.storage > 4.5e6) add('app.storage', 'watch', 'App', `Browser storage ${(p.storage / 1e6).toFixed(2)} MB of the 5 MB budget`);
