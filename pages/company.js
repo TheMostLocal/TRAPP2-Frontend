@@ -2060,6 +2060,7 @@ async function renderCompanyOverview() {
     leadershipPreviewSection +
     foundersSection +
     '<div id="company-13f-holders"></div>' +
+    '<div id="company-stakes"></div>' +                // z249: equity stakes both ways (stakes.js)
     '<div id="company-sec-filings"></div>' +
     filingsSection +
     sbcSection +
@@ -2072,6 +2073,9 @@ async function renderCompanyOverview() {
   if (hint && /loading more/.test(hint.textContent)) hint.remove();
   console.log(`[company-overview] enriched innerHTML written, length=${target.innerHTML.length}`);
 
+  // z249 (build order #6, STATUS §1r entry 7): the equity stakes this company holds and the companies that hold it -
+  // marked to the live price; cash paid, value and gain kept apart (stakes.js). Stays empty where there are none.
+  if (typeof window !== 'undefined' && window.Stakes) window.Stakes.renderInto('company-stakes', s.ticker).catch(() => {});
   // Async-fill the institutional holders section (13F). Non-blocking; if no
   // 13F data is staged, it stays empty rather than showing an error.
   if (typeof renderCompany13fHolders === 'function') {
