@@ -900,8 +900,9 @@
     ['News corpus', 'TRAPP2-ANALYTICS/data/news/latest.json', 'analytics refresh', 'TRAPP2-ANALYTICS/main/data/news/latest.json'],
     ['Bot journal + equity', 'TRAPP2-BOT/data/bot_training_data.json', 'daily run + 30-min equity tape', 'TRAPP2-BOT/main/data/bot_training_data.json'],
     ['Bot trades by market context (evidence)', 'TRAPP2-ANALYTICS/data/derived/context_evidence.json', 'analytics refresh', 'TRAPP2-ANALYTICS/main/data/derived/context_evidence.json'],
-    ['Portfolio snapshot', 'TRAPP2-PORT/data/portfolio_data.json', 'on Save to Repo', 'TRAPP2-PORT/main/data/portfolio_data.json'],
-    ['Human corrections (XTRAPP)', 'XTRAPP/data/xtrapp_data.json', 'on every correction', 'XTRAPP/main/data/xtrapp_data.json'],
+    // z239 SR-TOP: key-only (site review addendum 11, STATUS §1r entry 22) - no public link, and not listed on a device without the key
+    ['Portfolio snapshot', 'TRAPP2-PORT/data/portfolio_data.json', 'on Save to Repo', null, 'key'],
+    ['Human corrections (XTRAPP)', 'XTRAPP/data/xtrapp_data.json', 'on every correction', null, 'key'],
     ['Options IV surface history', 'TRAPP2-OPTIONS/data/surfaces/<T>.json', 'each options run', 'TRAPP2-OPTIONS/main/data/surfaces/SPY.json'],
     ['Quad nowcast calls (judged)', 'TRAPP2-1/data/quad_calls.json', 'mid-day', 'TRAPP2-1/main/data/quad_calls.json'],
     ['Official quad history (2005 →)', 'TRAPP2-1/data/macro/quad_history_full.json', 'Macro Quad run', 'TRAPP2-1/main/data/macro/quad_history_full.json'],
@@ -1073,15 +1074,19 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
+  // z239: key-only rows (5th field 'key') are listed only on a device with the key (the GitHub token), never with a link
+  function hasKey() { try { return !!localStorage.getItem('valuatio.github.token'); } catch (e) { return false; } }
+  function catalogRows() { const k = hasKey(); return CATALOG.filter(r => r[4] !== 'key' || k); }
   async function renderCatalog(view) {
+    const CAT = catalogRows();
     view.innerHTML = `<div style="overflow-x:auto"><table class="sb-table" style="font-size:10.5px;min-width:max-content"><thead><tr><th>Dataset</th><th>Where</th><th>Refresh</th><th>Last update</th><th></th></tr></thead><tbody>
-      ${CATALOG.map(([n, where, cad, url], k) => `<tr><td>${esc(n)}</td><td style="color:var(--ink-faint)">${esc(where)}</td><td>${esc(cad)}</td><td id="dt-age-${k}" style="color:var(--ink-faint)">${url ? '…' : '—'}</td>
-        <td>${url ? `<a href="${RAW()}/${url}" target="_blank" rel="noopener" style="color:var(--ink-faint)">JSON ↗</a>` : ''}</td></tr>`).join('')}</tbody></table></div>
+      ${CAT.map(([n, where, cad, url, key], k) => `<tr><td>${esc(n)}</td><td style="color:var(--ink-faint)">${esc(where)}</td><td>${esc(cad)}</td><td id="dt-age-${k}" style="color:var(--ink-faint)">${key ? 'key-only' : url ? '…' : '—'}</td>
+        <td>${key ? '<span style="color:var(--ink-faint)" title="Private: read with this device\'s key, never linked">🔒 key-only</span>' : url ? `<a href="${RAW()}/${url}" target="_blank" rel="noopener" style="color:var(--ink-faint)">JSON ↗</a>` : ''}</td></tr>`).join('')}</tbody></table></div>
       <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px">"Last update" reads each file's own timestamp; files over ~2 MB are linked, not opened. · <a href="#" id="dt-cat-csv" style="color:var(--ink-faint)">CSV ↓</a></div>`;
     document.getElementById('dt-cat-csv').onclick = e => {                // v6: the catalog as CSV (last updates as shown)
       e.preventDefault();
       const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
-      const rows = [['Dataset', 'Where', 'Refresh', 'Last update', 'URL']].concat(CATALOG.map(([nm, where, cad, url], k) => {
+      const rows = [['Dataset', 'Where', 'Refresh', 'Last update', 'URL']].concat(CAT.map(([nm, where, cad, url], k) => {
         const c = document.getElementById('dt-age-' + k);
         return [nm, where, cad, c ? c.textContent : '', url ? `${RAW()}/${url}` : ''];
       }));
@@ -1090,7 +1095,7 @@
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     };
     const SMALL = /regime_|quad\.json|quad_calls|quad_history_full|surfaces\/|monitor\.json|rates\.json|summary\.json|stats\.json|DGS10|SPY\.json/;
-    CATALOG.forEach(async ([, , , url], k) => {
+    CAT.forEach(async ([, , , url], k) => {
       const cell = document.getElementById('dt-age-' + k);
       if (!url || !cell) return;
       if (!SMALL.test(url)) { cell.textContent = 'open to view'; return; }

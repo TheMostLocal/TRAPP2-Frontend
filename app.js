@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z237';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z239';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -9553,7 +9553,7 @@ function renderConnectionsPanel() {
   const ghOk = has('valuatio.github.token');
   host.innerHTML = `<div class="home-section-title">Connections &amp; API keys</div>
     <div style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">
-      ${row(ghOk, 'GitHub token (fine-grained)', 'XTRAPP sync · Save to Repo · options requests — needs Contents: Read and write on XTRAPP and TRAPP2-PORT (plus Actions: write on TRAPP2-OPTIONS for on-demand chains)',
+      ${row(ghOk, 'GitHub token (fine-grained)', 'XTRAPP sync · Save to Repo · options requests · reads the key-only data (portfolio, corrections, Review decisions) once XTRAPP and TRAPP2-PORT are private (z239) — needs Contents: Read and write on XTRAPP and TRAPP2-PORT (plus Actions: write on TRAPP2-OPTIONS for on-demand chains)',
             btn(ghOk ? 'Replace' : 'Add token', 'setGitHubToken()') + (ghOk ? btn('Check access', "checkXtrappAccess().then(r=>{if(typeof flashStatus==='function')flashStatus((r.ok?'✓ ':'⚠ ')+r.why,r.ok?'success':'error')})") : ''))}
       ${row(has(SHEET_URL_STORAGE), 'Data sources', 'Stock Book data URLs (the four books\' master.csv) and source preference', btn('Open Data Sources', '_homeOpenSources()'))}
       ${row(nKeys >= 3, `API keys · ${nKeys}/${keys.length} set`, keyList, btn('Edit keys', '_homeOpenSources()'))}
@@ -23734,7 +23734,7 @@ if (typeof window !== 'undefined') window.applyProbabilityImport = applyProbabil
 async function importProbabilityData(repoUrl) {
   const url = repoUrl || PROB_DATA_REPO_RAW;
   try {
-    const r = await fetch(url, { cache: 'no-store' });
+    const r = await privateFetch(url, { cache: 'no-store' });          // z239: TRAPP2-PORT is key-only
     if (!r.ok) {
       if (typeof flashStatus === 'function') flashStatus(`Theses import failed (HTTP ${r.status}) — is probability_data.json committed?`, 'error');
       return null;
@@ -24026,7 +24026,7 @@ if (typeof window !== 'undefined') window.applyPortfolioImport = applyPortfolioI
 async function importPortfolioData(repoUrl) {
   const url = repoUrl || PORT_DATA_REPO_RAW;
   try {
-    const r = await fetch(url, { cache: 'no-store' });
+    const r = await privateFetch(url, { cache: 'no-store' });          // z239: TRAPP2-PORT is key-only
     if (!r.ok) {
       console.warn('[portfolio] repo fetch failed:', r.status);
       if (typeof flashStatus === 'function') flashStatus(`Import failed (HTTP ${r.status}) — is the repo file committed?`, 'error');
@@ -27293,7 +27293,7 @@ function saveCompanyFacts(obj) { try { localStorage.setItem(COMPANY_FACTS_STORAG
 // also fills in any ticker the device doesn't have yet.
 async function loadCompanyOverridesRemote() {
   try {
-    const r = await fetch(GH_RAW + '/XTRAPP/main/data/company_overrides.json', { cache: 'no-store' });
+    const r = await privateFetch(GH_RAW + '/XTRAPP/main/data/company_overrides.json', { cache: 'no-store' });   // z239: key-only
     if (!r.ok) return;
     let j = null;
     try { j = await r.json(); } catch { return; }
@@ -36064,6 +36064,56 @@ function getGitHubToken() { return localStorage.getItem(GH_TOKEN_KEY) || ''; }
 function hasGitHubToken() { return !!getGitHubToken(); }
 
 // ============================================================
+//   z239 SR-TOP - KEY-ONLY DATA (site review 12-21, addendum 11; STATUS §1r entry 22).
+//   XTRAPP (corrections, Review decisions, theses, a copy of the portfolio) and TRAPP2-PORT (the portfolio) are
+//   key-only and go private. Every read of them goes through privateFetch(): with this device's GitHub token
+//   (Home > Connections - the same token that already saves to both repos) the file comes through the GitHub API,
+//   so it keeps loading on the owner's devices once the repos are private; with no token the public raw file is
+//   read only while the repo is still public - after that the read answers 404 and the views that need it stay
+//   empty (key-only) instead of breaking. TRAPP2-BOT is not here: Bets is public. The token goes to api.github.com
+//   only, only for these two repos.
+// ============================================================
+const PRIVATE_DATA_REPOS = ['XTRAPP', 'TRAPP2-PORT'];
+const _privateRead = { via: {}, status: {} };          // per repo: how the last read went ('token' | 'public' | 'none') + its HTTP status
+function _privateRepoOf(url) {
+  const m = /^https:\/\/raw\.githubusercontent\.com\/([^\/]+)\/([^\/]+)\/(?:refs\/heads\/)?main\/([^?#]+)/.exec(String(url || ''));
+  return (m && PRIVATE_DATA_REPOS.indexOf(m[2]) >= 0) ? { owner: m[1], repo: m[2], path: m[3] } : null;
+}
+async function privateFetch(url, init) {
+  const p = _privateRepoOf(url);
+  if (!p) return fetch(url, init);
+  const tok = getGitHubToken();
+  if (tok) {
+    try {
+      const r = await fetch(`https://api.github.com/repos/${p.owner}/${p.repo}/contents/${p.path}?ref=main`,
+        { cache: 'no-store', headers: { 'Authorization': 'Bearer ' + tok, 'Accept': 'application/vnd.github.raw' } });
+      _privateRead.status[p.repo] = r.status;
+      if (r.ok) { _privateRead.via[p.repo] = 'token'; return r; }
+      // 404 = the file isn't there, or this token can't see the repo: the public file below settles which
+    } catch (e) { /* no answer: try the public file */ }
+  }
+  const r = await fetch(url, Object.assign({ cache: 'no-store' }, init || {}));
+  _privateRead.status[p.repo] = r.status;
+  _privateRead.via[p.repo] = r.ok ? 'public' : 'none';
+  return r;
+}
+// fetchJsonMaybeGz for the key-only repos: the plain file first, then .gz.
+async function privateJsonMaybeGz(url) {
+  try { const r = await privateFetch(url); if (r.ok) return await r.json(); } catch {}
+  try {
+    const rg = await privateFetch(url + '.gz');
+    if (!rg.ok || typeof DecompressionStream === 'undefined') return null;
+    return JSON.parse(await new Response(rg.body.pipeThrough(new DecompressionStream('gzip'))).text());
+  } catch { return null; }
+}
+// How this device reads the key-only data (Connections; console: privateDataStatus()).
+function privateDataStatus() {
+  const tok = hasGitHubToken();
+  return PRIVATE_DATA_REPOS.map(repo => ({ repo, token: tok, via: _privateRead.via[repo] || 'not read yet', status: _privateRead.status[repo] || null }));
+}
+if (typeof window !== 'undefined') { window.privateFetch = privateFetch; window.privateJsonMaybeGz = privateJsonMaybeGz; window.privateDataStatus = privateDataStatus; }
+
+// ============================================================
 //   MULTI-REPO REGISTRY — route each data type to its own repo
 //
 //   Each writable data type (portfolio / theses / bot journal / social) commits
@@ -36629,8 +36679,12 @@ async function fetchXtrappData(...args) {
 }
 async function _fetchXtrappDataInner() {
   try {
-    const j = await fetchJsonMaybeGz(XTRAPP_BASE + 'xtrapp_data.json');
-    if (!j) { console.warn('[xtrapp] xtrapp_data.json not found (plain or .gz)'); return null; }
+    const j = await privateJsonMaybeGz(XTRAPP_BASE + 'xtrapp_data.json');   // z239: key-only - this device's token, else the public file while there is one
+    if (!j) {
+      console.warn(hasGitHubToken() ? '[xtrapp] xtrapp_data.json not found (plain or .gz)'
+        : '[xtrapp] XTRAPP not readable on this device - key-only from z239: add the GitHub token in Home > Connections');
+      return null;
+    }
     // Freshness: is the repo snapshot older than the newest correction here?
     const _lsObj = k => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return (v && typeof v === 'object') ? v : {}; } catch { return {}; } };
     const _localNewest = _xtNewestLocalHumanAt({
