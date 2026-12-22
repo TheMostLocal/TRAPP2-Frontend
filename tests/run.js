@@ -8,6 +8,8 @@
 //  Run: node tests/run.js        (every test)      node tests/run.js F5   (the tests whose name contains "F5")
 //  z241: + the keep-forever tests (analyst calls saved to XTRAPP + Supabase, merged without loss); extract() also lifts
 //  one-line functions (the whole declaration on one line, its braces balanced).
+//  z242: + CPI year-on-year by date (FRED has no 2025-10 CPI) - the same synthetic series as ANALYTICS'
+//  test_official_cpi_roc_13_month_window, so the app and the Market Wrap's 'corrected' number are held to one rule.
 // ============================================================
 'use strict';
 const fs = require('fs');
@@ -309,6 +311,56 @@ test('F12 Find a Contract - the headline odds use the date\'s ATM IV (the Option
 });
 
 // -------------------------------------------------------------------------------------------------- run ---
+// ------------------------------------------------------------------------------------------------ z242 ---
+function cpiGapSeries() {                    // +0.25 % a month, 2024-01 .. 2026-12, no 2025-10 row (the shutdown)
+  const obs = []; let v = 300, y = 2024, m = 1;
+  while (y < 2026 || (y === 2026 && m <= 12)) {
+    if (!(y === 2025 && m === 10)) obs.push({ date: `${y}-${String(m).padStart(2, '0')}-01`, value: +v.toFixed(4) });
+    v *= 1.0025; m++; if (m > 12) { m = 1; y++; }
+  }
+  return obs;
+}
+function rowsBack(raw, k) {                  // the pre-z242 rule, kept here only to show what changed
+  const out = [];
+  for (let i = k; i < raw.length; i++) if (raw[i - k].value > 0) out.push({ date: raw[i].date, yoy: raw[i].value / raw[i - k].value - 1 });
+  return out;
+}
+
+test('Z242 CPI year-on-year by date - with no 2025-10 CPI every month is a 12-month change (rows-back made Nov 2025 - Oct 2026 13-month)', () => {
+  const { computeYoYSeriesFromFred } = load(['computeYoYSeriesFromFred', '_quadMonthShift']);
+  const raw = cpiGapSeries(), TRUE = Math.pow(1.0025, 12) - 1;
+  const yoy = computeYoYSeriesFromFred(raw, 12);
+  const at = d => yoy.find(p => p.date === d);
+  for (const p of yoy) {
+    if (p.date === '2026-10-01') continue;
+    near(p.yoy, TRUE, 2e-6, p.date);          // 4-decimal levels: a few e-7
+    assert.ok(!p.interpolated, p.date);
+  }
+  assert.ok(at('2026-10-01').interpolated, '2026-10 compares with an interpolated 2025-10');
+  near(at('2026-10-01').yoy, TRUE, 3e-5, '2026-10');
+  assert.ok(!at('2025-10-01'), 'no point for a month FRED does not have');
+  assert.strictEqual(yoy[0].date, '2025-01-01');
+  const old = rowsBack(raw, 12), o = d => old.find(p => p.date === d).yoy;
+  near(o('2026-08-01'), Math.pow(1.0025, 13) - 1, 2e-6, 'before: 2026-08 was a 13-month change');
+  near(o('2026-11-01'), TRUE, 2e-6, 'before: 2026-11 already right (the gap is > 12 rows back)');
+});
+
+test('Z242 no gap = the old result exactly (monthly CPI, quarterly GDP); the quad history\'s inflation RoC for 2026-11 reads ~0, not the 13-month -0.26 pt', () => {
+  const f = load(['computeYoYSeriesFromFred', '_quadMonthShift', 'buildQuadHistory', 'classifyQuad']);
+  const full = []; let v = 250; for (let i = 0; i < 40; i++) { const y = 2023 + Math.floor(i / 12), m = 1 + (i % 12); full.push({ date: `${y}-${String(m).padStart(2, '0')}-01`, value: +(v *= 1 + 0.001 * ((i * 7) % 5)).toFixed(3) }); }
+  assert.deepStrictEqual(f.computeYoYSeriesFromFred(full, 12), rowsBack(full, 12));
+  const gdp = []; let g = 20000; for (let i = 0; i < 16; i++) { const y = 2023 + Math.floor(i / 4), m = 1 + 3 * (i % 4); gdp.push({ date: `${y}-${String(m).padStart(2, '0')}-01`, value: +(g *= 1.006 + 0.001 * (i % 3)).toFixed(1) }); }
+  assert.deepStrictEqual(f.computeYoYSeriesFromFred(gdp, 4), rowsBack(gdp, 4));
+  // the Macro tab's path: CPI with the gap + GDP -> buildQuadHistory
+  const raw = cpiGapSeries();
+  const gq = []; g = 20000; for (let i = 0; i < 16; i++) { const y = 2023 + Math.floor(i / 4), m = 1 + 3 * (i % 4); gq.push({ date: `${y}-${String(m).padStart(2, '0')}-01`, value: +(g *= 1.005).toFixed(1) }); }
+  const hist = f.buildQuadHistory(f.computeYoYSeriesFromFred(gq, 4), f.computeYoYSeriesFromFred(raw, 12), 30);
+  const nov = hist.find(h => h.date === '2026-11-01');
+  assert.ok(nov && Math.abs(nov.inflationRoC) < 1e-4, `2026-11 inflation RoC ${nov && nov.inflationRoC}`);
+  const before = f.buildQuadHistory(f.computeYoYSeriesFromFred(gq, 4), rowsBack(raw, 12), 30).find(h => h.date === '2026-11-01');
+  assert.ok(before.inflationRoC < -0.002, `before: ${before.inflationRoC} (the wrap's 'official' biased down)`);
+});
+
 // ------------------------------------------------------------------------------------------------ z241 ---
 function fakeStorage() {
   const m = new Map();

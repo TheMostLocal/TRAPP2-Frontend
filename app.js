@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z241';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z242';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -9904,15 +9904,38 @@ async function fetchFredSeries(seriesId) {
 }
 
 // ---------- COMPUTE QUAD FROM RAW SERIES ----------
+// z242 (build order #13 (a), decision 54 (a) "For CPI- do it"): the prior year is looked up BY DATE - the same month
+// (quarter) one calendar year earlier - not 'periodsPerYear rows back'. FRED has no 2025-10 CPI (the shutdown), so
+// stepping back 12 rows made every month Nov 2025 - Oct 2026 a 13-month change and put about one month of inflation
+// too much or too little on the official inflation axis through Jan 2027 (12-17: 2026-11 RoC +0.02 pt vs +0.38 pt true).
+// A missing prior-year month is the average of its two neighbours (flagged interpolated), as buildQuadHistory already
+// does for its 3-month comparison. With no gap the result is exactly the old one. TRAPP2-1 fetch_macro_quad.py
+// yoy_series needs the same change on the runner (STATUS ⏰).
 function computeYoYSeriesFromFred(rawSeries, periodsPerYear) {
   // Already sorted oldest → newest from fetchFredSeries
+  const step = periodsPerYear === 12 ? 1 : periodsPerYear === 4 ? 3 : 0;   // months between rows
   const out = [];
-  for (let i = periodsPerYear; i < rawSeries.length; i++) {
-    const cur = rawSeries[i].value;
-    const prior = rawSeries[i - periodsPerYear].value;
-    if (prior > 0) {
-      out.push({ date: rawSeries[i].date, yoy: (cur / prior) - 1 });
+  if (!step) {                                    // any other frequency: as before
+    for (let i = periodsPerYear; i < rawSeries.length; i++) {
+      const cur = rawSeries[i].value;
+      const prior = rawSeries[i - periodsPerYear].value;
+      if (prior > 0) out.push({ date: rawSeries[i].date, yoy: (cur / prior) - 1 });
     }
+    return out;
+  }
+  const level = new Map();
+  for (const r of rawSeries || []) if (r && r.date && +r.value > 0) level.set(_quadMonthShift(r.date, 0), +r.value);
+  for (const r of rawSeries || []) {
+    if (!r || !r.date) continue;
+    const cur = +r.value;
+    if (!(cur > 0)) continue;
+    const pk = _quadMonthShift(r.date, 12);
+    let prior = level.get(pk), interpolated = false;
+    if (prior == null) {
+      const a = level.get(_quadMonthShift(pk, step)), b = level.get(_quadMonthShift(pk, -step));
+      if (a > 0 && b > 0) { prior = (a + b) / 2; interpolated = true; }
+    }
+    if (prior > 0) out.push(interpolated ? { date: r.date, yoy: (cur / prior) - 1, interpolated: true } : { date: r.date, yoy: (cur / prior) - 1 });
   }
   return out;
 }
