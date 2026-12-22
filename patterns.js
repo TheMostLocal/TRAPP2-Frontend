@@ -550,6 +550,11 @@
     const out = [];
     for (const [k, cd] of Object.entries(cur.cand)) {
       if (!cd || !cd.p) continue;
+      // z240 SR-F9 (site review addenda 18, 49, 67, 73): a forming pattern needs its DEFINING rule - every template's
+      // first rule is its precondition (the +90% pole of a High Tight Flag, the prior trend into a head-and-shoulders, a
+      // new 52-week high ...). "4 of 5 rules met" without the pole read as High Tight Flag 80% on AAPL, JPM, MSFT (18.6%
+      // below its high) alike - no pole, no flag.
+      if (!cd.ok && cd.p[0] !== '1') continue;
       const passes = cd.p.split('').filter(x => x === '1').length, of = cd.p.length;
       const last = cd.pv && cd.pv.length ? cd.pv[cd.pv.length - 1][0] : cd.id;
       const bars = barsBetween(last, cur.dt);
@@ -579,11 +584,18 @@
     out.sort((a, b) => b.conf - a.conf || (rank[b.status] || 0) - (rank[a.status] || 0) || b.passes / b.of - a.passes / a.of);
     return out;
   }
+  // z240 SR-F9: the ticker ON SCREEN (the summary's ticker line), else the stock object's - never a default; a ticker the
+  // scan has no entry for reads "no pattern scan for <T>", never another ticker's result
+  function shownTicker() {
+    let t = null;
+    try { const el = document.getElementById('s-tic'); const v = el && String(el.textContent || '').trim().toUpperCase(); if (v && v !== '—') t = v; } catch (e) {}
+    try { if (!t && typeof state !== 'undefined' && state.stock && state.stock.ticker) t = String(state.stock.ticker).toUpperCase(); } catch (e) {}
+    return t;
+  }
   async function renderPrediction() {
     const sec = $('#price-chart-section');
     if (!sec || sec.style.display === 'none') return;
-    let t = null;
-    try { if (typeof state !== 'undefined' && state.stock && state.stock.ticker) t = String(state.stock.ticker).toUpperCase(); } catch (e) {}
+    const t = shownTicker();
     if (!t) return;
     let host = $('#pat-pred');
     if (!host) {
@@ -596,10 +608,12 @@
     try { await loadShared(); } catch (e) { host.innerHTML = '<span class="k">PATTERN READ</span><span>unavailable</span>'; return; }
     host.dataset.t = t; host.dataset.at = String(P.loadedAt);
     const list = predictPattern(t);
-    if (!list) { host.innerHTML = '<span class="k">PATTERN READ</span><span>not scanned (needs 300+ daily bars)</span>'; return; }
+    const K = `<span class="k">PATTERN READ · ${esc(t)}</span>`;
+    host.title = '';
+    if (!list) { host.innerHTML = K + `<span>no pattern scan for ${esc(t)} (scanned: stocks with 300+ daily bars)</span>`; return; }
     const top = list[0];
     if (!top || top.conf < 45) {
-      host.innerHTML = '<span class="k">PATTERN READ</span><span>no clear pattern</span>' +
+      host.innerHTML = K + '<span>no clear pattern</span>' +
         (top ? `<span class="k">closest: ${esc(TPLNAME(top.key))} ${top.conf}%</span>` : '');
       return;
     }
@@ -624,7 +638,7 @@
                 (st && st.edgeAbnPct != null ? `Edge vs the market over the same 20 bars: ${pct(st.edgeAbnPct)}${st.edgeAbnCI95 ? ' (95% ' + pct(st.edgeAbnCI95[0]) + ' … ' + pct(st.edgeAbnCI95[1]) + ')' : ''} - ${(st.edgeVerdict || 'unproven').toUpperCase()}${st.edgeVerdict === 'earned' ? '' : ': the bot gives this template no weight'}. ` : '') +
                 (list[1] ? `Runner-up: ${TPLNAME(list[1].key)} ${list[1].conf}%.` : '');
     host.title = why;
-    host.innerHTML = `<span class="k">PATTERN READ</span>` +
+    host.innerHTML = K +
       `<span class="v">${esc(TPLNAME(top.key))} <span class="${up ? 'up' : 'dn'}">${up ? '▲' : '▼'}</span></span>` +
       `<span>${esc(top.status)}${volTxt ? ' ' + esc(volTxt) : ''}</span>` +
       `<span>confidence <span class="v">${top.conf}%</span></span>` +
@@ -646,6 +660,7 @@
       const c = $('.ta-chart-section'); if (c && c.scrollIntoView) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
   }
   window.patternRead = t => (P.current ? predictPattern(String(t).toUpperCase()) : null);
+  window.__patternsTest = { P, predictPattern, shownTicker };       // z240: tests/run.js
 
   // Follows CHANGES of the TA ticker only, so a ticker opened from the signals
   // list (or openPatterns()) stays put until the TA ticker itself changes.

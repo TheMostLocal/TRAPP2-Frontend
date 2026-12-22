@@ -235,6 +235,30 @@ test('F6 correlation pairs returns by date - a stock against its own sector ETF 
   assert.ok(src.includes('const r = pairwiseCorrelation(H[a], H[b], 5);'), 'the Technical matrix uses the date-paired engine');
 });
 
+// ------------------------------------------------------------------------------------------------ SR-F9 ---
+test('F9 Pattern Read - no pole, no High Tight Flag; three tickers in a row each read their own (or "no scan"), never another\'s', () => {
+  const els = { 's-tic': { textContent: 'AAPL' } };
+  const document = { addEventListener() {}, getElementById: id => els[id] || null, querySelector: () => null, createElement: () => ({ style: {} }) };
+  const window = {};
+  new Function('window', 'document', 'setInterval', 'console', fs.readFileSync(path.join(ROOT, 'patterns.js'), 'utf8'))(window, document, () => 0, { log() {} });
+  const T = window.__patternsTest;
+  const cand = (p, last) => ({ p, ok: false, pv: [[last, 1, 'H']] });
+  T.P.current = { templates: { high_tight_flag: { direction: 'bullish', kind: 'pattern' }, flat_base: { direction: 'bullish', kind: 'pattern' } },
+    tickers: {
+      MSFT: { dt: '2026-12-21', cand: { high_tight_flag: cand('01111', '2026-12-15'), flat_base: cand('1011101', '2026-12-15') } },
+      QLYS: { dt: '2026-12-21', cand: { flat_base: cand('1111110', '2026-12-17') } },
+    } };
+  T.P.signals = { signals: [] };
+  const msft = T.predictPattern('MSFT');
+  assert.ok(!msft.some(x => x.key === 'high_tight_flag'), 'MSFT: 4 of 5 rules without the pole is not a High Tight Flag');
+  assert.strictEqual(msft[0].key, 'flat_base');
+  assert.strictEqual(T.predictPattern('QLYS')[0].key, 'flat_base');
+  assert.strictEqual(T.predictPattern('GLD'), null);                       // no scan entry -> "no pattern scan for GLD"
+  for (const tk of ['QLYS', 'GLD', 'MSFT']) { els['s-tic'].textContent = tk; assert.strictEqual(T.shownTicker(), tk); }   // the ticker on screen
+  const src = fs.readFileSync(path.join(ROOT, 'patterns.js'), 'utf8');
+  assert.ok(src.includes('no pattern scan for ${esc(t)}') && src.includes("host.title = '';"), 'no-scan text names the ticker; no stale tooltip');
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 const only = process.argv[2];
 let ok = 0, fail = 0;
