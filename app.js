@@ -12603,6 +12603,38 @@ function sortStockBookRows(rows, sortBy, sortDir, section) {
   }).map(k => k.r);
 }
 
+// ============================================================
+//   z240 SR-F11 (site review addenda 4, 11, 75): long lists draw about 50 rows at a time. The Stock Book drew all
+//   2,484 rows at once (Research's lists ~2,000) - the page blocked on a phone and in a test browser. A list is keyed
+//   by what it shows (section, search, sort, filters ...): it starts at LIST_PAGE rows, "Show 50 more" / "Show all"
+//   add rows, and changing the key starts again at LIST_PAGE. listPage() is pure (tests/run.js).
+// ============================================================
+const LIST_PAGE = 50;
+const _listLimits = {};
+function listPage(id, key, rows, limits) {
+  const L = limits || _listLimits;
+  if (!L[id] || L[id].key !== key) L[id] = { key, n: LIST_PAGE };
+  const n = L[id].n;
+  const shown = n >= rows.length ? rows : rows.slice(0, n);
+  return { id, shown, total: rows.length, more: rows.length - shown.length };
+}
+function listPagerHtml(page) {
+  if (!page || !page.more) return '';
+  return `<div class="list-pager" data-list="${page.id}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 4px;font-family:var(--mono);font-size:10px;color:var(--ink-dim)">
+    <span>Showing ${page.shown.length.toLocaleString()} of ${page.total.toLocaleString()}</span>
+    <button class="btn btn-ghost list-more" style="font-size:10px;padding:3px 10px">Show ${Math.min(LIST_PAGE, page.more)} more</button>
+    <button class="btn btn-ghost list-all" style="font-size:10px;padding:3px 10px" title="Draws every row - slow on a phone">Show all ${page.total.toLocaleString()}</button></div>`;
+}
+function wireListPager(root, id, rerender) {
+  const el = root && root.querySelector(`.list-pager[data-list="${id}"]`);
+  if (!el) return;
+  const grow = all => { const st = _listLimits[id]; if (!st) return; st.n = all ? Infinity : st.n + LIST_PAGE; rerender(); };
+  const m = el.querySelector('.list-more'), a = el.querySelector('.list-all');
+  if (m) m.addEventListener('click', e => { e.stopPropagation(); grow(false); });
+  if (a) a.addEventListener('click', e => { e.stopPropagation(); grow(true); });
+}
+if (typeof window !== 'undefined') { window.listPage = listPage; window.listPagerHtml = listPagerHtml; window.wireListPager = wireListPager; }
+
 function renderStockBook() {
   const content = document.getElementById('stockbook-content');
   if (!content) return;
@@ -12811,6 +12843,7 @@ function renderStockBook() {
   // Sections without per-share fundamentals: crypto, futures, fx (derivatives already excludes PE)
   const hidePE = ['derivatives', 'crypto', 'futures', 'fx', 'currencies', 'commodities', 'metals'].includes(sb.section);
   const hideBeta = ['crypto', 'futures', 'fx', 'currencies', 'commodities', 'metals'].includes(sb.section);
+  const _pg = listPage('stockbook', [sb.section, search, sortBy, sortDir].join('|'), rows);   // z240 SR-F11: ~50 rows at a time
 
   content.innerHTML = `
     <div class="sb-columns-toolbar">
@@ -12841,7 +12874,7 @@ function renderStockBook() {
           </tr>
         </thead>
         <tbody>
-          ${rows.map(r => {
+          ${_pg.shown.map(r => {
             const statusClass = r.status ? r.status.toLowerCase().trim() : '';
             // Detect tracking/inverse relationship for the Function column —
             // shows "Inversely related to MSFT" even when the function field
@@ -12915,7 +12948,9 @@ function renderStockBook() {
         </tbody>
       </table>
     </div>
+    ${listPagerHtml(_pg)}
   `;
+  wireListPager(content, 'stockbook', renderStockBook);
 
   // Wire action buttons
   content.querySelectorAll('[data-act]').forEach(btn => {

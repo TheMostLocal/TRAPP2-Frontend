@@ -176,6 +176,25 @@ test('F8 "SEC" is the filing\'s figure - QLYS header EPS $6.01 / P/E 40.01 (Yaho
   assert.ok(dr.includes("const tight = key === 'eps' ? 0.01 : 0.02;"));
 });
 
+// ------------------------------------------------------------------------------------------------ SR-F11 ---
+test('F11 long lists draw about 50 rows at a time - the Stock Book\'s 2,484 rows start at 50; a new section / search / sort starts again', () => {
+  const { listPage } = load(['listPage'], { pre: 'const LIST_PAGE = 50;' });
+  const rows = Array.from({ length: 2484 }, (_, i) => ({ ticker: 'T' + i }));
+  const L = {};
+  let pg = listPage('stockbook', 'all||ticker|asc', rows, L);
+  assert.strictEqual(pg.shown.length, 50); assert.strictEqual(pg.more, 2434); assert.strictEqual(pg.total, 2484);
+  L.stockbook.n += 50;                                                     // "Show 50 more"
+  assert.strictEqual(listPage('stockbook', 'all||ticker|asc', rows, L).shown.length, 100);
+  assert.strictEqual(listPage('stockbook', 'equities||ticker|asc', rows, L).shown.length, 50);   // another section: back to 50
+  L.stockbook.n = Infinity;                                                // "Show all"
+  pg = listPage('stockbook', 'equities||ticker|asc', rows, L);
+  assert.strictEqual(pg.shown.length, 2484); assert.strictEqual(pg.more, 0);
+  assert.strictEqual(listPage('x', 'k', rows.slice(0, 7), L).shown.length, 7);
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8'), rs = fs.readFileSync(path.join(ROOT, 'pages', 'research.js'), 'utf8');
+  assert.ok(src.includes('${_pg.shown.map(r => {') && !/\$\{rows\.map\(r => \{\s*\n\s*const statusClass/.test(src), 'the Stock Book maps the page, not every row');
+  assert.ok(rs.includes('_pc.shown.map(') && rs.includes('const shown = _pm.shown;') && rs.includes('_pgr.shown.map('), 'the three Research lists page too');
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 const only = process.argv[2];
 let ok = 0, fail = 0;
