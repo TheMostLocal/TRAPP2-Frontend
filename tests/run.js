@@ -259,6 +259,29 @@ test('F9 Pattern Read - no pole, no High Tight Flag; three tickers in a row each
   assert.ok(src.includes('no pattern scan for ${esc(t)}') && src.includes("host.title = '';"), 'no-scan text names the ticker; no stale tooltip');
 });
 
+// ------------------------------------------------------------------------------------------------ SR-F10 ---
+test('F10 news - priced from the close before the article (QLYS +6.5% on its news day, not +0.0%), any timestamp form', () => {
+  const { _newsMs, _closeBeforePublishIn } = load(['_newsMs', '_etDayAndMinute', '_closeBeforePublishIn']);
+  const iso = '2026-12-18T16:00:00Z';                                        // 11:00 ET, in the session
+  assert.strictEqual(_newsMs(iso), Date.parse(iso));
+  assert.strictEqual(_newsMs(Date.parse(iso) / 1000), Date.parse(iso));      // Finnhub seconds
+  assert.strictEqual(_newsMs(Date.parse(iso)), Date.parse(iso));             // ms
+  assert.strictEqual(_newsMs(String(Date.parse(iso) / 1000)), Date.parse(iso));
+  assert.strictEqual(_newsMs('not a date'), null);
+  const h = [{ date: '2026-12-16', price: 221.1 }, { date: '2026-12-17', price: 225.8 }, { date: '2026-12-18', price: 240.47 }];
+  const ref = _closeBeforePublishIn(h, _newsMs(iso));
+  assert.deepStrictEqual(ref, { price: 225.8, date: '2026-12-17' });       // in-session news: the session before
+  const since = (240.47 - ref.price) / ref.price * 100;
+  assert.ok(since > 6.4 && since < 6.6, 'since ' + since);
+  assert.strictEqual(_closeBeforePublishIn(h, Date.parse('2026-12-18T22:00:00Z')).date, '2026-12-18');   // 17:00 ET: that day's close
+  assert.strictEqual(_closeBeforePublishIn(h, Date.parse('2026-12-19T15:00:00Z')).date, '2026-12-18');   // Saturday
+  assert.strictEqual(_closeBeforePublishIn(h, Date.parse('2026-12-21T13:00:00Z')).date, '2026-12-18');   // Monday 08:00 ET
+  assert.strictEqual(_closeBeforePublishIn(h, Date.parse('2026-07-01T20:30:00Z')), null);                // before the history
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(src.includes("const label = fix.sentiment || a.sentiment || (_lex ? _lex.label : 'neutral');"), 'each story is scored');
+  assert.ok(!src.includes('(a.datetime < 1e12 ? a.datetime : a.datetime / 1000)'), 'no number test on an ISO string');
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 const only = process.argv[2];
 let ok = 0, fail = 0;

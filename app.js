@@ -29822,7 +29822,7 @@ function renderActivityTab(forceSocial = false) {
 // edited date/time (if edited), and Read / Hide / Report / Read-full / fix actions.
 function renderActivityNews(body, ticker) {
   let items = (state.news?.items || []).filter(a => a.ticker === ticker && !a._suppressed);
-  items.sort((a, b) => (b.datetime || 0) - (a.datetime || 0));
+  items.sort((a, b) => (_newsMs(b.datetime) || 0) - (_newsMs(a.datetime) || 0));   // z240 SR-F10: ISO strings too
   if (!items.length) {
     body.innerHTML = `<div class="empty-state" style="padding:32px;text-align:center;color:var(--ink-dim);font-family:var(--mono);font-size:11px">
       No news loaded for ${ticker} yet.${getFinnhubKey() ? ' Try refreshing — news loads from Finnhub per ticker.' : ' Add a Finnhub key in Data Sources to pull company news.'}
@@ -29845,15 +29845,19 @@ function renderActivityNews(body, ticker) {
   const rows = items.slice(0, 40).map(a => {
     const articleId = escapeHtml(articleKey(a));
     const fix = (typeof getArticleFix === 'function') ? (getArticleFix(a) || {}) : {};
-    const ts = a.datetime ? new Date(a.datetime * (a.datetime < 1e12 ? 1000 : 1)) : null;
-    const when = a.datetime ? timeAgo(a.datetime) : '';
+    const _ms = _newsMs(a.datetime);                                   // z240 SR-F10: seconds, ms or an ISO string
+    const ts = _ms != null ? new Date(_ms) : null;
+    const when = _ms != null ? timeAgo(_ms) : '';
     const pubLabel = ts ? ts.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : '';
 
-    // Sentiment (bullish/bearish) — human-set wins, else lexicon.
-    const label = fix.sentiment || a.sentiment || 'neutral';
+    // Sentiment (bullish/bearish) — human-set wins, else the story's own lexicon score (z240 SR-F10: every story was
+    // "NEUTRAL" - no article carried a sentiment and none was scored here)
+    const _lex = (!fix.sentiment && !a.sentiment && typeof extractSentiment === 'function')
+      ? extractSentiment(`${fix.headline || a.headline || ''} ${fix.summary || a.summary || ''}`) : null;
+    const label = fix.sentiment || a.sentiment || (_lex ? _lex.label : 'neutral');
     const sCol = label === 'bullish' ? 'var(--pos)' : label === 'bearish' ? 'var(--neg)' : 'var(--ink-faint)';
     const sArrow = label === 'bullish' ? '▲' : label === 'bearish' ? '▼' : '·';
-    const sentBadge = `<span style="font-family:var(--mono);font-size:9px;color:${sCol};border:1px solid ${sCol};border-radius:3px;padding:1px 6px;font-weight:700">${sArrow} ${label.toUpperCase()}</span>`;
+    const sentBadge = `<span style="font-family:var(--mono);font-size:9px;color:${sCol};border:1px solid ${sCol};border-radius:3px;padding:1px 6px;font-weight:700" title="${fix.sentiment ? 'Set by you' : a.sentiment ? 'From the source' : _lex ? `Lexicon score ${(_lex.score >= 0 ? '+' : '') + _lex.score.toFixed(2)} (bull ${_lex.bull} · bear ${_lex.bear}${_lex.matched.length ? ': ' + escapeHtml(_lex.matched.slice(0, 5).map(m => m.p).join(', ')) : ''})` : ''}">${sArrow} ${label.toUpperCase()}</span>`;
 
     // Company financial status (NOT article tone). No price/PE/mktcap.
     const healthBadge = (health && health.composite != null)
@@ -29883,17 +29887,14 @@ function renderActivityNews(body, ticker) {
     // reference-price logic as the main feed: prior close before a fresh article,
     // else the close on the publish date.
     let sinceHtml = '';
-    if (livePrice != null && a.datetime) {
-      const isRecent = (Date.now() / 1000 - (a.datetime < 1e12 ? a.datetime : a.datetime / 1000)) < 86400;
-      let refPrice = null;
-      try {
-        if (isRecent && typeof _getPriorCloseBefore === 'function') refPrice = _getPriorCloseBefore(ticker, a.datetime);
-        else if (typeof _getPriceOnDate === 'function') refPrice = _getPriceOnDate(ticker, a.datetime);
-      } catch {}
+    if (livePrice != null && _ms != null) {
+      // z240 SR-F10: from the last session close before the article (see _closeBeforePublish)
+      let refPrice = null, _ref = null;
+      try { _ref = _closeBeforePublish(ticker, _ms); refPrice = _ref ? _ref.price : null; } catch {}
       if (refPrice != null && refPrice > 0) {
         const chg = (livePrice - refPrice) / refPrice * 100;
         const col = chg >= 0 ? 'var(--pos)' : 'var(--neg)';
-        sinceHtml = `<span style="font-family:var(--mono);font-size:9px;color:${col};font-weight:700" title="Price change from when the article published (${pubLabel}) to now">${chg >= 0 ? '+' : ''}${chg.toFixed(1)}% since article</span>`;
+        sinceHtml = `<span style="font-family:var(--mono);font-size:9px;color:${col};font-weight:700" title="Price change from the close before the article (${_ref ? _ref.date : ''}; published ${pubLabel}) to now">${chg >= 0 ? '+' : ''}${chg.toFixed(1)}% since article</span>`;
       }
     }
 
@@ -30607,6 +30608,43 @@ function _newsHistoryFor(ticker) {
   return h;
 }
 
+// ============================================================
+//   z240 SR-F10 (site review addenda 15, 29, 72, 74): an article's price reference and time, done once.
+//   * _newsMs: the publish time in ms - Finnhub gives seconds, our pipeline an ISO string ("2026-12-22T02:54:15Z"),
+//     others ms. The cards read a string as a number: the "recent" test failed and every article was priced from the
+//     close ON its publish date, the same close the price box still showed - "+0.0% since article" on QLYS's +6.5% day.
+//   * _closeBeforePublish: the last session CLOSE before the article - an article out after 16:00 ET is priced from that
+//     day's close, one out before it from the session before (the move the news made is then inside "since").
+// ============================================================
+function _newsMs(dt) {
+  if (dt == null || dt === '') return null;
+  if (typeof dt === 'number') return isFinite(dt) ? (dt < 1e12 ? dt * 1000 : dt) : null;
+  if (/^\d+(\.\d+)?$/.test(String(dt))) { const n = +dt; return n < 1e12 ? n * 1000 : n; }
+  const t = Date.parse(dt);
+  return isFinite(t) ? t : null;
+}
+function _etDayAndMinute(ms) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms));
+  const g = k => (parts.find(x => x.type === k) || {}).value;
+  return { day: `${g('year')}-${g('month')}-${g('day')}`, minute: (+g('hour')) * 60 + (+g('minute')) };
+}
+function _closeBeforePublishIn(history, pubMs) {
+  if (!history || !history.length || pubMs == null) return null;
+  const { day, minute } = _etDayAndMinute(pubMs);
+  const afterClose = minute >= 16 * 60;                        // that day's close is already before the article
+  let best = null;
+  for (const e of history) {
+    if (afterClose ? e.date <= day : e.date < day) { if (!best || e.date > best.date) best = e; }
+  }
+  return best ? { price: best.price, date: best.date } : null;
+}
+function _closeBeforePublish(ticker, dt) {
+  const ms = _newsMs(dt);
+  return ms == null ? null : _closeBeforePublishIn(_newsHistoryFor(ticker), ms);
+}
+if (typeof window !== 'undefined') { window._newsMs = _newsMs; window._closeBeforePublish = _closeBeforePublish; }
+
 function _getPriceOnDate(ticker, targetDateMs) {
   const history = _newsHistoryFor(ticker);
   if (!history) return null;
@@ -30799,12 +30837,11 @@ function renderNewsFeed() {
       if (article.priceAtFirstSeen != null && isFinite(article.priceAtFirstSeen) && article.priceAtFirstSeen > 0) {
         refPrice = article.priceAtFirstSeen;
         sincePublishedLabel = 'since written';
-      } else if (hoursAgo < 24) {
-        // fresh, no archived price: use the prior close (before the news broke).
-        refPrice = _getPriorCloseBefore(article.ticker, article.datetime);
       } else {
-        // older: close on/around the publish date.
-        refPrice = _getPriceOnDate(article.ticker, article.datetime);
+        // z240 SR-F10: no archived price - the last session close BEFORE the article (fresh or old: the close on the
+        // publish date itself already held the news when it came out in the session)
+        const _r = _closeBeforePublish(article.ticker, article.datetime);
+        refPrice = _r ? _r.price : null;
       }
       if (refPrice != null && refPrice > 0 && Math.abs(refPrice - currentPrice) > 1e-9) {
         const change = (currentPrice - refPrice) / refPrice;
