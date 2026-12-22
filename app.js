@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z258';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z261';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z258';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z261';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -27594,6 +27594,77 @@ function extractProductsFromDescription(text, ticker) {
   return [...found].slice(0, 30);
 }
 
+// z261: A WIKIDATA PROFILE IS USED ONLY WHEN IT IS THIS COMPANY. data/company/<T>.json comes from the books' monthly
+// Wikidata fetch, which looked the ticker STRING up and took the first hit counted as a business: UNH = University of New
+// Hampshire, MS = EgyptAir, KO = University of Copenhagen, BA = British Airways, MET = the Metropolitan Museum of Art,
+// WM = Warner Music Group - 257 of the 614 profiles that can be checked (12-22). Their executives and board fed the
+// Leadership card, the CEO function and the company page. A profile counts when it has the book row's website, or the
+// same name once Inc / Corp / Holdings / Group … are set aside (or one is the other's shorter form); never when it
+// describes a university, museum, school, library … or a company of another country (a holding's home - Ireland,
+// Jersey, Luxembourg, Bermuda … - doesn't count against the same name). A profile marked matchedBy 'cik' (the SEC's
+// company number, once the books' fetch matches that way) counts as it is. No book row with a name: not used.
+const _CO_CORP = new Set(('inc incorporated corp corporation co company companies cos ltd limited plc sa sab de cv ag nv se spa asa ab oyj ' +
+  'group holding holdings the lp llc l p trust class a b c ordinary shares share adr ads').split(' '));
+const _CO_INSTITUTION = /\b(universit\w*|college|school|museum|library|academy|gymnasium|faculty|archive|repository|database|institute|wrestling|rugby|monastery|church|hut|journal|encyclopedia|hospital|orchestra|football|basketball|baseball|cricket|band|album|film|television (?:network|channel|station))\b/i;
+const _CO_NAT = {
+  'american': 'united states', 'u s': 'united states', 'us': 'united states', 'united states': 'united states',
+  'canadian': 'canada', 'british': 'united kingdom', 'english': 'united kingdom', 'scottish': 'united kingdom',
+  'german': 'germany', 'french': 'france', 'japanese': 'japan', 'chinese': 'china', 'korean': 'south korea',
+  'south korean': 'south korea', 'indonesian': 'indonesia', 'indian': 'india', 'australian': 'australia',
+  'swedish': 'sweden', 'swiss': 'switzerland', 'dutch': 'netherlands', 'spanish': 'spain', 'italian': 'italy',
+  'czech': 'czech republic', 'russian': 'russia', 'brazilian': 'brazil', 'mexican': 'mexico', 'israeli': 'israel',
+  'taiwanese': 'taiwan', 'danish': 'denmark', 'finnish': 'finland', 'norwegian': 'norway', 'belgian': 'belgium',
+  'irish': 'ireland', 'polish': 'poland', 'turkish': 'turkey', 'argentine': 'argentina', 'chilean': 'chile',
+  'vietnamese': 'vietnam', 'philippine': 'philippines', 'thai': 'thailand', 'malaysian': 'malaysia',
+  'singaporean': 'singapore', 'egyptian': 'egypt', 'saudi': 'saudi arabia', 'romanian': 'romania',
+  'ukrainian': 'ukraine', 'belarusian': 'belarus', 'austrian': 'austria', 'greek': 'greece', 'portuguese': 'portugal',
+  'hungarian': 'hungary', 'croatian': 'croatia', 'south african': 'south africa', 'nigerian': 'nigeria',
+  'pakistani': 'pakistan', 'bangladeshi': 'bangladesh', 'peruvian': 'peru', 'colombian': 'colombia',
+  'venezuelan': 'venezuela', 'new zealand': 'new zealand', 'hong kong': 'hong kong', 'luxembourgish': 'luxembourg',
+  'bulgarian': 'bulgaria', 'slovak': 'slovakia', 'estonian': 'estonia', 'latvian': 'latvia', 'lithuanian': 'lithuania',
+};
+const _CO_NAT_KEYS = Object.keys(_CO_NAT).sort((x, y) => y.length - x.length);
+const _CO_OFFSHORE = new Set(['ireland', 'jersey', 'luxembourg', 'bermuda', 'cayman islands', 'netherlands', 'switzerland',
+  'united kingdom', 'bahamas', 'marshall islands', 'panama', 'british virgin islands', 'guernsey', 'isle of man', 'curacao',
+  'monaco', 'singapore', 'hong kong', 'liberia', 'cyprus', 'malta', 'gibraltar']);
+function _coPlain(s) {
+  return String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, ' ');
+}
+function _coCore(n) { return _coPlain(n).split(/\s+/).filter(t => t && !_CO_CORP.has(t)).join(' '); }
+function _coDomain(u) {
+  const h = String(u ?? '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').split('/')[0];
+  if (!h || h === 'none') return '';
+  let p = h.split('.').filter(Boolean);
+  if (p[0] === 'www') p = p.slice(1);
+  if (p.length >= 3 && ['co', 'com', 'ac', 'gov', 'org', 'ne', 'or', 'edu'].includes(p[p.length - 2]) && p[p.length - 1].length === 2) return p.slice(-3).join('.');
+  return p.slice(-2).join('.');
+}
+function _coNationality(desc) {
+  const d = _coPlain(desc).replace(/\s+/g, ' ').trim();
+  for (const k of _CO_NAT_KEYS) if (d === k || d.startsWith(k + ' ')) return _CO_NAT[k];
+  return null;
+}
+function companyProfileCheck(row, wd) {
+  if (!wd || typeof wd !== 'object') return { ok: false, why: 'no profile' };
+  if (wd.matchedBy === 'cik') return { ok: true, why: 'SEC company number' };
+  const rowName = row && (row.name || row.companyName || row.company_name);
+  if (!rowName) return { ok: false, why: 'no book row to check it against', noRow: true };
+  const rn = _coCore(rowName), wn = _coCore(wd.name);
+  const desc = String(wd.description ?? '');
+  const dr = _coDomain(row.web_url || row.website || row.url), dw = _coDomain(wd.website);
+  if (dr && dw && dr === dw) return { ok: true, why: 'same website' };
+  if (desc && desc !== 'None' && _CO_INSTITUTION.test(desc) && !_CO_INSTITUTION.test(`${rowName} ${row.industry || ''}`)) return { ok: false, why: `it describes '${desc}'` };
+  const same = !!(rn && wn && rn === wn);
+  const [a, b] = rn.length <= wn.length ? [rn, wn] : [wn, rn];
+  const shorter = !!(a && a.length >= 4 && b.startsWith(a + ' '));
+  const nat = _coNationality(desc), rc = _coPlain(row.country).replace(/\s+/g, ' ').trim();
+  if (nat && rc && nat !== rc && !(same && (_CO_OFFSHORE.has(nat) || _CO_OFFSHORE.has(rc)))) return { ok: false, why: `a company of ${nat}; the listing's is ${rc}` };
+  if (same) return { ok: true, why: 'same name' };
+  if (shorter) return { ok: true, why: 'same name (shorter form)' };
+  return { ok: false, why: `another name ('${wd.name}' for '${rowName}')` };
+}
+if (typeof window !== 'undefined') window.companyProfileCheck = companyProfileCheck;
+
 async function fetchTrapp2CompanyFacts(ticker, forceRefresh = false) {
   if (!ticker) return null;
   // Build candidate base URLs in priority order.
@@ -27635,8 +27706,22 @@ async function fetchTrapp2CompanyFacts(ticker, forceRefresh = false) {
       const r = await fetch(url, { cache: 'no-cache' });
       if (r.ok) {
         const j = await r.json();
+        // z261: only a profile that is this company - checked against the book row (or the loaded stock's own fields)
+        const T = String(ticker).toUpperCase();
+        const sbRow = typeof getCanonicalStockData === 'function' ? getCanonicalStockData(ticker) : null;
+        const own = state.stock && String(state.stock.ticker || '').toUpperCase() === T ? state.stock : null;
+        const chk = companyProfileCheck(sbRow && sbRow.name ? sbRow : own, j);
+        if (!chk.ok) {
+          console.warn(`[company-facts] ✗ ${ticker}: the Wikidata profile '${j?.name}' is not this company (${chk.why}) - not used`);
+          if (!chk.noRow) {                       // a missing row may load later; a mismatch stays a mismatch
+            state.company._factsCache[ticker] = null;
+            (state.company._factsRejected ||= {})[T] = { name: j?.name || null, qid: j?.qid || null, why: chk.why };
+          }
+          return null;
+        }
+        j._identity = chk.why;
         state.company._factsCache[ticker] = j;
-        console.log(`[company-facts] ✓ ${ticker} loaded from ${base}`, j);
+        console.log(`[company-facts] ✓ ${ticker} loaded from ${base} (${chk.why})`, j);
         return j;
       } else {
         console.log(`[company-facts]   ${url} → HTTP ${r.status}`);

@@ -1005,6 +1005,61 @@ test('Z258 live check #886 - the IPO check reads the FULL daily file (the sheet 
   assert.strictEqual(w.label, 'Listed here'); assert.ok(w.note.includes('2006-06-13'));
 });
 
+test('Z261 a Wikidata profile is used only when it is the company (12-22: UNH = University of New Hampshire, MS = EgyptAir)', async () => {
+  const a = src('app.js');
+  const i = a.indexOf('// z261: A WIKIDATA PROFILE IS USED ONLY WHEN IT IS THIS COMPANY.');
+  const j = a.indexOf("if (typeof window !== 'undefined') window.companyProfileCheck = companyProfileCheck;");
+  assert.ok(i > 0 && j > i);
+  const { companyProfileCheck } = new Function(a.slice(i, j) + '\nreturn { companyProfileCheck };')();
+  const R = (name, web_url, country, industry) => ({ name, web_url, country, industry });
+  const W = (name, description, website) => ({ name, description, website });
+  const no = [
+    ['UNH', R('UnitedHealth Group Incorporated', 'https://www.unitedhealthgroup.com', 'United States', 'Healthcare Plans'), W('University of New Hampshire', 'public research university in New Hampshire, United States', 'https://www.unh.edu/')],
+    ['MS', R('Morgan Stanley', 'https://www.morganstanley.com', 'United States', 'Capital Markets'), W('EgyptAir', 'national airline of Egypt', 'https://www.egyptair.com/')],
+    ['KO', R('The Coca-Cola Company', 'https://www.coca-colacompany.com', 'United States', 'Beverages - Non-Alcoholic'), W('University of Copenhagen', 'public research university in Copenhagen, Denmark', 'https://www.ku.dk/')],
+    ['BA', R('The Boeing Company', 'https://www.boeing.com', 'United States', 'Aerospace & Defense'), W('British Airways', 'flag carrier airline of the United Kingdom', 'https://britishairways.com/')],
+    ['STEM', R('Stem, Inc.', 'https://www.stem.com', 'United States', 'Utilities - Renewable'), W('STEM', 'Czech company', 'https://en.stem.cz/')],
+    ['CPRI', R('Capri Holdings Limited', 'https://www.capriholdings.com', 'United Kingdom', 'Luxury Goods'), W('Capri Nusa Satu Property', 'Indonesian company', 'http://www.caprinusa.com')],
+    ['PENN', R('PENN Entertainment, Inc.', 'https://www.pennentertainment.com', 'United States', 'Resorts & Casinos'), W('University of Pennsylvania', 'private research university in Philadelphia, Pennsylvania, United States', 'https://upenn.edu')],
+    ['DUK', R('Duke Energy Corporation', 'https://www.duke-energy.com', 'United States', 'Utilities - Regulated Electric'), W('Duke University', 'private university in Durham, North Carolina, USA', 'https://duke.edu')],
+    ['DELL', R('Dell Technologies Inc.', 'https://www.dell.com', 'United States', 'Computer Hardware'), W('Dell Publishing', 'American publisher of books, magazines and comic books', 'http://bantam-dell.atrandom.com/')],
+    ['HAL', R('Halliburton Company', 'https://www.halliburton.com', 'United States', 'Oil & Gas Equipment & Services'), W('HAL', 'French open access repository', 'https://hal.science/')],
+    ['GOOG', R('Alphabet Inc.', 'https://abc.xyz', 'United States', 'Internet Content & Information'), W('Google', 'American multinational technology company, a subsidiary of Alphabet Inc.', 'https://about.google/')],
+  ];
+  for (const [t, row, wd] of no) assert.strictEqual(companyProfileCheck(row, wd).ok, false, `${t}: '${wd.name}' must not pass`);
+  assert.ok(/university/.test(companyProfileCheck(no[0][1], no[0][2]).why));
+  assert.strictEqual(companyProfileCheck(no[4][1], no[4][2]).why, "a company of czech republic; the listing's is united states");
+  const yes = [
+    ['IBM', R('International Business Machines Corporation', 'https://www.ibm.com', 'United States', 'Information Technology Services'), W('IBM', 'American multinational technology company', 'https://www.ibm.com/'), 'same website'],
+    ['NFLX', R('Netflix, Inc.', 'https://www.netflix.com', 'United States', 'Entertainment'), W('Netflix, Inc.', 'American media company', 'https://ir.netflix.net/'), 'same name'],
+    ['SPOT', R('Spotify Technology S.A.', 'https://www.spotify.com', 'Sweden', 'Internet Content & Information'), W('Spotify Technology', 'Luxembourgish holding company', 'https://investors.spotify.com/home/default.aspx'), 'same website'],
+    ['BIRK', R('Birkenstock Holding plc', 'https://www.birkenstock-holding.com', 'United Kingdom', 'Footwear & Accessories'), W('Birkenstock', 'German shoe manufacturer', 'https://www.birkenstock.com/'), 'same name'],
+    ['ADNT', R('Adient plc', 'https://www.adient.com', 'Ireland', 'Auto Parts'), W('Adient', 'American automotive parts manufacturer', 'http://www.adient.com'), 'same website'],
+    ['TDOC', R('Teladoc Health, Inc.', 'https://www.teladochealth.com', 'United States', 'Health Information Services'), W('Teladoc', 'American healthcare company', 'http://www.teladoc.com/'), 'same name (shorter form)'],
+  ];
+  for (const [t, row, wd, why] of yes) assert.deepStrictEqual(companyProfileCheck(row, wd), { ok: true, why }, t);
+  // no row to check against: not used (and not cached as a mismatch); a CIK match stands on its own
+  assert.deepStrictEqual(companyProfileCheck(null, yes[0][2]), { ok: false, why: 'no book row to check it against', noRow: true });
+  assert.deepStrictEqual(companyProfileCheck(null, { name: 'Alphabet Inc.', matchedBy: 'cik' }), { ok: true, why: 'SEC company number' });
+  // the loader: a wrong profile is not returned and is remembered as rejected; a right one is returned and cached
+  const files = { UNH: no[0][2], IBM: yes[0][2] };
+  const rows = { UNH: no[0][1], IBM: yes[0][1] };
+  const { fetchTrapp2CompanyFacts } = load(['fetchTrapp2CompanyFacts'], { pre: a.slice(i, j) + `
+    const state = { company: {}, stock: null, _historyManifest: null };
+    const GH_RAW = 'https://raw.githubusercontent.com/TheMostLocal';
+    const getSheetUrls = () => [];
+    const getCanonicalStockData = t => (${JSON.stringify(rows)})[t] || null;
+    const console = { log() {}, warn() {} };
+    const fetch = async url => { const t = url.split('/company/')[1].replace('.json', ''); const f = (${JSON.stringify(files)})[t];
+      return f ? { ok: true, json: async () => JSON.parse(JSON.stringify(f)) } : { ok: false, status: 404 }; };
+    globalThis.__z261state = state;` });
+  assert.strictEqual(await fetchTrapp2CompanyFacts('UNH'), null);
+  assert.strictEqual(globalThis.__z261state.company._factsRejected.UNH.name, 'University of New Hampshire');
+  const ibm = await fetchTrapp2CompanyFacts('IBM');
+  assert.ok(ibm && ibm.name === 'IBM' && ibm._identity === 'same website');
+  assert.ok(src('index.html').includes('app.js?v=20260615z261') && a.includes("var APP_JS_BUILD = '20260615z261';"));
+});
+
 const only = process.argv[2];
 let ok = 0, fail = 0;
 (async () => {                                // z243: a test may return a promise - it is awaited
