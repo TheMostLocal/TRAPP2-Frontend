@@ -25818,34 +25818,18 @@ function taRenderCorrelation() {
     return;
   }
 
-  // Use daily returns over the selected range
-  const returnsMap = {};
-  tickers.forEach(t => {
-    const h = taFilterRange(state.ta.histCache[t] || [], state.ta.range);
-    if (h.length < 5) { returnsMap[t] = null; return; }
-    const rets = [];
-    for (let i = 1; i < h.length; i++) {
-      rets.push(Math.log(h[i].price / h[i - 1].price));
-    }
-    returnsMap[t] = rets;
-  });
-
+  // z240 SR-F6 (site review addenda 15, 51, 52, 71, 74): the two return series are paired BY DATE - pairwiseCorrelation,
+  // the engine the Risk tab uses. The old code paired them by array position (the last n of each), so a different
+  // start or one missing session slid every later day against another: MSFT vs XLK read -0.03 (true ~0.8), NUE / XLB
+  // -0.07, LLY / XLV -0.05. Daily log returns on the sessions both traded over the range; 5 common sessions at least.
+  const H = {};
+  tickers.forEach(t => { const h = taFilterRange(state.ta.histCache[t] || [], state.ta.range); H[t] = h.length >= 5 ? h : null; });
+  const _pairN = {};
   const corr = (a, b) => {
-    if (!a || !b) return null;
-    const n = Math.min(a.length, b.length);
-    if (n < 5) return null;
-    const aSlice = a.slice(-n), bSlice = b.slice(-n);
-    const meanA = aSlice.reduce((s, x) => s + x, 0) / n;
-    const meanB = bSlice.reduce((s, x) => s + x, 0) / n;
-    let num = 0, denA = 0, denB = 0;
-    for (let i = 0; i < n; i++) {
-      const da = aSlice[i] - meanA, db = bSlice[i] - meanB;
-      num += da * db;
-      denA += da * da;
-      denB += db * db;
-    }
-    const d = Math.sqrt(denA * denB);
-    return d > 0 ? num / d : null;
+    if (!H[a] || !H[b]) return null;
+    const r = pairwiseCorrelation(H[a], H[b], 5);
+    if (r) _pairN[a + '|' + b] = r.n;
+    return r ? r.rho : null;
   };
 
   // Build a triangular matrix
@@ -25856,15 +25840,15 @@ function taRenderCorrelation() {
     tickers.forEach((cT, j) => {
       if (j < i) { html += '<td></td>'; return; }
       if (j === i) { html += '<td style="text-align:right;color:var(--ink-dim);padding:6px">1.00</td>'; return; }
-      const c = corr(returnsMap[rT], returnsMap[cT]);
+      const c = corr(rT, cT);
       const color = c == null ? 'var(--ink-faint)' : c > 0.5 ? 'var(--pos)' : c < -0.3 ? 'var(--neg)' : 'var(--ink-dim)';
-      html += `<td style="text-align:right;color:${color};padding:6px">${c == null ? '—' : c.toFixed(2)}</td>`;
+      html += `<td style="text-align:right;color:${color};padding:6px" title="${c == null ? '' : (_pairN[rT + '|' + cT] || '') + ' sessions both traded'}">${c == null ? '—' : c.toFixed(2)}</td>`;
     });
     html += '</tr>';
   });
   html += '</table>';
   html += `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);margin-top:10px;line-height:1.6">
-    Computed from daily log-returns over ${state.ta.range}.
+    Computed from daily log-returns over ${state.ta.range}, paired by date (the sessions both traded - z240). Listings in different time zones close hours apart, so same-day returns understate their link.
     <strong style="color:var(--ink-dim)">> 0.5</strong> high · <strong style="color:var(--ink-dim)">-0.3 to 0.5</strong> low-moderate · <strong style="color:var(--ink-dim)">&lt; -0.3</strong> inverse
   </div>`;
   wrap.innerHTML = html;

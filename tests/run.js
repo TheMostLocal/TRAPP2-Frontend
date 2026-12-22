@@ -209,6 +209,32 @@ test('F7 index levels and FX rates are never converted (z123) - ^HSI stays 22,00
   assert.ok(/const _unit = rowUnitKind\(row\);\s*\n\s*if \(_unit !== 'money'\)/.test(src.replace(/\r\n/g, '\n')), 'the rule sits at the top of the one converter');
 });
 
+// ------------------------------------------------------------------------------------------------ SR-F6 ---
+test('F6 correlation pairs returns by date - a stock against its own sector ETF reads above 0.5 (MSFT / XLK read -0.03)', () => {
+  const { pairwiseCorrelation } = load(['dailyLogReturns', 'pairwiseCorrelation']);
+  // a common market factor + noise; the ETF's history starts later and misses sessions (as XLK's window did)
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  const days = [], stock = [], etf = [];
+  let ps = 100, pe = 50, d = new Date('2020-01-01T00:00:00Z');
+  for (let i = 0; i < 700; i++) {
+    d = new Date(d.getTime() + 864e5); if ([0, 6].includes(d.getUTCDay())) continue;
+    const f = rnd() * 0.02, ds = d.toISOString().slice(0, 10);
+    ps *= Math.exp(f + rnd() * 0.008); pe *= Math.exp(f + rnd() * 0.004);
+    stock.push({ date: ds, price: ps });
+    if (i > 40 && i % 37 !== 0) etf.push({ date: ds, price: pe });
+  }
+  const r = pairwiseCorrelation(stock, etf, 5);
+  assert.ok(r && r.rho > 0.5, 'date-paired: ' + (r && r.rho));
+  // what the old code did - the last n returns of each, by position - reads far lower on the same data
+  const lr = h => h.slice(1).map((x, i) => Math.log(x.price / h[i].price));
+  const a = lr(stock), b = lr(etf), n = Math.min(a.length, b.length), A = a.slice(-n), B = b.slice(-n);
+  const m = x => x.reduce((s, v) => s + v, 0) / x.length, ma = m(A), mb = m(B);
+  const old = A.reduce((s, v, i) => s + (v - ma) * (B[i] - mb), 0) / Math.sqrt(A.reduce((s, v) => s + (v - ma) ** 2, 0) * B.reduce((s, v) => s + (v - mb) ** 2, 0));
+  assert.ok(Math.abs(old) < 0.3, 'position-paired (the bug): ' + old);
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(src.includes('const r = pairwiseCorrelation(H[a], H[b], 5);'), 'the Technical matrix uses the date-paired engine');
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 const only = process.argv[2];
 let ok = 0, fail = 0;
