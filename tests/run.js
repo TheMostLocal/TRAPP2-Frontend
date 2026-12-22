@@ -311,6 +311,52 @@ test('F12 Find a Contract - the headline odds use the date\'s ATM IV (the Option
 });
 
 // -------------------------------------------------------------------------------------------------- run ---
+// ------------------------------------------------------------------------------------------------ z243 ---
+// numeraire.js is one closure, so it is run whole in a small sandbox (no page) and read through window.Numeraire.
+function numeraireSandbox(loader) {
+  const vm = require('vm');
+  const sb = {
+    window: {}, console, Promise, Date, Math, JSON, Intl, setTimeout, clearTimeout, setInterval, clearInterval,
+    document: { readyState: 'complete', querySelector: () => null, getElementById: () => null, addEventListener() {},
+                head: { appendChild() {} }, body: { appendChild() {} }, createElement: () => ({ style: {}, setAttribute() {}, appendChild() {} }) },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    state: { stockbook: { rows: [] } },
+  };
+  if (loader) sb.loadStockBook = loader(sb);
+  vm.createContext(sb);
+  vm.runInContext(src('numeraire.js'), sb);
+  return sb;
+}
+
+test('Z243 Units picker - it loads the books itself: "gold" read "No asset in the books matches." until the Stock Book was opened', async () => {
+  let loads = 0;
+  const sb = numeraireSandbox(s => async () => {
+    loads++;
+    await new Promise(r => setTimeout(r, 5));
+    s.state.stockbook.rows = [{ ticker: 'GOLD', name: 'Gold.com, Inc.', price: 37.67 }, { ticker: 'GC=F', name: 'Gold Feb 27', price: 3603.4 }];
+  });
+  const N = sb.window.Numeraire;
+  assert.ok(N && typeof N.ensureBooks === 'function', 'window.Numeraire.ensureBooks');
+  // the 12-22 0748 ET cloud-browser check: landing on Valuation, the picker said nothing matched and offered USD / EUR / JPY only
+  assert.ok(/^Loading the books/.test(N._listNote('gold', 0, true)), 'while the books load, the list says so');
+  assert.strictEqual(N._listNote('gold', 2484, false), 'No asset in the books matches.');
+  assert.strictEqual(N._listNote('', 0, true), '', 'no query, no note');
+  const a = N.ensureBooks(), b = N.ensureBooks();
+  assert.strictEqual(a, b, 'one load, shared by every caller');
+  assert.strictEqual(await a, true);
+  assert.strictEqual(loads, 1);
+  assert.strictEqual(await N.ensureBooks(), true);
+  assert.strictEqual(loads, 1, 'books in: no second load');
+  // a page without the Stock Book loader: no load, no error
+  const bare = numeraireSandbox(null).window.Numeraire;
+  assert.strictEqual(await bare.ensureBooks(), false);
+  // the picker and a saved unit both ask for the books
+  const code = src('numeraire.js');
+  assert.ok(/place\(\);\s*\n\s*ensureBooks\(\);/.test(code), 'openPop asks for the books');
+  assert.ok(/if \(saved && saved !== 'USD'\) \{[\s\S]{0,200}ensureBooks\(\);/.test(code), 'a unit saved from an earlier visit asks too');
+  assert.ok(src('index.html').includes('numeraire.js?v=20260615z243'));
+});
+
 // ------------------------------------------------------------------------------------------------ z242 ---
 function cpiGapSeries() {                    // +0.25 % a month, 2024-01 .. 2026-12, no 2025-10 row (the shutdown)
   const obs = []; let v = 300, y = 2024, m = 1;
@@ -455,10 +501,12 @@ test('Z241 keep-forever - the calls ride in XTRAPP and in the PORT file, and the
 
 const only = process.argv[2];
 let ok = 0, fail = 0;
-for (const [name, fn] of TESTS) {
-  if (only && !name.includes(only)) continue;
-  try { fn(); ok++; console.log('PASS', name); }
-  catch (e) { fail++; console.log('FAIL', name, '\n  ', (e && e.stack || String(e)).split('\n').slice(0, 4).join('\n   ')); }
-}
-console.log(`\n${ok} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+(async () => {                                // z243: a test may return a promise - it is awaited
+  for (const [name, fn] of TESTS) {
+    if (only && !name.includes(only)) continue;
+    try { const r = fn(); if (r && typeof r.then === 'function') await r; ok++; console.log('PASS', name); }
+    catch (e) { fail++; console.log('FAIL', name, '\n  ', (e && e.stack || String(e)).split('\n').slice(0, 4).join('\n   ')); }
+  }
+  console.log(`\n${ok} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})();

@@ -42,7 +42,7 @@
   'use strict';
   if (typeof window === 'undefined' || window.Numeraire) return;
 
-  const VER = 'z227';
+  const VER = 'z243';
   const KEY = 'valuatio.units';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   // Futures: what one unit of the contract's PRICE is (USD per troy ounce, per barrel ...), so value / price = that unit
@@ -60,7 +60,7 @@
   const QUICK = ['USD', 'GC=F', 'IAU', 'BTC-USD', 'IBIT', 'ETH-USD', 'SPY', 'QQQ', 'MSFT', 'EURUSD=X', 'USDJPY=X', 'CL=F'];
   const SP500_FUNDS = { SPY: 1, VOO: 1, IVV: 1, SPLG: 1 };
 
-  const st = { code: 'USD', d: null, ser: {}, pend: {}, err: {}, sp: null, spPend: null };
+  const st = { code: 'USD', d: null, ser: {}, pend: {}, err: {}, sp: null, spPend: null, books: null };
 
   // ------------------------------------------------------------------ helpers ----
   const $ = id => document.getElementById(id);
@@ -68,6 +68,23 @@
   const fin = v => typeof v === 'number' && isFinite(v);
   const rowOf = t => (typeof getStockbookRow === 'function' ? getStockbookRow(t) : null);
   const rows = () => { try { return (state && state.stockbook && state.stockbook.rows) || []; } catch (e) { return []; } };
+  // z243 (build order #18, the z227 visual check): the picker lists the Stock Book's rows, and those load only when the Stock
+  // Book is opened - landing anywhere else, 'gold' read "No asset in the books matches." and only USD / EUR / JPY showed.
+  // The picker (and a unit saved from an earlier visit) now loads the books itself, once, and redraws when they're in.
+  function ensureBooks(loader) {
+    if (rows().length) return Promise.resolve(true);
+    if (st.books) return st.books;
+    const load = loader || (typeof loadStockBook === 'function' ? loadStockBook : null);
+    if (!load) return Promise.resolve(false);
+    st.books = Promise.resolve().then(() => load(false)).then(() => {
+      if (st.d && !st.d.row && rows().length) set(st.code);   // a unit described before its row arrived: describe it again
+      pill(); renderPop();
+      return rows().length > 0;
+    }, () => { st.books = null; renderPop(); return false; });
+    return st.books;
+  }
+  const listNote = (q, nRows, loading) => !q ? '' : nRows ? 'No asset in the books matches.'
+    : loading ? 'Loading the books - the Stock Book\'s assets (gold, bitcoin, every ticker) appear here in a moment…' : 'No asset in the books matches.';
   const usdPerCcy = c => { try { return typeof _fxRateToUSD === 'function' ? _fxRateToUSD(c) : null; } catch (e) { return null; } };
   const isoDay = t => new Date(t).toISOString().slice(0, 10);
   const fmtET = iso => { const t = Date.parse(iso); return isFinite(t) ? new Date(t).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET' : ''; };
@@ -646,7 +663,8 @@
     p.querySelector('.u-cur').innerHTML = cur;
     p.querySelector('.u-sub').innerHTML = sub;
     p.querySelector('.u-chips').innerHTML = chips;
-    p.querySelector('.u-list').innerHTML = list || (q ? '<div class="u-note">No asset in the books matches.</div>' : '');
+    const note = listNote(q, rows().length, !!st.books);
+    p.querySelector('.u-list').innerHTML = list || (note ? '<div class="u-note">' + esc(note) + '</div>' : '');
   }
   function place() {
     const p = $('units-pop'), b = $('units-btn');
@@ -678,6 +696,7 @@
     }
     p.style.display = '';
     place();
+    ensureBooks();                                  // z243: the list needs the books' rows
     renderPop();
     const i = p.querySelector('input');
     if (i && window.innerWidth > 760) i.focus({ preventScroll: true });
@@ -718,14 +737,16 @@
     code: () => st.code, version: VER, _state: st,
     // z227: the master switch
     u: uAt, uNow, uOver, toU, fmtU, moneyAt, convSeries, ready, loaded, serLen, listingUsd, ccyLoad, ccyReady, stmtAt, lensNow, label, short,
-    unit: () => st.d
+    unit: () => st.d,
+    ensureBooks, _listNote: listNote               // z243
   };
 
   function init() {
     if (!build()) return;
     const saved = load();
     if (saved && saved !== 'USD') {
-      // the books' rows arrive after the first paint - describe the unit once they're in
+      // the books' rows arrive after the first paint - describe the unit once they're in (z243: and ask for them)
+      ensureBooks();
       let tries = 0;
       const t = setInterval(() => {
         tries++;
