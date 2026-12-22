@@ -40244,6 +40244,69 @@ if (typeof window !== 'undefined') {
   window.botRebalanceToPositiveCash = botRebalanceToPositiveCash;
 }
 
+// ============================================================
+//   z240 SR-F5 (site review addendum 13): ONE option mark for every structure the bot trades - a long call, a long
+//   put, a credit spread, a debit spread. Values are per share and SIGNED like the runner's (trade_book.spread_value):
+//   long legs +, short legs -. A credit spread enters at -credit and is worth -(cost to close), so its P/L is
+//   credit received - cost to close (the runner's spread_pnl, its entry fees included). The SHEL 90/95 bull put
+//   (credit $1.25, cost to close $2.05, x6) showed +$357.85 because a spread went through the long-option formula:
+//   its negative mark failed the `optionMark > 0` test and the short leg's put was valued as if it were owned.
+//   Mark: the runner's chain mark when it is <= 3 days old (any sign for a spread); else each leg's intrinsic value +
+//   its entry time value decaying linearly to expiry. A vertical stays between 0 and its width (a credit spread:
+//   between -width and 0); a long option never loses more than its premium. -> {value, pnl, returnPct, source} | null
+// ============================================================
+function _botOptionPnl(bet, px, today) {
+  if (!bet || bet.instrument !== 'option' || px == null || !isFinite(px)) return null;
+  const totalDays = Math.max(1, Math.round((new Date(bet.optionExpiry) - new Date(bet.entryDate)) / 86400000));
+  const daysLeft = Math.max(0, Math.round((new Date(bet.optionExpiry) - new Date(today)) / 86400000));
+  const timeFrac = totalDays > 0 ? daysLeft / totalDays : 0;
+  const markFresh = bet.optionMark != null && isFinite(+bet.optionMark) && bet.optionMarkAt
+    && (Date.parse(today) - Date.parse(bet.optionMarkAt)) <= 3 * 864e5;
+  const legs = Array.isArray(bet.optionLegs) ? bet.optionLegs : null;
+  if (legs && legs.length === 2 && bet.optionNet != null && isFinite(+bet.optionNet)) {
+    const c = +bet.optionContracts || 0;
+    const net = +bet.optionNet;                                   // entry value / sh: -credit or +debit
+    let value, source;
+    if (markFresh) { value = +bet.optionMark; source = 'runner'; }
+    else {
+      value = 0;
+      for (const L of legs) {
+        const put = String(L.type || bet.optionType || '').toLowerCase() === 'put', K = +L.strike;
+        const intr = x => put ? Math.max(0, K - x) : Math.max(0, x - K);
+        const tv0 = Math.max(0, (+L.price || +L.mid || 0) - intr(+bet.entryPrice));
+        value += (L.side === 'short' ? -1 : 1) * (intr(px) + tv0 * timeFrac);
+      }
+      source = 'model';
+    }
+    const width = +bet.optionWidth || Math.abs(+legs[0].strike - +legs[1].strike);
+    if (width > 0) value = bet.optionCredit ? Math.min(0, Math.max(-width, value)) : Math.max(0, Math.min(width, value));
+    const fees = (bet.fees != null && isFinite(+bet.fees)) ? +bet.fees : 0.65 * c * legs.length;   // the runner's OPT_FEE, one side
+    const pnl = (value - net) * 100 * c - fees;
+    const risk = +bet.notional || (bet.optionCredit ? (width + net) : net) * 100 * c;   // max loss: width - credit, or the debit
+    return { value: +value.toFixed(2), pnl: +pnl.toFixed(2), returnPct: risk > 0 ? +(pnl / risk * 100).toFixed(2) : 0, source };
+  }
+  if (!(bet.optionPremium > 0) || bet.optionStrike == null) return null;
+  // A LONG call / put - non-linear, loss CAPPED at the premium paid. Intrinsic + decaying time value, or the runner's
+  // mark: for a call max(0, px - strike), for a put max(0, strike - px). (Unchanged from before z240.)
+  const isCall = bet.optionType !== 'put';
+  const intrinsic = isCall ? Math.max(0, px - bet.optionStrike) : Math.max(0, bet.optionStrike - px);
+  // Original time value = premium − original intrinsic (ATM entry ⇒ ≈ premium).
+  const origIntrinsic = isCall ? Math.max(0, bet.entryPrice - bet.optionStrike) : Math.max(0, bet.optionStrike - bet.entryPrice);
+  const origTimeValue = Math.max(0, bet.optionPremium - origIntrinsic);
+  // z138: the runner marks its options from the real chain (mid) every pass - use that mark; the
+  // intrinsic + decaying-time-value estimate only when there is none (or it's older than 3 days)
+  const runnerMark = (bet.optionMark > 0 && markFresh) ? +bet.optionMark : null;
+  const currentValue = runnerMark != null ? runnerMark : intrinsic + origTimeValue * timeFrac;
+  const contracts = bet.optionContracts || 1;
+  let pnl = (currentValue - bet.optionPremium) * 100 * contracts;
+  // Hard floor: can never lose more than the premium paid (defined risk).
+  const maxLoss = bet.maxLoss != null ? bet.maxLoss : bet.optionPremium * 100 * contracts;
+  if (pnl < -maxLoss) pnl = -maxLoss;
+  return { value: +currentValue.toFixed(2), pnl, returnPct: bet.optionPremium > 0 ? +(((currentValue - bet.optionPremium) / bet.optionPremium) * 100).toFixed(2) : 0,
+           source: runnerMark != null ? 'runner' : 'model' };
+}
+if (typeof window !== 'undefined') window._botOptionPnl = _botOptionPnl;
+
 function botMarkToMarket() {
   const bot = loadBotState();
   const today = new Date().toISOString().slice(0, 10);
@@ -40286,31 +40349,11 @@ function botMarkToMarket() {
     if (!isFinite(exposure)) exposure = (bet.notional || 0) * (bet.leverage || 1);
     if (!isFinite(exposure) || exposure === 0) exposure = (bet.shares || 0) * (bet.entryPrice || 0) * (bet.leverage || 1);
     let pnl;
-    if (bet.instrument === 'option' && bet.optionPremium > 0 && bet.optionStrike != null) {
-      // OPTION P&L — non-linear, with loss CAPPED at premium paid. We model the
-      // option's current value with a simple intrinsic + decaying-time-value
-      // approximation, then P&L = (currentValue − premium) × 100 × contracts.
-      // For a call: intrinsic = max(0, px − strike); put: max(0, strike − px).
-      const isCall = bet.optionType !== 'put';
-      const intrinsic = isCall ? Math.max(0, px - bet.optionStrike) : Math.max(0, bet.optionStrike - px);
-      // Remaining time value decays linearly to zero at expiry.
-      const totalDays = Math.max(1, Math.round((new Date(bet.optionExpiry) - new Date(bet.entryDate)) / 86400000));
-      const daysLeft = Math.max(0, Math.round((new Date(bet.optionExpiry) - new Date(today)) / 86400000));
-      const timeFrac = totalDays > 0 ? daysLeft / totalDays : 0;
-      // Original time value = premium − original intrinsic (ATM entry ⇒ ≈ premium).
-      const origIntrinsic = isCall ? Math.max(0, bet.entryPrice - bet.optionStrike) : Math.max(0, bet.optionStrike - bet.entryPrice);
-      const origTimeValue = Math.max(0, bet.optionPremium - origIntrinsic);
-      // z138: the runner marks its options from the real chain (mid) every pass - use that mark; the
-      // intrinsic + decaying-time-value estimate only when there is none (or it's older than 3 days)
-      const runnerMark = (bet.optionMark > 0 && bet.optionMarkAt && (Date.parse(today) - Date.parse(bet.optionMarkAt)) <= 3 * 864e5) ? +bet.optionMark : null;
-      const currentValue = runnerMark != null ? runnerMark : intrinsic + origTimeValue * timeFrac;
-      const contracts = bet.optionContracts || 1;
-      pnl = (currentValue - bet.optionPremium) * 100 * contracts;
-      // Hard floor: can never lose more than the premium paid (defined risk).
-      const maxLoss = bet.maxLoss != null ? bet.maxLoss : bet.optionPremium * 100 * contracts;
-      if (pnl < -maxLoss) pnl = -maxLoss;
-      bet.optionValue = +currentValue.toFixed(2);
-      bet.returnPct = bet.optionPremium > 0 ? +(((currentValue - bet.optionPremium) / bet.optionPremium) * 100).toFixed(2) : 0;
+    const _om = (bet.instrument === 'option') ? _botOptionPnl(bet, px, today) : null;   // z240 SR-F5: spreads included
+    if (_om) {
+      pnl = _om.pnl;
+      bet.optionValue = _om.value;
+      bet.returnPct = _om.returnPct;
     } else {
       pnl = exposure * dirPct;
       bet.returnPct = +(dirPct * 100).toFixed(2);
