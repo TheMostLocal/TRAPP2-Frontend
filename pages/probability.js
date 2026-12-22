@@ -497,6 +497,85 @@ function _winTabs(attr) {
     .map(([k, l]) => `<button data-${attr}="${k}" class="${w === k ? 'active' : ''}">${l}</button>`).join('')}</div>`;
 }
 
+// z246 (build order #3 + #1, STATUS §1r entries 1, 2, 5): PASTE ANALYST CALLS - a post or a weekly list, read by
+// analystcalls.js into one call per bank (the target optional, the rating and earlier moves kept, nicknames mapped:
+// BofA -> Bank of America), checked against the calls already logged, previewed, then added. The owner's device also
+// sends them to the backend (Supabase analyst_calls, insert-only) when signed in.
+function _analystPasteCard(today) {
+  if (typeof window === 'undefined' || !window.AnalystCalls) return '';
+  return `<div class="company-card" id="ac-card">
+      <h4>Paste analyst calls <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· a post or a weekly list · one call per bank · the target is optional · duplicates merged</span></h4>
+      <textarea id="ac-paste" rows="5" style="width:100%;box-sizing:border-box;font-family:var(--mono);font-size:11px;background:var(--bg);color:var(--ink);border:1px solid var(--rule);padding:8px" placeholder="$MU | Bank of America Raises Micron Price Target to $1,100!&#10;— or a list: Rosenblatt $2,000 - raised Friday from $1,900, Buy kept …"></textarea>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:6px;font-family:var(--mono);font-size:10px">
+        <label style="display:flex;flex-direction:column;gap:2px"><span style="color:var(--ink-faint)">Posted on (dates "Monday", "Friday")</span><input id="ac-posted" type="date" value="${today}"></label>
+        <label style="display:flex;flex-direction:column;gap:2px"><span style="color:var(--ink-faint)">Ticker, if none in the text</span><input id="ac-ticker" placeholder="MU" style="width:80px;text-transform:uppercase"></label>
+        <label style="display:flex;flex-direction:column;gap:2px"><span style="color:var(--ink-faint)">Posted by (optional)</span><input id="ac-author" placeholder="@account"></label>
+        <button class="btn" id="ac-read" style="font-size:11px">Read</button>
+        <span id="ac-msg" style="color:var(--ink-faint)"></span>
+      </div>
+      <div id="ac-preview" style="margin-top:8px"></div>
+    </div>`;
+}
+function _wireAnalystPaste(host) {
+  const A = (typeof window !== 'undefined') ? window.AnalystCalls : null;
+  const btn = host.querySelector('#ac-read');
+  if (!A || !btn) return;
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  let parsed = [];
+  btn.addEventListener('click', () => {
+    const text = host.querySelector('#ac-paste').value || '';
+    const postedAt = host.querySelector('#ac-posted').value;
+    const ticker = (host.querySelector('#ac-ticker').value || '').trim().toUpperCase() || null;
+    const r = A.parse(text, { postedAt, ticker });
+    // a call already in the list (STATUS §1r entry 2): the same firm, ticker and target within a week (AnalystCalls.sameCall)
+    const existing = loadCalls().map(c => ({ firmId: c.firmId || (A.firmByName(c.source) || {}).id || String(c.source || '').toLowerCase(),
+      ticker: c.ticker, target: c.target == null ? null : c.target, date: c.date }));
+    parsed = r.calls.map(c => Object.assign(c, { already: existing.some(e => A.sameCall(e, c)) }));
+    const msg = host.querySelector('#ac-msg');
+    const today = new Date().toISOString().slice(0, 10);
+    msg.innerHTML = `${parsed.length} call(s) read${parsed.filter(c => c.already).length ? ` · ${parsed.filter(c => c.already).length} already logged (unticked)` : ''}`
+      + (r.dayWords && postedAt === today ? ' · <span style="color:var(--amber)">weekday words found - set "Posted on" to the post\'s date</span>' : '')
+      + (r.warnings.length ? ` · <span style="color:var(--neg)">${esc(r.warnings.join('; '))}</span>` : '');
+    const rows = parsed.map((c, i) => `<tr>
+        <td><input type="checkbox" data-aci="${i}" ${c.already || !c.ticker ? '' : 'checked'}></td>
+        <td style="font-weight:700">${esc(c.firm)}${c.tier ? `<div style="font-weight:400;color:var(--ink-faint);font-size:9px">${esc(c.tier)}</div>` : ''}</td>
+        <td style="color:var(--amber)">${esc(c.ticker || '?')}</td>
+        <td>${esc(c.action || '')}</td>
+        <td>${c.target == null ? '<span style="color:var(--ink-faint)">no target</span>' : '$' + esc(c.target)}${c.targetPrior != null && c.targetPrior !== c.target ? ` <span style="color:var(--ink-faint)">from $${esc(c.targetPrior)}</span>` : ''}</td>
+        <td>${esc(c.rating || '')}${c.ratingPrior && c.ratingPrior !== c.rating ? ` <span style="color:var(--ink-faint)">from ${esc(c.ratingPrior)}</span>` : ''}</td>
+        <td title="dated from ${esc(c.dateFrom)}">${esc(c.date)}</td>
+        <td style="color:${c.direction === 'bearish' ? 'var(--neg)' : c.direction === 'neutral' ? 'var(--ink-dim)' : 'var(--pos)'}">${esc(c.direction)}</td>
+        <td style="color:var(--ink-faint);font-size:9.5px">${(c.history || []).map(h => `${esc(h.action)} ${esc(h.date || '')}${h.from != null ? ` $${esc(h.from)}→$${esc(h.to)}` : ''}`).join(' · ')}${c.mergedDuplicate ? ` · ${c.mergedDuplicate} duplicate merged` : ''}${c.already ? ' · <b>already logged</b>' : ''}</td>
+      </tr>`).join('');
+    host.querySelector('#ac-preview').innerHTML = parsed.length ? `<div style="overflow-x:auto"><table class="calls-table">
+        <thead><tr><th></th><th>Firm</th><th>Ticker</th><th>Move</th><th>Target</th><th>Rating</th><th>Date</th><th>Lean</th><th>Earlier moves / notes</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button class="btn" id="ac-add" style="font-size:11px">Add the ticked calls</button>
+        ${r.writeup ? `<span style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint)" title="${esc(r.writeup)}">the write-up is kept with each call (company clues, reviewed before use)</span>` : ''}</div>` : '';
+    host.querySelector('#ac-add')?.addEventListener('click', async () => {
+      const picked = Array.from(host.querySelectorAll('[data-aci]')).filter(b => b.checked).map(b => parsed[+b.getAttribute('data-aci')]);
+      if (!picked.length) { msg.textContent = 'nothing ticked'; return; }
+      const author = (host.querySelector('#ac-author').value || '').trim() || null;
+      const add = picked.map(c => {
+        const a = A.toAppCall(c, { author, postedAt });
+        try { if (typeof _callPriceAt === 'function') a.priceAtCall = _callPriceAt(a.ticker, a.date); } catch (e) {}
+        return a;
+      });
+      const all = loadCalls();
+      const ids = new Set(all.map(c => c.id));
+      const fresh = add.filter(a => !ids.has(a.id));
+      saveCalls(all.concat(fresh));                     // z241: this browser + XTRAPP + Supabase (owner's device)
+      let backend = '';
+      try {
+        const b = await A.pushToBackend(fresh);
+        backend = b.sent ? ` · backend: ${b.sent} sent` : ` · backend: ${b.why}`;
+      } catch (e) { backend = ' · backend: ' + e.message; }
+      if (typeof flashStatus === 'function') flashStatus(`Added ${fresh.length} analyst call(s)${backend}`, 'success');
+      renderProbabilityTab();
+    });
+  });
+}
+
 function renderCallsView(host) {
   _ensureCallsCSS();
   const calls = loadCalls();
@@ -516,7 +595,7 @@ function renderCallsView(host) {
       <td style="color:var(--ink-faint)">${c.days != null ? c.days + 'd' : '—'}</td>
       <td><button class="btn btn-ghost" data-callrm="${c.id}" style="font-size:9px;padding:2px 7px">✕</button></td>
     </tr>`).join('');
-  host.innerHTML = _callsSubNav() + `
+  host.innerHTML = _callsSubNav() + _analystPasteCard(today) + `
     <div class="company-card">
       <h4>Log a call <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· who said it, what they said, when · tracked from that date forward</span></h4>
       <div class="call-form">
@@ -562,6 +641,7 @@ function renderCallsView(host) {
     if (typeof flashStatus === 'function') flashStatus(`Logged ${source} · ${direction} ${ticker}`, 'success');
     renderProbabilityTab();
   });
+  _wireAnalystPaste(host);
   host.querySelectorAll('[data-callrm]').forEach(b => b.addEventListener('click', () => {
     const id = b.getAttribute('data-callrm');
     // z241 keep-forever: removing a call is the owner's decision - asked once, then recorded (a tombstone that travels in
@@ -577,8 +657,15 @@ function renderCallsView(host) {
     try {
       const n = await analyticsSupabasePushKV();
       const why = typeof window.analyticsPushStatus === 'function' ? window.analyticsPushStatus() : null;
+      // z246: the analyst calls' backend copy (Supabase firms / analyst_calls) catches up here - insert-only, so calls
+      // already there are left as they are (e.g. calls added before migration analyst_records_z246 was applied)
+      let extra = '';
+      try {
+        const AC = window.AnalystCalls, mine = loadCalls().filter(c => c.firmId && c.ticker);
+        if (AC && mine.length) { const b = await AC.pushToBackend(mine); extra = b.why ? ` · analyst records: ${b.why}` : ` · analyst records: ${b.sent} sent (ones already there kept as they were)`; }
+      } catch (e) {}
       // z244: only the owner's device writes the shared record (GitHub token or the owner sign-in)
-      msg.textContent = !n && why === 'not-owner' ? 'not sent - only your own device (GitHub token or the owner sign-in) writes the shared record' : `✓ pushed ${n} row(s)`;
+      msg.textContent = (!n && why === 'not-owner' ? 'not sent - only your own device (GitHub token or the owner sign-in) writes the shared record' : `✓ pushed ${n} row(s)`) + extra;
     }
     catch { msg.textContent = 'sync failed — check Analytics Supabase config'; }
   });
