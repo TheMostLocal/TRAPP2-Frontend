@@ -5116,6 +5116,19 @@ function priceChangeOverDays(history, calendarDays) {
 
 // Pull a numeric field from a sheet row, looking through several possible header names.
 // Handles "$1,234.56", "1.5B", "(123)" for negatives, "—" / "-" / "" for null.
+// z240 SR-F1 (site review addenda 72-73): a growth / margin figure as a FRACTION, read once. The books' columns
+// (revenuegrowth, earningsgrowth ...) are Yahoo's fractions - MSFT revenuegrowth 0.188 = +18.8 %; the old read divided
+// them by 100 again, so every company's Growth / Trajectory said "+0.2% YoY (modest)". Only a sheet's own header
+// ("Growth", "Revenue Growth") carries percent points. fracCols are read when the row has one of them (blank = none);
+// pctCols only on a row with none of them (a books' row must never fall through to earningsgrowth by substring).
+function _bookFraction(row, fracCols, pctCols) {
+  if (!row) return null;
+  const keys = Object.keys(row);
+  if (fracCols.some(c => keys.includes(c))) return sheetNum(row, ...fracCols);
+  const p = pctCols && pctCols.length ? sheetNum(row, ...pctCols) : null;
+  return p != null ? p / 100 : null;
+}
+
 function sheetNum(row, ...possibleKeys) {
   if (!row) return null;
   // z191: when any of the names is a column of this row, only exact columns are read. The substring match is for a
@@ -5327,7 +5340,7 @@ function normalizeStock(envelope) {
   const sheetSector   = sheetRow ? (sheetRow['sector'] || sheetRow['industry'] || null) : null;
   const sheetName     = sheetRow ? (sheetRow['name'] || sheetRow['company'] || null) : null;
   const sheetEvEbitda = sheetNum(sheetRow, 'ev/ebitda', 'evebitda');
-  const sheetGrowth   = sheetNum(sheetRow, 'revenuegrowth', 'growth', 'revenue growth');   // z191: not earningsgrowth on a blank row
+  const sheetGrowth   = _bookFraction(sheetRow, ['revenuegrowth'], ['growth', 'revenue growth']);   // z240 SR-F1: a fraction (z191: never earningsgrowth)
   const sheetMargin   = sheetNum(sheetRow, 'operating margin', 'op margin');
   const sheetDiv      = sheetNum(sheetRow, 'dividend_yield', 'dividend yield', 'div yield', 'divyield');
   const sheetHigh52   = sheetNum(sheetRow, 'high52', 'high 52', '52w high', '52 week high', '52-wk high');
@@ -5438,7 +5451,7 @@ function normalizeStock(envelope) {
     totalDebt: pick(sheetDebt, totalDebtAV),
     cash: pick(sheetCash, cashAV),
     totalEquity: avNum(bs.totalShareholderEquity),
-    revenueGrowth: pick(sheetGrowth ? sheetGrowth / 100 : null,
+    revenueGrowth: pick(sheetGrowth,                                     // z240 SR-F1: already a fraction - never / 100 again
                         avNum(ov.QuarterlyRevenueGrowthYOY) || histRevGrowth),
     earningsGrowth: avNum(ov.QuarterlyEarningsGrowthYOY),
     grossMargin: avNum(ov.GrossProfitTTM) && avNum(ov.RevenueTTM)
@@ -26267,7 +26280,19 @@ function evaluateRisk(s) {
   }
 
   // Realized volatility + drawdown from actual price history (dynamic, moves daily).
-  try {
+  // z240 SR-F2: our market statistics first (the card's 1-year volatility and 52-week drawdown) - the old read took
+  // every close in the loaded history (since 2006 for MSFT: 28% vs the card's 34.7%)
+  const _ms = s._mstat;
+  if (_ms && _ms.vol1y != null) {
+    const vol = _ms.vol1y, maxDD = _ms.dd52;
+    if (vol < 0.25)      { score += 8; checks.push(`Realized vol ${(vol * 100).toFixed(0)}% (1y, calm)`); }
+    else if (vol < 0.45) { score += 2; checks.push(`Realized vol ${(vol * 100).toFixed(0)}% (1y, normal)`); }
+    else                 { score -= 8; checks.push(`Realized vol ${(vol * 100).toFixed(0)}% (1y, choppy)`); }
+    if (maxDD != null) {
+      if (maxDD > -0.20)   { score += 5; checks.push(`Max drawdown ${(maxDD * 100).toFixed(0)}% (52w, shallow)`); }
+      else if (maxDD < -0.40) { score -= 8; checks.push(`Max drawdown ${(maxDD * 100).toFixed(0)}% (52w, deep)`); }
+    }
+  } else try {
     if (typeof getHistoryForTicker === 'function') {
       const h = getHistoryForTicker(s.ticker);
       if (h && h.length >= 40) {
@@ -26695,9 +26720,9 @@ function evaluateTechnicals(s) {
     else if (sma50 != null && sma50 < sma200) { score -= 4; checks.push(`Death-cross posture`); }
   }
 
-  // 3-month momentum
-  if (px.length >= 63) {
-    const mom = last / px[px.length - 63] - 1;
+  // 3-month momentum (z240 SR-F2: the market statistics' 3-month return when present - the card's figure)
+  if ((s._mstat && s._mstat.r3m != null) || px.length >= 63) {
+    const mom = (s._mstat && s._mstat.r3m != null) ? s._mstat.r3m : last / px[px.length - 63] - 1;
     if (mom > 0.10) { score += 8; checks.push(`+${(mom * 100).toFixed(0)}% 3mo momentum`); }
     else if (mom < -0.10) { score -= 8; checks.push(`${(mom * 100).toFixed(0)}% 3mo momentum`); }
   }
@@ -26722,9 +26747,60 @@ function evaluateTechnicals(s) {
            rsi: +rsi.toFixed(0), aboveSMA50: sma50 != null ? last > sma50 : null, aboveSMA200: sma200 != null ? last > sma200 : null };
 }
 
+// ============================================================
+//   z240 SR-F2 (site review addenda 72-73): the health score reads the files the cards above it show -
+//     * the SEC's TTM as filed (TRAPP2-ANALYTICS fundamentals.json, the "Fundamentals as filed" card): free cash flow,
+//       operating cash flow, capex; revenue, net income, EPS, cash, debt, equity and dividend yield where that file
+//       trusts the SEC figure (use = 'sec'); USD listings only (the file is USD as filed)
+//     * our market statistics (market.json, the "Market statistics" card): 1-year realized volatility, the 52-week
+//       drawdown and the 3-month return
+//   MSFT's score said "FCF positive $2.99B" (Yahoo's levered figure) beside the SEC panel's $59.96B, "Realized vol 28%"
+//   (every close since 2006) beside 34.7% (1 year), "-13% 3mo momentum" beside -8.4%. Each replaced input is named
+//   with its source (health.inputs -> the card's tooltip); anything the files don't have keeps the old source.
+// ============================================================
+function healthInputs(s) {
+  if (!s || !s.ticker) return s;
+  const out = Object.assign({}, s), src = {};
+  const num = v => (v == null || v === '' || !isFinite(+v)) ? null : +v;
+  const W = typeof window !== 'undefined' ? window : {};
+  const tk = String(s.ticker).toUpperCase();
+  const e = (W.AsFiled && typeof W.AsFiled.entry === 'function') ? W.AsFiled.entry(tk) : null;
+  const usd = String(s.currency || 'USD').toUpperCase() === 'USD' && !/\.[A-Z]{1,4}$/.test(tk);
+  if (e && usd) {
+    const t = e.t || {}, b = e.b || {}, use = e.use || {}, m = e.m || {};
+    const per = `SEC as filed, TTM to ${e.end}`, bper = `SEC as filed, balance sheet ${e.bd || e.end}`;
+    const set = (k, v, label) => { if (v != null) { out[k] = v; src[k] = label; } };
+    set('freeCashFlow', num(t.fcf), per);
+    set('operatingCashFlow', num(t.ocf), per);
+    set('capex', num(t.capex), per);
+    if (use.rev === 'sec') set('revenue', num(t.rev), per);
+    if (use.ni === 'sec') set('netIncome', num(t.ni), per);
+    if (use.eps === 'sec') set('eps', num(t.eps), per);
+    if (use.cash === 'sec') set('cash', num(b.cashT), bper);
+    if (use.debt === 'sec') set('totalDebt', num(b.debt), bper);
+    if (use.eq === 'sec') set('totalEquity', num(b.eq), bper);
+    if (use.dy === 'sec' && num(m.dy) != null) { set('dividendYield', num(m.dy), per); out._divYieldNormalized = true; }
+    const d = num(out.totalDebt), q = num(out.totalEquity), ni = num(out.netIncome), rv = num(out.revenue);
+    if ((src.totalDebt || src.totalEquity) && d != null && q != null && q > 0) { out.debtToEquity = d / q; src.debtToEquity = bper; }
+    if ((src.netIncome || src.revenue) && ni != null && rv != null && rv > 0) { out.netMargin = out.profitMargin = ni / rv; src.netMargin = per; }
+  }
+  const k = (W.MarketStats && typeof W.MarketStats.entry === 'function') ? W.MarketStats.entry(tk) : null;
+  if (k && !(k.q || []).some(f => /^(stale|short|jump|px:)/.test(String(f)))) {
+    const fr = v => num(v) != null ? +(v / 100).toFixed(6) : null;             // the file holds percent points
+    out._mstat = { vol1y: fr(k.s252), dd52: Array.isArray(k.dd) ? fr(k.dd[0]) : null, r3m: k.r ? fr(k.r['3m']) : null, d: k.d };
+    const ms = `market statistics, our closes to ${k.d}`;
+    if (out._mstat.vol1y != null) src.volatility = ms;
+    if (out._mstat.dd52 != null) src.drawdown = ms;
+    if (out._mstat.r3m != null) src.momentum = ms;
+  }
+  out._inputSrc = src;
+  return out;
+}
+if (typeof window !== 'undefined') window.healthInputs = healthInputs;
+
 function computeCompanyHealth(s) {
   if (!s) return null;
-  s = normalizeEngineFields(s);
+  s = healthInputs(normalizeEngineFields(s));             // z240 SR-F2: the cards' own files first
   const dims = {
     scale:    evaluateScale(s),
     profit:   evaluateProfitability(s),
@@ -26770,6 +26846,7 @@ function computeCompanyHealth(s) {
     stage: isGrowthCo ? 'growth' : isDividendCo ? 'dividend' : 'blend',
     dimensions: dims,
     chain,   // expose the full reasoning trail for display + news scoring
+    inputs: s._inputSrc || {},   // z240 SR-F2: which input came from which file (the card's tooltip)
   };
 }
 

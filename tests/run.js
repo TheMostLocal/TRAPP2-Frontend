@@ -100,6 +100,50 @@ test('F4 skew / term - one convention: the app computes exactly what the pipelin
   assert.strictEqual(optionsSkewTerm({ spot: 100, expiries: [] }), null);
 });
 
+// ------------------------------------------------------------------------------------------------ SR-F1 / F2 ---
+const HEALTH_PRE = `const HEALTH_GRADE = { unknown: { label: 'UNKNOWN' }, strong: { label: 'STRONG' }, good: { label: 'GOOD' },
+  neutral: { label: 'NEUTRAL' }, weak: { label: 'WEAK' }, poor: { label: 'POOR' } };`;
+test('F1 growth is read as a fraction once - MSFT +18.8% (the book holds 0.188), never "+0.2%"', () => {
+  const { _bookFraction, evaluateGrowth } = load(['sheetNum', '_bookFraction', 'gradeFromScore', 'evaluateGrowth'], { pre: HEALTH_PRE });
+  const msft = { ticker: 'MSFT', revenuegrowth: '0.188', earningsgrowth: '0.323' };      // the books' row (Yahoo's fractions)
+  assert.strictEqual(_bookFraction(msft, ['revenuegrowth'], ['growth', 'revenue growth']), 0.188);
+  assert.strictEqual(_bookFraction({ 'revenue growth': '18.8%' }, ['revenuegrowth'], ['growth', 'revenue growth']), 0.188);   // a sheet's own header
+  assert.strictEqual(_bookFraction({ revenuegrowth: '', earningsgrowth: '0.3' }, ['revenuegrowth'], ['growth', 'revenue growth']), null);   // never earnings growth
+  const g = evaluateGrowth({ revenueGrowth: 0.188, epsGrowth: 0.323 });
+  assert.ok(/Revenue \+18\.8% YoY \(strong\)/.test(g.reason), g.reason);
+  const q = evaluateGrowth({ revenueGrowth: 0.101 });                                   // QLYS
+  assert.ok(/Revenue \+10\.1% YoY \(strong\)/.test(q.reason), q.reason);
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(!/sheetGrowth \? sheetGrowth \/ 100/.test(src), 'the second division is gone');
+});
+
+test('F2 the health score reads the cards\' files - MSFT FCF $59.96B (SEC TTM), vol 34.7% and 3M -8.5% (market statistics)', () => {
+  const win = {
+    AsFiled: { entry: t => t === 'MSFT' ? { end: '2026-09-30', bd: '2026-09-30',
+      t: { fcf: 59.96e9, ocf: 136.2e9, capex: 76.24e9, rev: 293.8e9, ni: 104.9e9, eps: 14.1 },
+      b: { cashT: 102.0e9, debt: 60.6e9, eq: 390.0e9 }, m: { dy: 0.0082 },
+      use: { rev: 'sec', ni: 'sec', eps: 'sec', cash: 'sec', debt: 'sec', eq: 'sec', dy: 'sec', ebitda: 'yahoo' } } : null },
+    MarketStats: { entry: t => t === 'MSFT' ? { d: '2026-12-21', s252: 34.7, dd: [-27.7, '2025-12-24', '2026-06-25'], r: { '3m': -8.54 }, q: [] } : null },
+  };
+  const { healthInputs, evaluateRisk } = load(['healthInputs', 'gradeFromScore', 'evaluateRisk'], { pre: HEALTH_PRE, globals: { window: win } });
+  const s = healthInputs({ ticker: 'MSFT', currency: 'USD', freeCashFlow: 2994125056, cash: 64.5e9, dividendYield: 0.00877, beta: 1.05 });
+  assert.strictEqual(s.freeCashFlow, 59.96e9);
+  assert.strictEqual(s._inputSrc.freeCashFlow, 'SEC as filed, TTM to 2026-09-30');
+  assert.strictEqual(s.cash, 102.0e9);
+  assert.strictEqual(s.dividendYield, 0.0082);
+  assert.ok(Math.abs(s.debtToEquity - 60.6 / 390) < 1e-12);
+  assert.deepStrictEqual(s._mstat, { vol1y: 0.347, dd52: -0.277, r3m: -0.0854, d: '2026-12-21' });
+  const r = evaluateRisk(s);
+  assert.ok(/Realized vol 35% \(1y, normal\)/.test(r.reason), r.reason);
+  // a foreign listing keeps its own figures; a flagged market-statistics row is not used
+  const f = healthInputs({ ticker: 'MSFT', currency: 'EUR', freeCashFlow: 1 });
+  assert.strictEqual(f.freeCashFlow, 1);
+  win.MarketStats.entry = () => ({ d: '2026-12-21', s252: 34.7, r: { '3m': -8.54 }, q: ['jump:2026-12-01:x2.0'] });
+  assert.strictEqual(healthInputs({ ticker: 'MSFT', currency: 'USD' })._mstat, undefined);
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(src.includes('s = healthInputs(normalizeEngineFields(s));'), 'computeCompanyHealth reads the files first');
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 const only = process.argv[2];
 let ok = 0, fail = 0;
