@@ -657,8 +657,15 @@ function renderCallsView(host) {
     try {
       const n = await analyticsSupabasePushKV();
       const why = typeof window.analyticsPushStatus === 'function' ? window.analyticsPushStatus() : null;
+      // z246: the analyst calls' backend copy (Supabase firms / analyst_calls) catches up here - insert-only, so calls
+      // already there are left as they are (e.g. calls added before migration analyst_records_z246 was applied)
+      let extra = '';
+      try {
+        const AC = window.AnalystCalls, mine = loadCalls().filter(c => c.firmId && c.ticker);
+        if (AC && mine.length) { const b = await AC.pushToBackend(mine); extra = b.why ? ` · analyst records: ${b.why}` : ` · analyst records: ${b.sent} sent (ones already there kept as they were)`; }
+      } catch (e) {}
       // z244: only the owner's device writes the shared record (GitHub token or the owner sign-in)
-      msg.textContent = !n && why === 'not-owner' ? 'not sent - only your own device (GitHub token or the owner sign-in) writes the shared record' : `✓ pushed ${n} row(s)`;
+      msg.textContent = (!n && why === 'not-owner' ? 'not sent - only your own device (GitHub token or the owner sign-in) writes the shared record' : `✓ pushed ${n} row(s)`) + extra;
     }
     catch { msg.textContent = 'sync failed — check Analytics Supabase config'; }
   });

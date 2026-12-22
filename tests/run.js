@@ -472,6 +472,7 @@ test('Z246 analyst calls - the app record, the backend rows (owner only, insert-
   assert.ok(/ignore-duplicates/.test(posts[1][2]), 'insert-only: a call already there is left as it is');
   const page = src('pages/probability.js');
   assert.ok(page.includes('_analystPasteCard(today)') && page.includes('_wireAnalystPaste(host)'));
+  assert.ok(page.includes('AC.pushToBackend(mine)'), 'Sync also catches the backend copy up (insert-only)');
   assert.ok(src('index.html').includes('analystcalls.js?v=20260615z246'));
   const { scoreCall } = load(['scoreCall'], { globals: { _callPriceAt: (t, d) => (String(d).slice(0, 10) === '2026-12-18' ? 100 : 110) } });
   const { callsBySource } = load(['callsBySource'], { globals: { window: { AnalystCalls: A }, callsScorecard: list => ({ n: list.length, pending: 0, winRate: null }) } });
