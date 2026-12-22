@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z261';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z263';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z261';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z263';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -16027,10 +16027,13 @@ async function fnCEO(ticker) {
     const wd = await fetchTrapp2CompanyFacts(ticker);
 
     if (!careerData?.people?.length && !wd?.executives?.length && !wd?.board?.length) {
+      // z263: say so when Wikidata's profile on file was another entity (z261 set it aside) - not "check back tonight"
+      const rej = state.company?._factsRejected?.[String(ticker).toUpperCase()];
       setFnOverlayBody(`
         <div style="padding:40px;text-align:center;color:var(--ink-faint);font-family:var(--mono);font-size:12px;line-height:1.8">
-          <div style="margin-bottom:12px;color:var(--amber)">No leadership data yet for ${ticker}</div>
-          The nightly <strong>fetch_ceo_tracker.py</strong> pipeline builds this database. If this ticker was added recently, check back after tonight's run.
+          <div style="margin-bottom:12px;color:var(--amber)">No Wikidata leadership for ${ticker}</div>
+          ${rej ? `Wikidata's profile on file for ${escapeHtml(ticker)} is another entity - <strong>${escapeHtml(rej.name || 'unnamed')}</strong> (${escapeHtml(rej.why || '')}) - so it is set aside. The people above come from ${escapeHtml(ticker)}'s SEC filings; the books' company-facts run fetches its own profile by its SEC number.`
+            : `The nightly <strong>fetch_ceo_tracker.py</strong> pipeline builds this database. If this ticker was added recently, check back after tonight's run.`}
           <div style="margin-top:20px">
             <button class="btn" onclick="closeFnOverlay()">Close</button>
           </div>
@@ -28118,6 +28121,11 @@ async function renderCompanyLeadership() {
 // Fetch the per-ticker leadership career file written by pipeline/fetch_ceo_tracker.py.
 // Lives at data/leadership/by_ticker/<TICKER>.json. Returns the parsed object or null.
 async function fetchTrapp2LeadershipCareer(ticker) {
+  // z263: the careers (data/leadership/by_ticker/<T>.json, fetch_ceo_tracker.py) are built from the company profile - a
+  // profile that isn't this company gave the wrong people: BA showed British Airways' Sean Doyle as 'Chief Executive
+  // Officer', WM Warner Music's Stephen Cooper, HD HDFC Bank's Sashidhar Jagdishan. Used only when the profile passes
+  // companyProfileCheck (z261 - fetchTrapp2CompanyFacts returns it).
+  try { if (!(await fetchTrapp2CompanyFacts(ticker))) return null; } catch { return null; }
   const candidates = [];
   const manifestBase = state._historyManifest?.baseUrl;
   if (manifestBase) {
