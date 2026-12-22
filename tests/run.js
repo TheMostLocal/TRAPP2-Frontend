@@ -6,6 +6,10 @@
 //  needs out of the shipped file by name (a top-level `function name(` ... the next `}` in column 0) and runs them in
 //  isolation - what is tested is exactly what ships. Offline, < 1 s, no packages.
 //  Run: node tests/run.js        (every test)      node tests/run.js F5   (the tests whose name contains "F5")
+//  z241: + the keep-forever tests (analyst calls saved to XTRAPP + Supabase, merged without loss); extract() also lifts
+//  one-line functions (the whole declaration on one line, its braces balanced).
+//  z242: + CPI year-on-year by date (FRED has no 2025-10 CPI) - the same synthetic series as ANALYTICS'
+//  test_official_cpi_roc_13_month_window, so the app and the Market Wrap's 'corrected' number are held to one rule.
 // ============================================================
 'use strict';
 const fs = require('fs');
@@ -21,6 +25,9 @@ function extract(name, file = 'app.js') {
   const re = new RegExp('\\n(async )?function ' + name.replace(/\$/g, '\\$') + '\\(');
   const m = re.exec(s);
   if (!m) throw new Error(`no top-level function ${name} in ${file}`);
+  const eol = s.indexOf('\n', m.index + 1), line = s.slice(m.index + 1, eol);
+  const opens = (line.match(/\{/g) || []).length, closes = (line.match(/\}/g) || []).length;
+  if (opens && opens === closes && /\}\s*$/.test(line)) return line + '\n';   // z241: a one-line function
   const j = s.indexOf('\n}\n', m.index + 1);
   return s.slice(m.index + 1, j + 2);
 }
@@ -304,12 +311,239 @@ test('F12 Find a Contract - the headline odds use the date\'s ATM IV (the Option
 });
 
 // -------------------------------------------------------------------------------------------------- run ---
+// ------------------------------------------------------------------------------------------------ z244 ---
+test('Z244 only the owner\'s device writes analytics_kv - a visitor\'s app (public anon key) pushed a restored, shorter NVDA thesis', async () => {
+  const sent = [];
+  const G = {};
+  const mk = (owner, merging) => load(['_analyticsOwnerDevice', 'analyticsSupabasePushKV'], {
+    pre: `let _analyticsLastPushError = null; const _xtSync = { mergeDepth: ${merging ? 1 : 0} }; G.err = () => _analyticsLastPushError;`,
+    globals: {
+      G, analyticsSupabaseConfigured: () => true, hasGitHubToken: () => owner, portAuthSignedIn: () => false, portAuthEnsureFresh: async () => {},
+      loadTheses: () => [{ id: 't1792449969190', ticker: 'NVDA', probTimeline: [1, 2] }], loadCalls: () => [], callsBySource: () => [], scoreCall: c => c,
+      getAnalyticsSupabaseUrl: () => 'https://gixs.supabase.co', _analyticsWriteHeaders: h => h || {},
+      fetch: async (url, init) => { sent.push([url, JSON.parse(init.body)]); return { ok: true, text: async () => '' }; },
+    },
+  });
+  // 0747 ET 12-22: a fresh browser (no token, not signed in) restored XTRAPP's copy and pushed it - now it pushes nothing
+  let f = mk(false, false);
+  assert.strictEqual(await f.analyticsSupabasePushKV(), 0);
+  assert.strictEqual(G.err(), 'not-owner');
+  assert.strictEqual(sent.length, 0);
+  // the owner's device while it merges a copy (XTRAPP / the repo): not an edit, nothing pushed
+  f = mk(true, true);
+  assert.strictEqual(await f.analyticsSupabasePushKV(), 0);
+  assert.strictEqual(sent.length, 0);
+  // the owner's device, a real save: pushed
+  f = mk(true, false);
+  assert.strictEqual(await f.analyticsSupabasePushKV(), 1);
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(sent[0][1][0].key, 'probability:NVDA');
+  // signed in as the owner and the analytics tables in the PORT project: the write carries the owner's session, else the anon key
+  const hdr = (sess, portUrl) => load(['_analyticsWriteHeaders'], { globals: {
+    getAnalyticsSupabaseAnon: () => 'anon-key', _portAuthGet: () => sess, getPortSupabaseUrl: () => portUrl, getAnalyticsSupabaseUrl: () => 'https://gixs.supabase.co' } })._analyticsWriteHeaders();
+  assert.strictEqual(hdr({ access_token: 'owner-jwt' }, 'https://gixs.supabase.co').Authorization, 'Bearer owner-jwt');
+  assert.strictEqual(hdr({ access_token: 'owner-jwt' }, 'https://other.supabase.co').Authorization, 'Bearer anon-key');
+  assert.strictEqual(hdr(null, 'https://gixs.supabase.co').Authorization, 'Bearer anon-key');
+  assert.strictEqual(hdr(null, '').apikey, 'anon-key');
+  assert.ok(/not-owner/.test(src('pages/probability.js')), 'the Calls sync button says why nothing was sent');
+});
+
+// ------------------------------------------------------------------------------------------------ z243 ---
+// numeraire.js is one closure, so it is run whole in a small sandbox (no page) and read through window.Numeraire.
+function numeraireSandbox(loader) {
+  const vm = require('vm');
+  const sb = {
+    window: {}, console, Promise, Date, Math, JSON, Intl, setTimeout, clearTimeout, setInterval, clearInterval,
+    document: { readyState: 'complete', querySelector: () => null, getElementById: () => null, addEventListener() {},
+                head: { appendChild() {} }, body: { appendChild() {} }, createElement: () => ({ style: {}, setAttribute() {}, appendChild() {} }) },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    state: { stockbook: { rows: [] } },
+  };
+  if (loader) sb.loadStockBook = loader(sb);
+  vm.createContext(sb);
+  vm.runInContext(src('numeraire.js'), sb);
+  return sb;
+}
+
+test('Z243 Units picker - it loads the books itself: "gold" read "No asset in the books matches." until the Stock Book was opened', async () => {
+  let loads = 0;
+  const sb = numeraireSandbox(s => async () => {
+    loads++;
+    await new Promise(r => setTimeout(r, 5));
+    s.state.stockbook.rows = [{ ticker: 'GOLD', name: 'Gold.com, Inc.', price: 37.67 }, { ticker: 'GC=F', name: 'Gold Feb 27', price: 3603.4 }];
+  });
+  const N = sb.window.Numeraire;
+  assert.ok(N && typeof N.ensureBooks === 'function', 'window.Numeraire.ensureBooks');
+  // the 12-22 0748 ET cloud-browser check: landing on Valuation, the picker said nothing matched and offered USD / EUR / JPY only
+  assert.ok(/^Loading the books/.test(N._listNote('gold', 0, true)), 'while the books load, the list says so');
+  assert.strictEqual(N._listNote('gold', 2484, false), 'No asset in the books matches.');
+  assert.strictEqual(N._listNote('', 0, true), '', 'no query, no note');
+  const a = N.ensureBooks(), b = N.ensureBooks();
+  assert.strictEqual(a, b, 'one load, shared by every caller');
+  assert.strictEqual(await a, true);
+  assert.strictEqual(loads, 1);
+  assert.strictEqual(await N.ensureBooks(), true);
+  assert.strictEqual(loads, 1, 'books in: no second load');
+  // a page without the Stock Book loader: no load, no error
+  const bare = numeraireSandbox(null).window.Numeraire;
+  assert.strictEqual(await bare.ensureBooks(), false);
+  // the picker and a saved unit both ask for the books
+  const code = src('numeraire.js');
+  assert.ok(/place\(\);\s*\n\s*ensureBooks\(\);/.test(code), 'openPop asks for the books');
+  assert.ok(/if \(saved && saved !== 'USD'\) \{[\s\S]{0,200}ensureBooks\(\);/.test(code), 'a unit saved from an earlier visit asks too');
+  assert.ok(src('index.html').includes('numeraire.js?v=20260615z243'));
+});
+
+// ------------------------------------------------------------------------------------------------ z242 ---
+function cpiGapSeries() {                    // +0.25 % a month, 2024-01 .. 2026-12, no 2025-10 row (the shutdown)
+  const obs = []; let v = 300, y = 2024, m = 1;
+  while (y < 2026 || (y === 2026 && m <= 12)) {
+    if (!(y === 2025 && m === 10)) obs.push({ date: `${y}-${String(m).padStart(2, '0')}-01`, value: +v.toFixed(4) });
+    v *= 1.0025; m++; if (m > 12) { m = 1; y++; }
+  }
+  return obs;
+}
+function rowsBack(raw, k) {                  // the pre-z242 rule, kept here only to show what changed
+  const out = [];
+  for (let i = k; i < raw.length; i++) if (raw[i - k].value > 0) out.push({ date: raw[i].date, yoy: raw[i].value / raw[i - k].value - 1 });
+  return out;
+}
+
+test('Z242 CPI year-on-year by date - with no 2025-10 CPI every month is a 12-month change (rows-back made Nov 2025 - Oct 2026 13-month)', () => {
+  const { computeYoYSeriesFromFred } = load(['computeYoYSeriesFromFred', '_quadMonthShift']);
+  const raw = cpiGapSeries(), TRUE = Math.pow(1.0025, 12) - 1;
+  const yoy = computeYoYSeriesFromFred(raw, 12);
+  const at = d => yoy.find(p => p.date === d);
+  for (const p of yoy) {
+    if (p.date === '2026-10-01') continue;
+    near(p.yoy, TRUE, 2e-6, p.date);          // 4-decimal levels: a few e-7
+    assert.ok(!p.interpolated, p.date);
+  }
+  assert.ok(at('2026-10-01').interpolated, '2026-10 compares with an interpolated 2025-10');
+  near(at('2026-10-01').yoy, TRUE, 3e-5, '2026-10');
+  assert.ok(!at('2025-10-01'), 'no point for a month FRED does not have');
+  assert.strictEqual(yoy[0].date, '2025-01-01');
+  const old = rowsBack(raw, 12), o = d => old.find(p => p.date === d).yoy;
+  near(o('2026-08-01'), Math.pow(1.0025, 13) - 1, 2e-6, 'before: 2026-08 was a 13-month change');
+  near(o('2026-11-01'), TRUE, 2e-6, 'before: 2026-11 already right (the gap is > 12 rows back)');
+});
+
+test('Z242 no gap = the old result exactly (monthly CPI, quarterly GDP); the quad history\'s inflation RoC for 2026-11 reads ~0, not the 13-month -0.26 pt', () => {
+  const f = load(['computeYoYSeriesFromFred', '_quadMonthShift', 'buildQuadHistory', 'classifyQuad']);
+  const full = []; let v = 250; for (let i = 0; i < 40; i++) { const y = 2023 + Math.floor(i / 12), m = 1 + (i % 12); full.push({ date: `${y}-${String(m).padStart(2, '0')}-01`, value: +(v *= 1 + 0.001 * ((i * 7) % 5)).toFixed(3) }); }
+  assert.deepStrictEqual(f.computeYoYSeriesFromFred(full, 12), rowsBack(full, 12));
+  const gdp = []; let g = 20000; for (let i = 0; i < 16; i++) { const y = 2023 + Math.floor(i / 4), m = 1 + 3 * (i % 4); gdp.push({ date: `${y}-${String(m).padStart(2, '0')}-01`, value: +(g *= 1.006 + 0.001 * (i % 3)).toFixed(1) }); }
+  assert.deepStrictEqual(f.computeYoYSeriesFromFred(gdp, 4), rowsBack(gdp, 4));
+  // the Macro tab's path: CPI with the gap + GDP -> buildQuadHistory
+  const raw = cpiGapSeries();
+  const gq = []; g = 20000; for (let i = 0; i < 16; i++) { const y = 2023 + Math.floor(i / 4), m = 1 + 3 * (i % 4); gq.push({ date: `${y}-${String(m).padStart(2, '0')}-01`, value: +(g *= 1.005).toFixed(1) }); }
+  const hist = f.buildQuadHistory(f.computeYoYSeriesFromFred(gq, 4), f.computeYoYSeriesFromFred(raw, 12), 30);
+  const nov = hist.find(h => h.date === '2026-11-01');
+  assert.ok(nov && Math.abs(nov.inflationRoC) < 1e-4, `2026-11 inflation RoC ${nov && nov.inflationRoC}`);
+  const before = f.buildQuadHistory(f.computeYoYSeriesFromFred(gq, 4), rowsBack(raw, 12), 30).find(h => h.date === '2026-11-01');
+  assert.ok(before.inflationRoC < -0.002, `before: ${before.inflationRoC} (the wrap's 'official' biased down)`);
+});
+
+// ------------------------------------------------------------------------------------------------ z241 ---
+function fakeStorage() {
+  const m = new Map();
+  return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k), _m: m };
+}
+function callsKit() {
+  const localStorage = fakeStorage(), log = [];
+  const g = {
+    localStorage,
+    _xtrappSoon: why => log.push('xtrapp:' + why),
+    analyticsSupabaseConfigured: () => true,
+    analyticsSupabasePushKV: () => { log.push('supabase'); return Promise.resolve(1); },
+  };
+  const pre = "const CALLS_STORAGE = 'valuatio.calls.v1'; const CALLS_DELETED = 'valuatio.calls.deleted.v1';";
+  const f = load(['loadCalls', 'saveCalls', 'loadCallTombstones', 'removeCall', 'mergeCalls'], { pre, globals: g });
+  return Object.assign(f, { localStorage, log });
+}
+
+test('Z241 keep-forever - a saved call goes to XTRAPP and Supabase at once; removing one is recorded, not silent', () => {
+  const k = callsKit();
+  // the constants the test assumes are the shipped ones
+  assert.ok(src('app.js').includes("const CALLS_STORAGE = 'valuatio.calls.v1';"));
+  assert.ok(src('app.js').includes("const CALLS_DELETED = 'valuatio.calls.deleted.v1';"));
+  const a = { id: 'SPY-2026-12-18-1', source: 'Me', ticker: 'SPY', direction: 'bullish', date: '2026-12-18', createdAt: '2026-12-18T10:00:00Z' };
+  const b = { id: 'MU-2026-12-19-2', source: 'Citi', ticker: 'MU', direction: 'bullish', date: '2026-12-19', createdAt: '2026-12-19T10:00:00Z' };
+  k.saveCalls([a, b]);
+  assert.deepStrictEqual(k.loadCalls().map(c => c.id), [a.id, b.id]);
+  assert.deepStrictEqual(k.log, ['xtrapp:calls', 'supabase']);      // before z241: neither - the call stayed in this browser
+  k.log.length = 0;
+  assert.strictEqual(k.removeCall(a.id), true);
+  assert.deepStrictEqual(k.loadCalls().map(c => c.id), [b.id]);
+  const dead = k.loadCallTombstones();
+  assert.ok(/^\d{4}-\d\d-\d\dT/.test(dead[a.id]), 'the removal is recorded with its time');
+  assert.deepStrictEqual(k.log, ['xtrapp:calls', 'supabase']);      // and travels at once
+  assert.strictEqual(k.removeCall(''), false);
+  // the button asks first and goes through removeCall (pages/probability.js)
+  const page = src('pages/probability.js');
+  const i = page.indexOf("querySelectorAll('[data-callrm]')");
+  const handler = page.slice(i, page.indexOf('}));', i));
+  assert.ok(/confirm\(/.test(handler) && /removeCall\(id\)/.test(handler), 'the remove button confirms, then removeCall');
+});
+
+test('Z241 keep-forever - merging another copy never drops a call: adds, newer edit wins, only the owner\'s removal removes', () => {
+  const k = callsKit();
+  const c1 = { id: 'c1', ticker: 'AAPL', createdAt: '2026-12-01T00:00:00Z', note: 'old' };
+  const c2 = { id: 'c2', ticker: 'MSFT', createdAt: '2026-12-02T00:00:00Z' };
+  const c3 = { id: 'c3', ticker: 'NVDA', createdAt: '2026-12-03T00:00:00Z' };
+  k.saveCalls([c1, c2, c3]); k.log.length = 0;
+  const c1new = Object.assign({}, c1, { note: 'edited', editedAt: '2026-12-10T00:00:00Z' });
+  const c1stale = Object.assign({}, c1, { note: 'stale copy' });
+  const c4 = { id: 'c4', ticker: 'MU', createdAt: '2026-12-19T00:00:00Z' };
+  // another device: has c4 (new), an edit of c1, and removed c3
+  let n = k.mergeCalls([c1new, c4, { id: 'c3', ticker: 'NVDA' }], { c3: '2026-12-20T00:00:00Z' });
+  assert.strictEqual(n, 1);
+  assert.deepStrictEqual(k.loadCalls().map(c => c.id).sort(), ['c1', 'c2', 'c4']);
+  assert.strictEqual(k.loadCalls().find(c => c.id === 'c1').note, 'edited');
+  assert.ok(k.loadCallTombstones().c3, 'the removal is kept on this device too');
+  // an older copy never overwrites the newer edit; an empty copy drops nothing
+  k.mergeCalls([c1stale], {});
+  assert.strictEqual(k.loadCalls().find(c => c.id === 'c1').note, 'edited');
+  k.mergeCalls([], {});
+  assert.deepStrictEqual(k.loadCalls().map(c => c.id).sort(), ['c1', 'c2', 'c4']);
+  // a removed call does not come back from a copy that still has it
+  k.mergeCalls([{ id: 'c3', ticker: 'NVDA', createdAt: '2026-12-30T00:00:00Z' }], {});
+  assert.ok(!k.loadCalls().some(c => c.id === 'c3'));
+  assert.deepStrictEqual(k.log, [], 'a merge writes this device only - no push loop');
+});
+
+test('Z241 keep-forever - the calls ride in XTRAPP and in the PORT file, and the PORT import merges them', () => {
+  const pay = extract('_buildXtrappPayload');
+  assert.ok(pay.includes("calls: (typeof loadCalls === 'function') ? loadCalls() : [],"), 'XTRAPP payload: calls');
+  assert.ok(pay.includes("callsDeleted: (typeof loadCallTombstones === 'function') ? loadCallTombstones() : {},"), 'XTRAPP payload: removals');
+  assert.ok(/mergeCalls\(Array\.isArray\(j\.calls\) \? j\.calls : \[\], j\.callsDeleted \|\| \{\}\)/.test(src('app.js')), 'XTRAPP read merges calls');
+  const k = callsKit();
+  const call = { id: 'c9', ticker: 'GLD', createdAt: '2026-12-21T00:00:00Z' };
+  k.saveCalls([call]);
+  const { buildProbabilityData, applyProbabilityImport } = load(['buildProbabilityData', 'applyProbabilityImport'], {
+    pre: 'const loadTheses = () => [];',
+    globals: { loadCalls: k.loadCalls, loadCallTombstones: k.loadCallTombstones, mergeCalls: k.mergeCalls },
+  });
+  const doc = buildProbabilityData();
+  assert.deepStrictEqual(doc.calls, [call]);
+  assert.deepStrictEqual(doc.callsDeleted, {});
+  const k2 = callsKit();
+  const { applyProbabilityImport: imp2 } = load(['applyProbabilityImport'], {
+    globals: { mergeCalls: k2.mergeCalls },
+  });
+  assert.strictEqual(imp2({ calls: [call], callsDeleted: {} }), 0);   // no theses in the file - the calls still land
+  assert.deepStrictEqual(k2.loadCalls(), [call]);
+  assert.strictEqual(typeof applyProbabilityImport, 'function');
+});
+
 const only = process.argv[2];
 let ok = 0, fail = 0;
-for (const [name, fn] of TESTS) {
-  if (only && !name.includes(only)) continue;
-  try { fn(); ok++; console.log('PASS', name); }
-  catch (e) { fail++; console.log('FAIL', name, '\n  ', (e && e.stack || String(e)).split('\n').slice(0, 4).join('\n   ')); }
-}
-console.log(`\n${ok} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+(async () => {                                // z243: a test may return a promise - it is awaited
+  for (const [name, fn] of TESTS) {
+    if (only && !name.includes(only)) continue;
+    try { const r = fn(); if (r && typeof r.then === 'function') await r; ok++; console.log('PASS', name); }
+    catch (e) { fail++; console.log('FAIL', name, '\n  ', (e && e.stack || String(e)).split('\n').slice(0, 4).join('\n   ')); }
+  }
+  console.log(`\n${ok} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})();

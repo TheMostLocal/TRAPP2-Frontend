@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z240';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z244';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z240';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time)
+const VALUATIO_BUILD = '20260615z244';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -9904,15 +9904,38 @@ async function fetchFredSeries(seriesId) {
 }
 
 // ---------- COMPUTE QUAD FROM RAW SERIES ----------
+// z242 (build order #13 (a), decision 54 (a) "For CPI- do it"): the prior year is looked up BY DATE - the same month
+// (quarter) one calendar year earlier - not 'periodsPerYear rows back'. FRED has no 2025-10 CPI (the shutdown), so
+// stepping back 12 rows made every month Nov 2025 - Oct 2026 a 13-month change and put about one month of inflation
+// too much or too little on the official inflation axis through Jan 2027 (12-17: 2026-11 RoC +0.02 pt vs +0.38 pt true).
+// A missing prior-year month is the average of its two neighbours (flagged interpolated), as buildQuadHistory already
+// does for its 3-month comparison. With no gap the result is exactly the old one. TRAPP2-1 fetch_macro_quad.py
+// yoy_series needs the same change on the runner (STATUS ⏰).
 function computeYoYSeriesFromFred(rawSeries, periodsPerYear) {
   // Already sorted oldest → newest from fetchFredSeries
+  const step = periodsPerYear === 12 ? 1 : periodsPerYear === 4 ? 3 : 0;   // months between rows
   const out = [];
-  for (let i = periodsPerYear; i < rawSeries.length; i++) {
-    const cur = rawSeries[i].value;
-    const prior = rawSeries[i - periodsPerYear].value;
-    if (prior > 0) {
-      out.push({ date: rawSeries[i].date, yoy: (cur / prior) - 1 });
+  if (!step) {                                    // any other frequency: as before
+    for (let i = periodsPerYear; i < rawSeries.length; i++) {
+      const cur = rawSeries[i].value;
+      const prior = rawSeries[i - periodsPerYear].value;
+      if (prior > 0) out.push({ date: rawSeries[i].date, yoy: (cur / prior) - 1 });
     }
+    return out;
+  }
+  const level = new Map();
+  for (const r of rawSeries || []) if (r && r.date && +r.value > 0) level.set(_quadMonthShift(r.date, 0), +r.value);
+  for (const r of rawSeries || []) {
+    if (!r || !r.date) continue;
+    const cur = +r.value;
+    if (!(cur > 0)) continue;
+    const pk = _quadMonthShift(r.date, 12);
+    let prior = level.get(pk), interpolated = false;
+    if (prior == null) {
+      const a = level.get(_quadMonthShift(pk, step)), b = level.get(_quadMonthShift(pk, -step));
+      if (a > 0 && b > 0) { prior = (a + b) / 2; interpolated = true; }
+    }
+    if (prior > 0) out.push(interpolated ? { date: r.date, yoy: (cur / prior) - 1, interpolated: true } : { date: r.date, yoy: (cur / prior) - 1 });
   }
   return out;
 }
@@ -17974,7 +17997,50 @@ const CALL_SEED_SOURCES = ['J.P. Morgan', 'Bank of America', 'Goldman Sachs', 'M
   'Evercore ISI', 'Bernstein', 'RBC', 'Deutsche Bank', 'Me'];
 
 function loadCalls() { try { const a = JSON.parse(localStorage.getItem(CALLS_STORAGE) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } }
-function saveCalls(arr) { try { localStorage.setItem(CALLS_STORAGE, JSON.stringify(arr)); } catch {} }
+// z241 keep-forever (STATUS §1r entry 3: "never delete a call ... it should live in a repo or supabase forever"). A call
+// used to live only in this browser until someone pressed sync. Now every save sends it to XTRAPP (git history, every
+// device - _xtrappSoon) and to Supabase (call:<id>; the database keeps each earlier version in kept_rows). Removing one is
+// the owner's decision on his device: it is recorded (a tombstone that travels in XTRAPP) so other copies don't bring the
+// call back, and the copies already saved stay.
+const CALLS_DELETED = 'valuatio.calls.deleted.v1';          // id -> removedAt (travels in XTRAPP and the PORT file)
+function saveCalls(arr) {
+  try { localStorage.setItem(CALLS_STORAGE, JSON.stringify(arr)); } catch {}
+  try { if (typeof _xtrappSoon === 'function') _xtrappSoon('calls'); } catch {}
+  try {
+    if (typeof analyticsSupabaseConfigured === 'function' && analyticsSupabaseConfigured() && typeof analyticsSupabasePushKV === 'function') {
+      analyticsSupabasePushKV().catch(() => {});
+    }
+  } catch {}
+}
+function loadCallTombstones() { try { return JSON.parse(localStorage.getItem(CALLS_DELETED) || '{}') || {}; } catch { return {}; } }
+function removeCall(id) {
+  if (!id) return false;
+  const m = loadCallTombstones();
+  m[id] = m[id] || new Date().toISOString();
+  try { localStorage.setItem(CALLS_DELETED, JSON.stringify(m)); } catch {}
+  saveCalls(loadCalls().filter(c => c && c.id !== id));
+  return true;
+}
+// merge another copy (XTRAPP / the PORT file) into this device's calls: a call this device lacks is added, the newer edit
+// of the same call wins, the owner's removal (tombstone) wins. A call without a tombstone is never dropped.
+function mergeCalls(incoming, tombstones) {
+  const dead = Object.assign(loadCallTombstones(), tombstones || {});
+  try { localStorage.setItem(CALLS_DELETED, JSON.stringify(dead)); } catch {}
+  const stamp = c => Date.parse((c && (c.editedAt || c.createdAt)) || '') || 0;
+  const local = loadCalls();
+  const byId = new Map();
+  for (const c of local) if (c && c.id && !dead[c.id]) byId.set(c.id, c);
+  let added = 0, changed = byId.size !== local.length;
+  for (const c of incoming || []) {
+    if (!c || !c.id || dead[c.id]) continue;
+    const cur = byId.get(c.id);
+    if (!cur) { byId.set(c.id, c); added++; changed = true; }
+    else if (stamp(c) > stamp(cur)) { byId.set(c.id, c); changed = true; }
+  }
+  if (changed) { try { localStorage.setItem(CALLS_STORAGE, JSON.stringify([...byId.values()])); } catch {} }
+  return added;
+}
+if (typeof window !== 'undefined') { window.removeCall = removeCall; window.mergeCalls = mergeCalls; window.loadCallTombstones = loadCallTombstones; }
 /* z160: loadCallSources → pages/probability.js */
 /* z160: addCallSource → pages/probability.js */
 
@@ -23799,6 +23865,9 @@ function buildProbabilityData() {
     generatedAt: new Date().toISOString(),
     count: enriched.length,
     theses: enriched,
+    // z241: the analyst calls ride in the same file, so the PORT copy keeps them too (keep-forever)
+    calls: (typeof loadCalls === 'function') ? loadCalls() : [],
+    callsDeleted: (typeof loadCallTombstones === 'function') ? loadCallTombstones() : {},
   };
 }
 if (typeof window !== 'undefined') window.buildProbabilityData = buildProbabilityData;
@@ -23827,6 +23896,12 @@ if (typeof window !== 'undefined') window.exportProbabilityData = exportProbabil
 // Apply an imported probability snapshot (merge by id, never drop local theses).
 function applyProbabilityImport(parsed) {
   if (!parsed) return 0;
+  // z241: calls in the file merge first (union by id, the owner's removals win) - a file with calls and no theses still counts
+  try {
+    if (!Array.isArray(parsed) && (Array.isArray(parsed.calls) || parsed.callsDeleted) && typeof mergeCalls === 'function') {
+      mergeCalls(Array.isArray(parsed.calls) ? parsed.calls : [], parsed.callsDeleted || {});
+    }
+  } catch {}
   let incoming = null;
   if (Array.isArray(parsed)) incoming = parsed;
   else if (Array.isArray(parsed.theses)) incoming = parsed.theses;
@@ -36072,6 +36147,9 @@ function _buildXtrappPayload() {
     // Imported theses (calls turned into probability theses).
     theses: (typeof _thesesLive === 'function') ? _thesesLive() : [],          // z137: the stored list, not an unloaded empty one
     thesesDeleted: (typeof loadThesisTombstones === 'function') ? loadThesisTombstones() : {},
+    // z241: analyst calls travel too (keep-forever) - every call, and the owner's removals
+    calls: (typeof loadCalls === 'function') ? loadCalls() : [],
+    callsDeleted: (typeof loadCallTombstones === 'function') ? loadCallTombstones() : {},
     // Paper-bot state — bets are the permanent track record; weights are the
     // learned signal multipliers. Committing these makes the bot's history and
     // its learning portable across devices.
@@ -37093,6 +37171,13 @@ async function _fetchXtrappDataInner() {
         const n = mergeTheses(Array.isArray(j.theses) ? j.theses : [], j.thesesDeleted || {});
         if (n && state.tab === 'probability' && typeof renderProbabilityTab === 'function') { try { renderProbabilityTab(); } catch {} }
       } catch (e) { console.warn('[xtrapp] theses merge failed:', e.message); }
+    }
+    // z241: analyst calls travel too - a call logged on one device appears on the others; the owner's removal wins
+    if ((Array.isArray(j.calls) || j.callsDeleted) && typeof mergeCalls === 'function') {
+      try {
+        const n = mergeCalls(Array.isArray(j.calls) ? j.calls : [], j.callsDeleted || {});
+        if (n && state.tab === 'probability' && typeof renderProbabilityTab === 'function') { try { renderProbabilityTab(); } catch {} }
+      } catch (e) { console.warn('[xtrapp] calls merge failed:', e.message); }
     }
     // Unified edit log — apply timestamped edits from the repo. Newer editedAt
     // wins; non-permanent edits past their expiry are dropped (fresh data resumes).
@@ -38697,8 +38782,15 @@ async function analyticsSupabaseLoadKV(category) {
 //   TRAPP2-ANALYTICS supabase/anon_write_lock.sql.
 function _analyticsWriteHeaders(extra) {
   const anon = getAnalyticsSupabaseAnon();
-  return { 'apikey': anon, 'Authorization': `Bearer ${anon}`, 'Content-Type': 'application/json', ...(extra || {}) };
+  let bearer = anon;
+  try {   // z244: the owner's session when the analytics tables are in the PORT project (they are: one project)
+    const sess = (typeof _portAuthGet === 'function') ? _portAuthGet() : null;
+    const pu = (typeof getPortSupabaseUrl === 'function') ? getPortSupabaseUrl() : '';
+    if (sess && sess.access_token && pu && pu === getAnalyticsSupabaseUrl()) bearer = sess.access_token;
+  } catch {}
+  return { 'apikey': anon, 'Authorization': `Bearer ${bearer}`, 'Content-Type': 'application/json', ...(extra || {}) };
 }
+if (typeof window !== 'undefined') window.analyticsPushStatus = () => _analyticsLastPushError;   // z244: 'not-owner' / 'forbidden' / …
 let _analyticsLastPushError = null;   // 'forbidden' | 'http-NNN' | 'network' | 'no-regime' | null
 
 // Push the research grades the app currently holds → research_grades table.
@@ -38807,8 +38899,22 @@ async function analyticsSupabasePushAll() {
 //   • call:<id> + calls:leaderboard:<window> — analyst calls and their win-rate rollup
 //   (z223: regime:* rows are the pipeline's)
 // keyed so the table's `category` (text before ':') groups them.
+// z244: only the OWNER's device writes the shared record. Every browser gets the public anon key (z143, so anyone can
+// read), and a visitor's app pushed whatever it had: at 0747 ET 12-22 a browser that had just restored the theses from the
+// public XTRAPP copy overwrote probability:NVDA with a shorter history (13 of 14 timeline points, 18 of 21 snapshots) -
+// caught and kept by z241's kept_rows, put back 0752 ET. The owner's device is the one with the GitHub token (XTRAPP) or the
+// owner sign-in (Data Sources -> Portfolio); a restore from XTRAPP / the repo is not an edit, so it never pushes either.
+function _analyticsOwnerDevice() {
+  try {
+    return !!((typeof hasGitHubToken === 'function' && hasGitHubToken()) || (typeof portAuthSignedIn === 'function' && portAuthSignedIn()));
+  } catch { return false; }
+}
 async function analyticsSupabasePushKV() {
   if (!analyticsSupabaseConfigured()) return 0;
+  if (!_analyticsOwnerDevice()) { _analyticsLastPushError = 'not-owner'; return 0; }
+  if (typeof _xtSync !== 'undefined' && _xtSync && _xtSync.mergeDepth > 0) return 0;   // merging a copy is not an edit
+  // z244: signed in as the owner, and the analytics tables live in the PORT project (one project) -> write as the owner
+  try { if (typeof portAuthSignedIn === 'function' && portAuthSignedIn() && typeof portAuthEnsureFresh === 'function') await portAuthEnsureFresh(); } catch {}
   const now = new Date().toISOString();
   const rows = [];
   try {

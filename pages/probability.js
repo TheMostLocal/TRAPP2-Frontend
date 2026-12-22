@@ -564,14 +564,22 @@ function renderCallsView(host) {
   });
   host.querySelectorAll('[data-callrm]').forEach(b => b.addEventListener('click', () => {
     const id = b.getAttribute('data-callrm');
-    saveCalls(loadCalls().filter(c => c.id !== id));
+    // z241 keep-forever: removing a call is the owner's decision - asked once, then recorded (a tombstone that travels in
+    // XTRAPP); the copies already saved (XTRAPP's history, Supabase) stay
+    if (typeof confirm === 'function' && !confirm('Remove this call from your list? The removal is recorded, and the copies already saved (XTRAPP history, Supabase) are kept.')) return;
+    if (typeof removeCall === 'function') removeCall(id); else saveCalls(loadCalls().filter(c => c.id !== id));
     renderProbabilityTab();
   }));
   host.querySelector('#calls-sync')?.addEventListener('click', async () => {
     const msg = host.querySelector('#calls-msg');
     if (typeof analyticsSupabasePushKV !== 'function') { msg.textContent = 'analytics Supabase not configured'; return; }
     msg.textContent = 'syncing…';
-    try { const n = await analyticsSupabasePushKV(); msg.textContent = `✓ pushed ${n} row(s)`; }
+    try {
+      const n = await analyticsSupabasePushKV();
+      const why = typeof window.analyticsPushStatus === 'function' ? window.analyticsPushStatus() : null;
+      // z244: only the owner's device writes the shared record (GitHub token or the owner sign-in)
+      msg.textContent = !n && why === 'not-owner' ? 'not sent - only your own device (GitHub token or the owner sign-in) writes the shared record' : `✓ pushed ${n} row(s)`;
+    }
     catch { msg.textContent = 'sync failed — check Analytics Supabase config'; }
   });
   host.querySelectorAll('.bot-ticker-link').forEach(el => el.addEventListener('click', () => {
