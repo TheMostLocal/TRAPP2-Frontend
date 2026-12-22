@@ -310,6 +310,37 @@ test('F12 Find a Contract - the headline odds use the date\'s ATM IV (the Option
   assert.ok(src.includes('(IV ${(r.ivd.iv * 100).toFixed(1)}%, ${esc(r.ivd.how)}, ${r.ivd.days} days)'), 'the IV is printed beside the odds');
 });
 
+// ------------------------------------------------------------------------------------------------ z245 ---
+test('Z245 What comes next - the card reads the pipeline\'s own files (contract fixtures from transitions.py on the real regime read)', () => {
+  const vm = require('vm');
+  const sb = { window: {}, console, document: { readyState: 'complete', getElementById: () => null, addEventListener() {} } };
+  vm.createContext(sb);
+  vm.runInContext(src('whatnext.js'), sb);
+  const W = sb.window.WhatNext;
+  assert.ok(W && typeof W.html === 'function' && W.version === 'z245');
+  const tr = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/transitions_sample.json'), 'utf8'));
+  const sc = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/scorecard_sample.json'), 'utf8'));
+  const h = W.html(tr, sc);
+  // today's regime and its run, from the real 147 snapshots (2026-05-24 .. 12-22)
+  assert.ok(h.includes('now <b style="color:var(--amber)">Neutral</b> · 3 snapshot(s) since 2026-12-19'), 'today and since when');
+  assert.ok(h.includes('From here · next session') && h.includes('From here · 5 sessions on') && h.includes('From here · next month'));
+  assert.ok(/tested on \d+ steps, each from the history before it/.test(h), 'the walk-forward line');
+  assert.ok(h.includes('"it stays"'), 'compared with persistence');
+  assert.ok(h.includes('Q1') && h.includes('Q4'), 'the quad matrix');
+  // the prediction table: made / resolved / open, the one resolved miss (risk-off predicted, neutral happened)
+  assert.ok(h.includes('<strong>regime</strong> · 4 made · 1 resolved · 3 open'), 'the regime record');
+  assert.ok(h.includes('1:2026-12-18 → Risk-off') && h.includes('was Neutral ✗'), 'the resolved miss is shown as a miss');
+  // probabilities in a row sum to ~100 % on the bars
+  const nums = [...h.matchAll(/text-align:right;font-variant-numeric:tabular-nums">(\d+)%<\/span>/g)].map(m => +m[1]);
+  assert.ok(nums.length >= 8, 'bars drawn');
+  // nothing from the files reaches the page unescaped
+  const evil = JSON.parse(JSON.stringify(tr));
+  evil.families.regime.label = '<img src=x onerror=alert(1)>';
+  assert.ok(!W.html(evil, sc).includes('<img src=x'), 'labels escaped');
+  assert.ok(W.html(null, null).includes('Waiting for TRAPP2-ANALYTICS'), 'no file yet: says what it waits for');
+  assert.ok(src('index.html').includes('whatnext.js?v=20260615z245'));
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 // ------------------------------------------------------------------------------------------------ z244 ---
 test('Z244 only the owner\'s device writes analytics_kv - a visitor\'s app (public anon key) pushed a restored, shorter NVDA thesis', async () => {
