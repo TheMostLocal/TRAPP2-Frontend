@@ -1,0 +1,315 @@
+// ============================================================
+//  >>> DESTINATION: TheMostLocal/TRAPP2-Frontend
+//  >>> FILE PATH:   tests/run.js
+//  z240 - the frontend's own tests (the site review's prevention items: "a unit test per structure", "test MSFT",
+//  "a stock against its own sector ETF > 0.5" ...). The app is plain scripts, so each test lifts the pure functions it
+//  needs out of the shipped file by name (a top-level `function name(` ... the next `}` in column 0) and runs them in
+//  isolation - what is tested is exactly what ships. Offline, < 1 s, no packages.
+//  Run: node tests/run.js        (every test)      node tests/run.js F5   (the tests whose name contains "F5")
+// ============================================================
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+
+const ROOT = path.join(__dirname, '..');
+const SRC = {};
+function src(file) { return SRC[file] || (SRC[file] = fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n')); }
+// The text of a top-level function declaration in a file (async too).
+function extract(name, file = 'app.js') {
+  const s = src(file);
+  const re = new RegExp('\\n(async )?function ' + name.replace(/\$/g, '\\$') + '\\(');
+  const m = re.exec(s);
+  if (!m) throw new Error(`no top-level function ${name} in ${file}`);
+  const j = s.indexOf('\n}\n', m.index + 1);
+  return s.slice(m.index + 1, j + 2);
+}
+// Load functions (plus optional preamble code) into one scope; returns {name: fn}.
+function load(names, { file = 'app.js', pre = '', globals = {} } = {}) {
+  const body = pre + '\n' + names.map(n => extract(n, file)).join('\n') + `\nreturn { ${names.join(', ')} };`;
+  return new Function(...Object.keys(globals), body)(...Object.values(globals));
+}
+const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ''} ${a} vs ${b} (±${tol})`);
+
+const TESTS = [];
+function test(name, fn) { TESTS.push([name, fn]); }
+
+// ------------------------------------------------------------------------------------------------ SR-F5 ---
+test('F5 option P/L per structure - credit spread = credit received - cost to close (SHEL 90/95 bull put)', () => {
+  const { _botOptionPnl } = load(['_botOptionPnl']);
+  const shel = {
+    instrument: 'option', ticker: 'SHEL', direction: 'long', entryDate: '2026-11-09', entryPrice: 99.09,
+    optionStructure: 'bull_put_credit', optionType: 'put', optionStrike: 95, optionExpiry: '2027-01-15', optionContracts: 6,
+    optionNet: -1.25, optionPremium: 1.25, optionCredit: true, optionWidth: 5, fees: 7.8, notional: 2250,
+    optionLegs: [{ type: 'put', strike: 90, side: 'long', price: 1.35 }, { type: 'put', strike: 95, side: 'short', price: 2.6 }],
+  };
+  // the review's case: cost to close $2.05 on 12-18 (the runner's fresh chain mark is -2.05) -> about -$480, never a gain
+  let r = _botOptionPnl(Object.assign({}, shel, { optionMark: -2.05, optionMarkAt: '2026-12-18' }), 93.62, '2026-12-18');
+  assert.strictEqual(r.pnl, -487.8);                       // (-2.05 + 1.25) x 600 - 7.80 fees; the review: -$480 before fees
+  assert.strictEqual(r.source, 'runner');
+  // the journal's own number on 12-21 (mark -1.35): the runner wrote pnl -67.8
+  r = _botOptionPnl(Object.assign({}, shel, { optionMark: -1.35, optionMarkAt: '2026-12-21' }), 95.435, '2026-12-21');
+  assert.strictEqual(r.pnl, -67.8);
+  // no fresh mark: the model - the stock below the short strike is a LOSS for a bull put
+  r = _botOptionPnl(Object.assign({}, shel, { optionMark: -1.0, optionMarkAt: '2026-12-01' }), 93.62, '2026-12-18');
+  assert.ok(r.pnl < -300 && r.value < 0 && r.value > -5 && r.source === 'model', JSON.stringify(r));
+  // expiry: above both strikes -> keep the whole credit (max gain less fees); below both -> the width (max loss + fees)
+  r = _botOptionPnl(shel, 101, '2027-01-15');
+  assert.strictEqual(r.pnl, 742.2);
+  r = _botOptionPnl(shel, 80, '2027-01-15');
+  assert.strictEqual(r.pnl, -2257.8);
+  assert.strictEqual(r.returnPct, +(-2257.8 / 2250 * 100).toFixed(2));
+});
+
+test('F5 option P/L per structure - debit spread, long call, long put', () => {
+  const { _botOptionPnl } = load(['_botOptionPnl']);
+  const debit = {
+    instrument: 'option', entryDate: '2026-11-02', entryPrice: 100, optionStructure: 'bull_call_debit', optionType: 'call',
+    optionExpiry: '2026-12-18', optionContracts: 4, optionNet: 2.0, optionPremium: 2.0, optionCredit: false, optionWidth: 5, fees: 5.2,
+    optionLegs: [{ type: 'call', strike: 100, side: 'long', price: 3.0 }, { type: 'call', strike: 105, side: 'short', price: 1.0 }],
+  };
+  let r = _botOptionPnl(Object.assign({}, debit, { optionMark: 3.1, optionMarkAt: '2026-12-01' }), 104, '2026-12-01');
+  assert.strictEqual(r.pnl, 434.8);                        // (3.10 - 2.00) x 400 - 5.20
+  r = _botOptionPnl(debit, 110, '2026-12-18');             // expiry above both strikes: worth the width
+  assert.strictEqual(r.pnl, (5 - 2) * 400 - 5.2);
+  r = _botOptionPnl(debit, 90, '2026-12-18');              // below both: worth nothing, the debit is the loss
+  assert.strictEqual(r.pnl, -2 * 400 - 5.2);
+  const call = { instrument: 'option', entryDate: '2026-11-02', entryPrice: 100, optionType: 'call', optionStrike: 100,
+                 optionExpiry: '2026-12-18', optionContracts: 2, optionPremium: 3.0 };
+  r = _botOptionPnl(Object.assign({}, call, { optionMark: 4.5, optionMarkAt: '2026-12-01' }), 104, '2026-12-01');
+  near(r.pnl, 300, 1e-9);                                  // (4.50 - 3.00) x 200
+  r = _botOptionPnl(call, 50, '2026-12-18');               // a long option never loses more than its premium
+  near(r.pnl, -600, 1e-9);
+  const put = Object.assign({}, call, { optionType: 'put' });
+  r = _botOptionPnl(put, 90, '2026-12-18');                // expiry: intrinsic 10
+  near(r.pnl, (10 - 3) * 200, 1e-9);
+  assert.strictEqual(_botOptionPnl({ instrument: 'shares' }, 10, '2026-12-01'), null);
+});
+
+// ------------------------------------------------------------------------------------------------ SR-F4 ---
+test('F4 skew / term - one convention: the app computes exactly what the pipeline card shows (same chain)', () => {
+  const fx = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'options_chain_syn.json'), 'utf8'));
+  const { optionsSkewTerm } = load(['_optIvOf', 'optionsSkewTerm']);
+  const r = optionsSkewTerm(fx.chain);
+  assert.deepStrictEqual(r, { skew25: fx.expect.skew25, termSlope: fx.expect.termSlope, atmIv30: fx.expect.atmIv30, dte30: fx.expect.dte30 });
+  assert.ok(r.skew25 > 0, 'puts richer reads +');                         // +5.0 pts
+  assert.ok(fx.botSignal.skew < 0, 'the bot\'s ATM gap on the same chain is negative - why it may not be shown as skew');
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(src.includes('25Δ skew ${skewTxt}') && !src.includes('put/call skew ${skewTxt}'), 'the engine line shows the card convention');
+  assert.ok(!src.includes("lead(mo.heaviestSkew, 'skew'"), 'the Market Options leaders are not the ATM gap');
+  assert.strictEqual(optionsSkewTerm({ spot: 100, expiries: [] }), null);
+});
+
+// ------------------------------------------------------------------------------------------------ SR-F1 / F2 ---
+const HEALTH_PRE = `const HEALTH_GRADE = { unknown: { label: 'UNKNOWN' }, strong: { label: 'STRONG' }, good: { label: 'GOOD' },
+  neutral: { label: 'NEUTRAL' }, weak: { label: 'WEAK' }, poor: { label: 'POOR' } };`;
+test('F1 growth is read as a fraction once - MSFT +18.8% (the book holds 0.188), never "+0.2%"', () => {
+  const { _bookFraction, evaluateGrowth } = load(['sheetNum', '_bookFraction', 'gradeFromScore', 'evaluateGrowth'], { pre: HEALTH_PRE });
+  const msft = { ticker: 'MSFT', revenuegrowth: '0.188', earningsgrowth: '0.323' };      // the books' row (Yahoo's fractions)
+  assert.strictEqual(_bookFraction(msft, ['revenuegrowth'], ['growth', 'revenue growth']), 0.188);
+  assert.strictEqual(_bookFraction({ 'revenue growth': '18.8%' }, ['revenuegrowth'], ['growth', 'revenue growth']), 0.188);   // a sheet's own header
+  assert.strictEqual(_bookFraction({ revenuegrowth: '', earningsgrowth: '0.3' }, ['revenuegrowth'], ['growth', 'revenue growth']), null);   // never earnings growth
+  const g = evaluateGrowth({ revenueGrowth: 0.188, epsGrowth: 0.323 });
+  assert.ok(/Revenue \+18\.8% YoY \(strong\)/.test(g.reason), g.reason);
+  const q = evaluateGrowth({ revenueGrowth: 0.101 });                                   // QLYS
+  assert.ok(/Revenue \+10\.1% YoY \(strong\)/.test(q.reason), q.reason);
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(!/sheetGrowth \? sheetGrowth \/ 100/.test(src), 'the second division is gone');
+});
+
+test('F2 the health score reads the cards\' files - MSFT FCF $59.96B (SEC TTM), vol 34.7% and 3M -8.5% (market statistics)', () => {
+  const win = {
+    AsFiled: { entry: t => t === 'MSFT' ? { end: '2026-09-30', bd: '2026-09-30',
+      t: { fcf: 59.96e9, ocf: 136.2e9, capex: 76.24e9, rev: 293.8e9, ni: 104.9e9, eps: 14.1 },
+      b: { cashT: 102.0e9, debt: 60.6e9, eq: 390.0e9 }, m: { dy: 0.0082 },
+      use: { rev: 'sec', ni: 'sec', eps: 'sec', cash: 'sec', debt: 'sec', eq: 'sec', dy: 'sec', ebitda: 'yahoo' } } : null },
+    MarketStats: { entry: t => t === 'MSFT' ? { d: '2026-12-21', s252: 34.7, dd: [-27.7, '2025-12-24', '2026-06-25'], r: { '3m': -8.54 }, q: [] } : null },
+  };
+  const { healthInputs, evaluateRisk } = load(['healthInputs', 'gradeFromScore', 'evaluateRisk'], { pre: HEALTH_PRE, globals: { window: win } });
+  const s = healthInputs({ ticker: 'MSFT', currency: 'USD', freeCashFlow: 2994125056, cash: 64.5e9, dividendYield: 0.00877, beta: 1.05 });
+  assert.strictEqual(s.freeCashFlow, 59.96e9);
+  assert.strictEqual(s._inputSrc.freeCashFlow, 'SEC as filed, TTM to 2026-09-30');
+  assert.strictEqual(s.cash, 102.0e9);
+  assert.strictEqual(s.dividendYield, 0.0082);
+  assert.ok(Math.abs(s.debtToEquity - 60.6 / 390) < 1e-12);
+  assert.deepStrictEqual(s._mstat, { vol1y: 0.347, dd52: -0.277, r3m: -0.0854, d: '2026-12-21' });
+  const r = evaluateRisk(s);
+  assert.ok(/Realized vol 35% \(1y, normal\)/.test(r.reason), r.reason);
+  // a foreign listing keeps its own figures; a flagged market-statistics row is not used
+  const f = healthInputs({ ticker: 'MSFT', currency: 'EUR', freeCashFlow: 1 });
+  assert.strictEqual(f.freeCashFlow, 1);
+  win.MarketStats.entry = () => ({ d: '2026-12-21', s252: 34.7, r: { '3m': -8.54 }, q: ['jump:2026-12-01:x2.0'] });
+  assert.strictEqual(healthInputs({ ticker: 'MSFT', currency: 'USD' })._mstat, undefined);
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(src.includes('s = healthInputs(normalizeEngineFields(s));'), 'computeCompanyHealth reads the files first');
+});
+
+// ------------------------------------------------------------------------------------------------ SR-F8 ---
+test('F8 "SEC" is the filing\'s figure - QLYS header EPS $6.01 / P/E 40.01 (Yahoo $6.39 the check), never ✓ SEC beside Yahoo\'s', () => {
+  const cells = {};
+  const cell = () => ({ textContent: '$6.39', kids: [], appendChild(n) { this.kids.push(n); }, querySelectorAll() { return []; } });
+  cells['s-eps'] = cell(); cells['s-pe'] = cell();
+  const document = { addEventListener() {}, getElementById: id => cells[id] || null, createElement: () => ({ style: {}, set textContent(v) { this.t = v; }, get textContent() { return this.t; } }) };
+  const window = {};
+  new Function('window', 'document', fs.readFileSync(path.join(ROOT, 'asfiled.js'), 'utf8'))(window, document);
+  const A = window.AsFiled;
+  const qlys = { end: '2026-09-30', filed: ['10-Q', '2026-11-09'], t: { eps: 6.01 }, how: { eps: 'FY+3Q' },
+                 y: { eps: [6.39, -0.0595, 'near'] }, use: { eps: 'sec' } };
+  A._S.doc = { tickers: { QLYS: qlys } };
+  const s = A.patchStock({ ticker: 'QLYS', currency: 'USD', price: 240.47, eps: 6.39, pe: 37.63 });
+  assert.strictEqual(s.eps, 6.01); assert.strictEqual(s._epsYahoo, 6.39);
+  near(s.pe, 240.47 / 6.01, 1e-9);                                       // 40.01, not 37.63
+  A.renderCells(s);
+  assert.strictEqual(cells['s-eps'].textContent, '$6.01');
+  assert.strictEqual(cells['s-pe'].textContent, (240.47 / 6.01).toFixed(2));
+  assert.strictEqual(cells['s-eps'].kids[0].textContent, 'SEC ≈');           // a 5.9 % gap is not a ✓
+  assert.ok(/Yahoo: \$6\.39/.test(cells['s-eps'].kids[0].title));
+  assert.strictEqual(A.secMark({ y: { eps: [15.68, 0.0006, 'agree'] } }, 'eps'), ' ✓');
+  // disputed (the filing isn't used): the shown figure stays and gets "≠ SEC", never "✓ SEC"
+  cells['s-eps'] = cell(); cells['s-pe'] = cell();
+  A._S.doc = { tickers: { DJT: { end: '2026-09-30', t: { eps: -0.5 }, y: { eps: [-0.7, -0.29, 'check'] }, use: {} } } };
+  A.renderCells({ ticker: 'DJT', currency: 'USD', price: 20 });
+  assert.strictEqual(cells['s-eps'].textContent, '$6.39');
+  assert.strictEqual(cells['s-eps'].kids[0].textContent, '≠ SEC');
+  // the Sheet cross-check: ✓ only within 1 % per share
+  const dr = fs.readFileSync(path.join(ROOT, 'datareview.js'), 'utf8');
+  assert.ok(dr.includes("const tight = key === 'eps' ? 0.01 : 0.02;"));
+});
+
+// ------------------------------------------------------------------------------------------------ SR-F11 ---
+test('F11 long lists draw about 50 rows at a time - the Stock Book\'s 2,484 rows start at 50; a new section / search / sort starts again', () => {
+  const { listPage } = load(['listPage'], { pre: 'const LIST_PAGE = 50;' });
+  const rows = Array.from({ length: 2484 }, (_, i) => ({ ticker: 'T' + i }));
+  const L = {};
+  let pg = listPage('stockbook', 'all||ticker|asc', rows, L);
+  assert.strictEqual(pg.shown.length, 50); assert.strictEqual(pg.more, 2434); assert.strictEqual(pg.total, 2484);
+  L.stockbook.n += 50;                                                     // "Show 50 more"
+  assert.strictEqual(listPage('stockbook', 'all||ticker|asc', rows, L).shown.length, 100);
+  assert.strictEqual(listPage('stockbook', 'equities||ticker|asc', rows, L).shown.length, 50);   // another section: back to 50
+  L.stockbook.n = Infinity;                                                // "Show all"
+  pg = listPage('stockbook', 'equities||ticker|asc', rows, L);
+  assert.strictEqual(pg.shown.length, 2484); assert.strictEqual(pg.more, 0);
+  assert.strictEqual(listPage('x', 'k', rows.slice(0, 7), L).shown.length, 7);
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8'), rs = fs.readFileSync(path.join(ROOT, 'pages', 'research.js'), 'utf8');
+  assert.ok(src.includes('${_pg.shown.map(r => {') && !/\$\{rows\.map\(r => \{\s*\n\s*const statusClass/.test(src), 'the Stock Book maps the page, not every row');
+  assert.ok(rs.includes('_pc.shown.map(') && rs.includes('const shown = _pm.shown;') && rs.includes('_pgr.shown.map('), 'the three Research lists page too');
+});
+
+// ------------------------------------------------------------------------------------------------ SR-F7 ---
+test('F7 index levels and FX rates are never converted (z123) - ^HSI stays 22,006.64, not 2,835.26, on every path', () => {
+  const { normalizeRowToUSD, _vTapeToUSD } = load(['_isCnIndexCode', 'rowUnitKind', 'normalizeRowToUSD', '_vTapeToUSD']);
+  for (const [t, px, ccy] of [['^HSI', 22006.64, 'HKD'], ['^BVSP', 167388.4, 'BRL'], ['^AXJO', 8896.6, 'AUD'], ['^FTSE', 10684.8, 'GBP'],
+                              ['^FCHI', 8154.31, 'EUR'], ['000001.SS', 3634.2, 'CNY'], ['JPY=X', 157.99, 'JPY'], ['EURCAD=X', 1.589, 'CAD']]) {
+    const n = normalizeRowToUSD({ ticker: t, price: px, currency: ccy });
+    assert.strictEqual(n.price, px, t); assert.strictEqual(n.converted, true, t);
+    const v = _vTapeToUSD(t, px, ccy);                                       // the intraday tape's path
+    assert.strictEqual(v.price, px, t + ' (tape)');
+  }
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(/const _unit = rowUnitKind\(row\);\s*\n\s*if \(_unit !== 'money'\)/.test(src.replace(/\r\n/g, '\n')), 'the rule sits at the top of the one converter');
+});
+
+// ------------------------------------------------------------------------------------------------ SR-F6 ---
+test('F6 correlation pairs returns by date - a stock against its own sector ETF reads above 0.5 (MSFT / XLK read -0.03)', () => {
+  const { pairwiseCorrelation } = load(['dailyLogReturns', 'pairwiseCorrelation']);
+  // a common market factor + noise; the ETF's history starts later and misses sessions (as XLK's window did)
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  const days = [], stock = [], etf = [];
+  let ps = 100, pe = 50, d = new Date('2020-01-01T00:00:00Z');
+  for (let i = 0; i < 700; i++) {
+    d = new Date(d.getTime() + 864e5); if ([0, 6].includes(d.getUTCDay())) continue;
+    const f = rnd() * 0.02, ds = d.toISOString().slice(0, 10);
+    ps *= Math.exp(f + rnd() * 0.008); pe *= Math.exp(f + rnd() * 0.004);
+    stock.push({ date: ds, price: ps });
+    if (i > 40 && i % 37 !== 0) etf.push({ date: ds, price: pe });
+  }
+  const r = pairwiseCorrelation(stock, etf, 5);
+  assert.ok(r && r.rho > 0.5, 'date-paired: ' + (r && r.rho));
+  // what the old code did - the last n returns of each, by position - reads far lower on the same data
+  const lr = h => h.slice(1).map((x, i) => Math.log(x.price / h[i].price));
+  const a = lr(stock), b = lr(etf), n = Math.min(a.length, b.length), A = a.slice(-n), B = b.slice(-n);
+  const m = x => x.reduce((s, v) => s + v, 0) / x.length, ma = m(A), mb = m(B);
+  const old = A.reduce((s, v, i) => s + (v - ma) * (B[i] - mb), 0) / Math.sqrt(A.reduce((s, v) => s + (v - ma) ** 2, 0) * B.reduce((s, v) => s + (v - mb) ** 2, 0));
+  assert.ok(Math.abs(old) < 0.3, 'position-paired (the bug): ' + old);
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(src.includes('const r = pairwiseCorrelation(H[a], H[b], 5);'), 'the Technical matrix uses the date-paired engine');
+});
+
+// ------------------------------------------------------------------------------------------------ SR-F9 ---
+test('F9 Pattern Read - no pole, no High Tight Flag; three tickers in a row each read their own (or "no scan"), never another\'s', () => {
+  const els = { 's-tic': { textContent: 'AAPL' } };
+  const document = { addEventListener() {}, getElementById: id => els[id] || null, querySelector: () => null, createElement: () => ({ style: {} }) };
+  const window = {};
+  new Function('window', 'document', 'setInterval', 'console', fs.readFileSync(path.join(ROOT, 'patterns.js'), 'utf8'))(window, document, () => 0, { log() {} });
+  const T = window.__patternsTest;
+  const cand = (p, last) => ({ p, ok: false, pv: [[last, 1, 'H']] });
+  T.P.current = { templates: { high_tight_flag: { direction: 'bullish', kind: 'pattern' }, flat_base: { direction: 'bullish', kind: 'pattern' } },
+    tickers: {
+      MSFT: { dt: '2026-12-21', cand: { high_tight_flag: cand('01111', '2026-12-15'), flat_base: cand('1011101', '2026-12-15') } },
+      QLYS: { dt: '2026-12-21', cand: { flat_base: cand('1111110', '2026-12-17') } },
+    } };
+  T.P.signals = { signals: [] };
+  const msft = T.predictPattern('MSFT');
+  assert.ok(!msft.some(x => x.key === 'high_tight_flag'), 'MSFT: 4 of 5 rules without the pole is not a High Tight Flag');
+  assert.strictEqual(msft[0].key, 'flat_base');
+  assert.strictEqual(T.predictPattern('QLYS')[0].key, 'flat_base');
+  assert.strictEqual(T.predictPattern('GLD'), null);                       // no scan entry -> "no pattern scan for GLD"
+  for (const tk of ['QLYS', 'GLD', 'MSFT']) { els['s-tic'].textContent = tk; assert.strictEqual(T.shownTicker(), tk); }   // the ticker on screen
+  const src = fs.readFileSync(path.join(ROOT, 'patterns.js'), 'utf8');
+  assert.ok(src.includes('no pattern scan for ${esc(t)}') && src.includes("host.title = '';"), 'no-scan text names the ticker; no stale tooltip');
+});
+
+// ------------------------------------------------------------------------------------------------ SR-F10 ---
+test('F10 news - priced from the close before the article (QLYS +6.5% on its news day, not +0.0%), any timestamp form', () => {
+  const { _newsMs, _closeBeforePublishIn } = load(['_newsMs', '_etDayAndMinute', '_closeBeforePublishIn']);
+  const iso = '2026-12-18T16:00:00Z';                                        // 11:00 ET, in the session
+  assert.strictEqual(_newsMs(iso), Date.parse(iso));
+  assert.strictEqual(_newsMs(Date.parse(iso) / 1000), Date.parse(iso));      // Finnhub seconds
+  assert.strictEqual(_newsMs(Date.parse(iso)), Date.parse(iso));             // ms
+  assert.strictEqual(_newsMs(String(Date.parse(iso) / 1000)), Date.parse(iso));
+  assert.strictEqual(_newsMs('not a date'), null);
+  const h = [{ date: '2026-12-16', price: 221.1 }, { date: '2026-12-17', price: 225.8 }, { date: '2026-12-18', price: 240.47 }];
+  const ref = _closeBeforePublishIn(h, _newsMs(iso));
+  assert.deepStrictEqual(ref, { price: 225.8, date: '2026-12-17' });       // in-session news: the session before
+  const since = (240.47 - ref.price) / ref.price * 100;
+  assert.ok(since > 6.4 && since < 6.6, 'since ' + since);
+  assert.strictEqual(_closeBeforePublishIn(h, Date.parse('2026-12-18T22:00:00Z')).date, '2026-12-18');   // 17:00 ET: that day's close
+  assert.strictEqual(_closeBeforePublishIn(h, Date.parse('2026-12-19T15:00:00Z')).date, '2026-12-18');   // Saturday
+  assert.strictEqual(_closeBeforePublishIn(h, Date.parse('2026-12-21T13:00:00Z')).date, '2026-12-18');   // Monday 08:00 ET
+  assert.strictEqual(_closeBeforePublishIn(h, Date.parse('2026-07-01T20:30:00Z')), null);                // before the history
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(src.includes("const label = fix.sentiment || a.sentiment || (_lex ? _lex.label : 'neutral');"), 'each story is scored');
+  assert.ok(!src.includes('(a.datetime < 1e12 ? a.datetime : a.datetime / 1000)'), 'no number test on an ISO string');
+});
+
+// ------------------------------------------------------------------------------------------------ SR-F12 ---
+test('F12 Find a Contract - the headline odds use the date\'s ATM IV (the Options Read\'s), printed; not the nearest expiry\'s', () => {
+  const window = {};
+  const document = { addEventListener() {}, querySelector: () => null, getElementById: () => null, readyState: 'complete' };
+  new Function('window', 'document', 'setTimeout', 'setInterval', 'console', 'localStorage', 'fetch',
+    fs.readFileSync(path.join(ROOT, 'options.js'), 'utf8'))(window, document, () => 0, () => 0, { log() {}, warn() {} }, { getItem: () => null }, async () => ({ ok: false }));
+  const O = window.__optionsTest;
+  const S = 452.15;
+  const leg = (K, iv, type) => ({ strike: K, ivMid: iv, iv, bid: 1, ask: 1.1, mid: 1.05, openInterest: 100, type });
+  const exp = (expiry, iv) => ({ expiry, calls: [leg(450, iv, 'call'), leg(500, iv * 0.8, 'call')], puts: [leg(450, iv, 'put'), leg(400, iv * 1.2, 'put')] });
+  const data = { spot: S, riskFreeRate: 0.04, expiries: [exp('2026-12-24', 0.15), exp('2027-01-15', 0.315), exp('2027-02-19', 0.32)] };
+  const ivd = O.ivForDate(data, '2027-01-20', '2026-12-22');
+  assert.ok(ivd.iv > 0.31 && ivd.iv < 0.325, 'between the Jan and Feb ATM IVs: ' + ivd.iv);
+  assert.ok(/between the 2027-01-15 and 2027-02-19 expiries/.test(ivd.how) && ivd.days === 29, ivd.how);
+  const r = O.findContracts(data, S * 1.10, '2027-01-20', '2026-12-22');
+  assert.ok(r.pTarget > 0.12 && r.pTarget < 0.17, 'MSFT +10% in 29 days on ~31.5% IV: ' + r.pTarget);   // the review: about 13-14%, the bug: 7%
+  assert.ok(r.list.every(c => c.ivOdds > 0.3), 'every row\'s P(past BE) on its expiry\'s ATM IV');
+  const src = fs.readFileSync(path.join(ROOT, 'options.js'), 'utf8');
+  assert.ok(src.includes('(IV ${(r.ivd.iv * 100).toFixed(1)}%, ${esc(r.ivd.how)}, ${r.ivd.days} days)'), 'the IV is printed beside the odds');
+});
+
+// -------------------------------------------------------------------------------------------------- run ---
+const only = process.argv[2];
+let ok = 0, fail = 0;
+for (const [name, fn] of TESTS) {
+  if (only && !name.includes(only)) continue;
+  try { fn(); ok++; console.log('PASS', name); }
+  catch (e) { fail++; console.log('FAIL', name, '\n  ', (e && e.stack || String(e)).split('\n').slice(0, 4).join('\n   ')); }
+}
+console.log(`\n${ok} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

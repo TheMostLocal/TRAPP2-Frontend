@@ -48,19 +48,22 @@
   const waitDoc = ms => (S.doc ? Promise.resolve(S.doc) : Promise.race([load(), new Promise(r => setTimeout(() => r(null), ms))]));
   const usdListing = s => { const c = String((s && s.currency) || 'USD').toUpperCase(); return c === 'USD' && !/\.[A-Z]{1,4}$/.test(T(s && s.ticker)); };
 
-  // ---- the valuation's stock object: EPS / P/E where no source has one -----------------------------------------------
+  // ---- the valuation's stock object: EPS / P/E from the filing -------------------------------------------------------
+  // z240 SR-F8 (site review addendum 70): SEC numbers by default. Where the filing's EPS is usable (use = 'sec':
+  // verified, the newer period, or the only one), the valuation runs on it and P/E is today's price over it - Yahoo's
+  // figure is kept (s._epsYahoo) as the check. Before z240 the filing filled EPS only when no source had one, while
+  // the header said "✓ SEC" beside Yahoo's $6.39 (QLYS; the filing: $6.01, P/E 40.0 not 37.63).
   function patchStock(s) {
     if (!s || !s.ticker || s._asFiledDone) return s;
     const e = entry(s.ticker);
     s._asFiledDone = !!S.doc;
     if (!e || !usdListing(s)) return s;
-    const src = (s._sources && s._sources.eps) || [];
-    const had = src.slice(0, 2).some(v => v != null && isFinite(v));
     const eps = num((e.t || {}).eps);
-    if (!had && (e.use || {}).eps === 'sec' && eps != null) {
+    if ((e.use || {}).eps === 'sec' && eps != null) {
+      if (num(s.eps) != null && num(s.eps) !== eps) s._epsYahoo = num(s.eps);
       s.eps = eps;
       const px = num(s.price);
-      if (px > 0 && eps > 0 && (s.pe == null || !isFinite(s.pe))) s.pe = px / eps;
+      if (px > 0 && eps > 0) s.pe = px / eps;
       s._epsSrc = { v: eps, end: (e.te || {}).eps || e.end, how: (e.how || {}).eps, filed: e.filed };
       S.filled++;
     }
@@ -79,21 +82,37 @@
     if (band === 'only' && use === 'sec') return { t: 'SEC', c: 'var(--ink-faint)', tip: 'no source had it - the filing\'s' };
     return null;
   }
+  // z240 SR-F8: the mark beside a figure the cell shows FROM the filing, against Yahoo's - ✓ within 1 % (per share),
+  // ≈ up to 10 %, ≠ beyond; 'newer' = the filing is the later period; nothing when Yahoo has none
+  function secMark(e, key) {
+    const y = ((e && e.y) || {})[key] || [];
+    if (!y.length || y[2] === 'only') return '';
+    if (y[2] === 'newer') return ' newer';
+    const g = Math.abs(num(y[1]) || 0);
+    return g <= 0.01 ? ' ✓' : g <= 0.10 ? ' ≈' : ' ≠';
+  }
   function renderCells(s) {
     const e = entry(s.ticker);
     ['s-eps', 's-pe'].forEach(id => { const el = document.getElementById(id); if (el) el.querySelectorAll('.asfiled-tag').forEach(n => n.remove()); });
     if (!e || !usdListing(s)) return;
-    const tg = tagFor(e, 'eps');
-    if (!tg) return;
     const eps = num((e.t || {}).eps), px = num(s.price);
     const end = (e.te || {}).eps || e.end;
-    const yv = (e.y.eps || [])[0];
-    const tip = `As filed with the SEC: diluted EPS ${usd(eps)} over the twelve months to ${day(end)} (${how((e.how || {}).eps)}; newest filing ${esc((e.filed || [])[0] || '')} ${day((e.filed || [])[1])}). Yahoo: ${yv == null ? 'none' : usd(yv)} - ${tg.tip}.`;
-    const mk = () => { const n = document.createElement('span'); n.className = 'asfiled-tag'; n.title = tip; n.style.cssText = `font-family:var(--mono);font-size:9px;font-weight:400;margin-left:4px;cursor:help;color:${tg.c}`; n.textContent = tg.t; return n; };
-    const ce = document.getElementById('s-eps');
-    if (ce) ce.appendChild(mk());
-    const cp = document.getElementById('s-pe');
-    if (cp && eps > 0 && px > 0) { const n = mk(); n.title = `${tip} P/E at today's price on the filing's EPS: ${(px / eps).toFixed(2)}.`; cp.appendChild(n); }
+    const yv = ((e.y || {}).eps || [])[0], gap = num(((e.y || {}).eps || [])[1]);
+    const base = `As filed with the SEC: diluted EPS ${usd(eps)} over the twelve months to ${day(end)} (${how((e.how || {}).eps)}; newest filing ${esc((e.filed || [])[0] || '')} ${day((e.filed || [])[1])}). Yahoo: ${yv == null ? 'none' : usd(yv) + (gap != null ? ` (the filing ${gap >= 0 ? '+' : ''}${(gap * 100).toFixed(1)} % from it)` : '')}`;
+    const mk = (text, color, tip) => { const n = document.createElement('span'); n.className = 'asfiled-tag'; n.title = tip; n.style.cssText = `font-family:var(--mono);font-size:9px;font-weight:400;margin-left:4px;cursor:help;color:${color}`; n.textContent = text; return n; };
+    const ce = document.getElementById('s-eps'), cp = document.getElementById('s-pe');
+    if ((e.use || {}).eps === 'sec' && eps != null) {
+      // z240 SR-F8: SEC by default - the cells SHOW the filing's EPS and the P/E on it; Yahoo is the check (tooltip)
+      const tag = 'SEC' + secMark(e, 'eps'), tip = `${base}. Shown: the filing's figure (SEC numbers by default); Yahoo is the check.`;
+      if (ce) { ce.textContent = usd(eps); ce.appendChild(mk(tag, 'var(--ink-faint)', tip)); }
+      if (cp && px > 0 && eps > 0) { cp.textContent = (px / eps).toFixed(2); cp.appendChild(mk(tag, 'var(--ink-faint)', `${tip} P/E at today's price on the filing's EPS.`)); }
+      return;
+    }
+    const tg = tagFor(e, 'eps');                                         // the filing isn't used (disputed / older): its mark only
+    if (!tg || tg.t === '✓ SEC') return;                                 // z240: never a ✓ SEC beside a figure that isn't the SEC's
+    const tip = `${base} - ${tg.tip}.`;
+    if (ce) ce.appendChild(mk(tg.t, tg.c, tip));
+    if (cp && eps > 0 && px > 0) cp.appendChild(mk(tg.t, tg.c, `${tip} P/E at today's price on the filing's EPS: ${(px / eps).toFixed(2)}.`));
   }
 
   // ---- the block ---------------------------------------------------------------------------------------------------------
@@ -240,5 +259,5 @@
     ].every(Boolean);
   }
   if (!install()) document.addEventListener('DOMContentLoaded', install);
-  window.AsFiled = { load, entry, patchStock, blockHtml, renderBlock, _S: S };
+  window.AsFiled = { load, entry, patchStock, blockHtml, renderBlock, renderCells, secMark, _S: S };   // z240: renderCells / secMark for tests/run.js
 })();

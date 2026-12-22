@@ -1252,6 +1252,16 @@ async function renderCompanyHealthScore(s, wd) {
           }).join('')}
         </ol>
       </div>` : ''}
+      ${(() => {                                                      // z240 SR-F2: each input and the file it came from
+        const src = health.inputs || {};
+        const NAME = { freeCashFlow: 'free cash flow', operatingCashFlow: 'operating cash flow', capex: 'capex', revenue: 'revenue',
+                       netIncome: 'net income', eps: 'EPS', cash: 'cash', totalDebt: 'debt', totalEquity: 'equity', dividendYield: 'dividend yield',
+                       debtToEquity: 'debt / equity', netMargin: 'net margin', volatility: '1-year volatility', drawdown: '52-week drawdown', momentum: '3-month return' };
+        const by = {};
+        for (const [k, v] of Object.entries(src)) (by[v] = by[v] || []).push(NAME[k] || k);
+        const parts = Object.entries(by).map(([v, ks]) => `${ks.join(', ')}: ${v}`);
+        return `<div style="margin-top:12px;font-family:var(--mono);font-size:9px;color:var(--ink-faint);line-height:1.6">Inputs · ${parts.length ? escapeHtml(parts.join(' · ')) + ' · everything else: the Stock Book (Yahoo)' : 'the Stock Book (Yahoo) - the SEC and market-statistics files had not loaded'}</div>`;
+      })()}
     </div>
   `;
 }

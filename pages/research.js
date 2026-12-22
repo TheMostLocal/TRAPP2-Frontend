@@ -63,6 +63,7 @@ function renderResearchTab() {
     body.innerHTML = head + renderResearchGrades(data);
     wireResearchGrades();
   }
+  ['research-cat', 'research-metric', 'research-grades'].forEach(id => wireListPager(body, id, renderResearchTab));   // z240 SR-F11
   // View toggle handler
   body.querySelectorAll('[data-rview]').forEach(b => b.addEventListener('click', () => {
     RESEARCH_STATE.view = b.dataset.rview;
@@ -123,7 +124,8 @@ function renderResearchScreener(data) {
       .sort((a, b) => b.score - a.score);
 
     const catCols = picked.map(c => `<th style="text-align:right" title="${escapeHtml(c)} percentile (0-100)">${escapeHtml(c)}</th>`).join('');
-    const catRows = ranked.map((x, i) => {
+    const _pc = listPage('research-cat', picked.join(',') + '|' + minCov, ranked);      // z240 SR-F11: ~50 rows at a time
+    const catRows = _pc.shown.map((x, i) => {
       const t = x.t;
       const blendGrade = researchGradeLetter(x.score);
       const perCatCells = picked.map(c => {
@@ -155,6 +157,7 @@ function renderResearchScreener(data) {
           <tbody>${catRows || `<tr><td colspan="${6 + picked.length}" style="padding:20px;text-align:center;color:var(--ink-faint)">No tickers have data in the selected categor${picked.length > 1 ? 'ies' : 'y'}.</td></tr>`}</tbody>
         </table>
         </div>
+        ${listPagerHtml(_pc)}
       </div>`;
   }
 
@@ -270,7 +273,8 @@ function renderResearchScreener(data) {
       return pb - pa;
     });
   }
-  const shown = results;
+  const _pm = listPage('research-metric', JSON.stringify(RESEARCH_STATE.filters) + '|' + (RESEARCH_STATE.minCoverage || 0), results);   // z240 SR-F11
+  const shown = _pm.shown;
 
   // ---- Filter-row UI (one row per selected metric) ----
   const filterRowsHtml = RESEARCH_STATE.filters.map((f, i) => {
@@ -350,6 +354,7 @@ function renderResearchScreener(data) {
         <tbody>${rowsHtml || `<tr><td colspan="${6 + selectedMetrics.length}" style="padding:20px;text-align:center;color:var(--ink-faint)">No tickers have data for the selected metric(s). Pick P/E, Market Cap, or Dividend Yield — those are populated from the basic feed.</td></tr>`}</tbody>
       </table>
       </div>
+      ${listPagerHtml(_pm)}
     </div>`;
 }
 
@@ -421,7 +426,8 @@ function renderResearchGrades(data) {
   all.sort((a, b) => sortScore(b) - sortScore(a));
   const hiddenCount = allUnfiltered.length - all.length;
 
-  const rowsHtml = all.map((t, i) => {
+  const _pgr = listPage('research-grades', minCov + '|' + (RESEARCH_STATE.gradeSort || ''), all);   // z240 SR-F11: ~50 rows at a time
+  const rowsHtml = _pgr.shown.map((t, i) => {
     const hg = (typeof getHumanGrade === 'function') ? getHumanGrade(t.ticker) : null;
     // Verify cell: human grade takes precedence; else backend agreement; else —.
     let verifyCell;
@@ -523,6 +529,7 @@ function renderResearchGrades(data) {
         </tr></thead>
         <tbody>${rowsHtml}</tbody>
       </table>
+      ${listPagerHtml(_pgr)}
     </div>
     ${nonEqHtml}`;
 }
