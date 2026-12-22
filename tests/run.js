@@ -195,6 +195,20 @@ test('F11 long lists draw about 50 rows at a time - the Stock Book\'s 2,484 rows
   assert.ok(rs.includes('_pc.shown.map(') && rs.includes('const shown = _pm.shown;') && rs.includes('_pgr.shown.map('), 'the three Research lists page too');
 });
 
+// ------------------------------------------------------------------------------------------------ SR-F7 ---
+test('F7 index levels and FX rates are never converted (z123) - ^HSI stays 22,006.64, not 2,835.26, on every path', () => {
+  const { normalizeRowToUSD, _vTapeToUSD } = load(['_isCnIndexCode', 'rowUnitKind', 'normalizeRowToUSD', '_vTapeToUSD']);
+  for (const [t, px, ccy] of [['^HSI', 22006.64, 'HKD'], ['^BVSP', 167388.4, 'BRL'], ['^AXJO', 8896.6, 'AUD'], ['^FTSE', 10684.8, 'GBP'],
+                              ['^FCHI', 8154.31, 'EUR'], ['000001.SS', 3634.2, 'CNY'], ['JPY=X', 157.99, 'JPY'], ['EURCAD=X', 1.589, 'CAD']]) {
+    const n = normalizeRowToUSD({ ticker: t, price: px, currency: ccy });
+    assert.strictEqual(n.price, px, t); assert.strictEqual(n.converted, true, t);
+    const v = _vTapeToUSD(t, px, ccy);                                       // the intraday tape's path
+    assert.strictEqual(v.price, px, t + ' (tape)');
+  }
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(/const _unit = rowUnitKind\(row\);\s*\n\s*if \(_unit !== 'money'\)/.test(src.replace(/\r\n/g, '\n')), 'the rule sits at the top of the one converter');
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 const only = process.argv[2];
 let ok = 0, fail = 0;

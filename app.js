@@ -1106,6 +1106,12 @@ function _fxRateToUSD(currency) {
 // if no FX rate was available (values returned unchanged so we never fabricate).
 function normalizeRowToUSD(row) {
   if (!row || !row.ticker) return { price: row?.price, marketCap: row?.marketCap, converted: false };
+  // z240 SR-F7 (site review addendum 69): z123 for EVERY caller - an index level (^HSI, ^BVSP, DX-Y.NYB, 000001.SS) or an
+  // FX rate (=X) is never converted, whatever its `currency` says. The intraday tape converted them (_vTapeToUSD ->
+  // here): the Stock Book showed the Hang Seng at 2,835.26 (22,006.64 HKD / 7.76) and Ibovespa at 29,069. Returned as
+  // is, flagged converted so the tape's "never show an unconverted foreign quote" guard lets the level through.
+  const _unit = rowUnitKind(row);
+  if (_unit !== 'money') return { price: row.price, marketCap: row.marketCap, converted: true, currency: row.currency || 'USD', rate: 1, priceRate: 1, unit: _unit };
   // Prefer the sheet's explicit currency field; fall back to suffix mapping.
   let currency = (row.currency && row.currency !== 'USD') ? row.currency : _tickerLocalCurrency(row.ticker);
   // US cents (commodity futures like corn/coffee, currency 'USX') = 1/100 USD.
