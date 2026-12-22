@@ -16,6 +16,8 @@
    data/derived/credit_context.json (pipeline/credit_context.py, written by Today's Trends): is a credit-stress episode
    on (the spread 1.00 pt (HY) / 0.50 pt (Baa) above its 6-month low), what the S&P 500 did after every past one against
    every day, and the banks + Fed beside it. Context, not a driver: the bot doesn't read it.
+   z248: the Fed's side by the books (fast cuts, a bull-steepening un-inversion, emergency lending; out of room as context)
+   and the evidence - each sign, and banks + Fed together, against every NBER recession since 1955 / 1990.
    ========================================================================== */
 (function () {
   'use strict';
@@ -115,17 +117,40 @@
     }
     const item = (lab, val, sub) => `<div style="min-width:130px;flex:1"><div style="font-family:var(--mono);font-size:8.5px;letter-spacing:.08em;color:var(--ink-faint)">${lab}</div><div style="font-family:var(--mono);font-size:11px;color:var(--ink)">${val}</div>${sub ? `<div style="font-family:var(--mono);font-size:8.5px;color:var(--ink-faint)">${sub}</div>` : ''}</div>`;
     const pil = p => (p && p.score != null ? `${Math.round(p.score)}/100${p.elevated ? ' · elevated' : ''}` : '—');
-    const ff = bf.fedFunds || {};
+    // z248: the Fed's side by the books (fast cuts, a bull-steepening un-inversion, emergency lending; out of room =
+    // context) and the evidence for banks, the Fed and both together against every NBER recession
+    const fed = doc.fed || {}, sg = fed.signs || {}, tg = doc.together || {};
+    const yn = o => (o == null ? '<span style="color:var(--ink-faint)">not read</span>' : o ? '<b style="color:var(--neg)">yes</b>' : 'no');
+    const pt = x => (x == null || !isFinite(x) ? '—' : `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2)} pt`);
+    const fc = sg.fastCuts || {}, bu = sg.bullUninversion || {}, el = sg.emergencyLending || {}, oor = sg.outOfRoom || {};
+    const signRow = (lab, on, detail) => `<tr><td style="text-align:left">${lab}</td><td>${yn(on)}</td><td style="text-align:left;color:var(--ink-dim)">${detail}</td></tr>`;
+    const fedRows = signRow('Fast cuts', fc.on, fc.fedFunds != null ? `fed funds ${num(fc.fedFunds, 2)}% (${esc(mon((fc.month || '') + '-01'))}), ${pt(fc.chg6m)} in 6 months · on at −1.00 pt` : esc(fc.rule || ''))
+      + signRow('Bull-steepening un-inversion', bu.on, bu.curve != null ? `10y − 3m ${bu.curve >= 0 ? '+' : '−'}${Math.abs(bu.curve).toFixed(2)} (${esc(day(bu.date))}) · ${bu.invertedWithin12m ? `inverted as late as ${esc(day(bu.lastInverted))}` : 'not inverted in the last year'} · 3-month bill ${pt(bu.billChg3m)} in 3 months` : esc(bu.rule || ''))
+      + signRow('Emergency lending', el.on, el.valueM != null ? `discount-window primary credit $${(el.valueM / 1000).toFixed(1)}B (${esc(day(el.date))}) · on at $25B` : 'discount-window primary credit - arrives with the next early-warning fetch')
+      + signRow('Out of room <span style="color:var(--ink-faint)">(context)</span>', oor.on, oor.fedFunds != null ? `room to cut ${num(oor.roomToCutPts, 2)} pts · near zero (0.50% or less) is shown, not counted` : '');
+    const verdict = tg.both ? '<b style="color:var(--neg)">Banks and the Fed are weakening together - entry 11\'s signal.</b>'
+      : tg.banksWeak ? 'Banks are tightening; the Fed shows no weakness: context.'
+      : tg.fedWeak ? 'The Fed shows weakness; banks aren\'t tightening: context.'
+      : (tg.banksWeak === false && tg.fedWeak === false) ? 'Neither banks nor the Fed show weakness: the credit move stays context.'
+      : 'Banks or the Fed: not read yet.';
+    const ev = (doc.evidence && doc.evidence.rows) || [];
+    const evRow = r => `<tr><td style="text-align:left">${esc(r.label)}</td><td>${esc(String(r.from || '').slice(0, 4))}</td><td>${r.on}</td><td>${sh(r.recessionSoon)}</td><td>${sh(r.base)}</td><td title="${esc((r.byRecession || []).map(x => `${x.peak}: ${x.leadMonths == null ? 'missed' : x.leadMonths >= 0 ? x.leadMonths + ' months before' : -x.leadMonths + ' months after the start'}`).join(' · '))}">${r.flagged} of ${r.recessions}</td><td>${r.falseAlarms} of ${r.episodes}</td></tr>`;
+    const evTable = ev.length ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:10px 0 4px">THE EVIDENCE - each sign against every NBER recession (data as published then)</div>
+      <div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:560px"><thead><tr><th style="text-align:left">Sign</th><th>Since</th><th>Months on</th><th>Recession on or within a year</th><th>Every month</th><th>Recessions flagged</th><th>False alarms</th></tr></thead>
+      <tbody>${ev.filter(r => ['fed', 'bank', 'both', 'zlb'].indexOf(r.key) >= 0).map(evRow).join('')}</tbody></table></div>
+      <div style="font-family:var(--mono);font-size:8.5px;color:var(--ink-faint);line-height:1.6;margin-top:3px">Flagged = on from 12 months before a recession's start to 3 months after (hover for how early). A false alarm = an episode with no recession under way or within a year. ${esc((doc.evidence && doc.evidence.rule) || '')}</div>` : '';
     const banks = `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:12px 0 4px">BANKS + FED BESIDE IT (STATUS §1r entry 11: the signal is the two weakening together)</div>
       <div style="display:flex;flex-wrap:wrap;gap:8px 14px">
+        ${item('LOAN OFFICERS TIGHTENING', bf.sloos ? `net ${num(bf.sloos.value, 1)}%` + (bf.sloosSmall ? ` · small firms ${num(bf.sloosSmall.value, 1)}%` : '') : '—', bf.sloos ? `${esc(mon(bf.sloos.date))} survey · business loans · weak at 20%+` : '')}
         ${item('LENDERS PILLAR', pil(bf.lenders), 'early-warning engine · 75+ = elevated')}
         ${item('LOSS DATA PILLAR', pil(bf.loss), 'delinquencies, charge-offs')}
-        ${item('LOAN OFFICERS TIGHTENING', bf.sloos ? `net ${num(bf.sloos.value, 1)}%` + (bf.sloosSmall ? ` · small firms ${num(bf.sloosSmall.value, 1)}%` : '') : '—', bf.sloos ? `${esc(mon(bf.sloos.date))} survey · business loans` : '')}
         ${item('DELINQUENCIES', bf.delinquencies ? `${num(bf.delinquencies.value, 2)}%` : '—', bf.delinquencies ? `all bank loans · ${esc(mon(bf.delinquencies.date))}` : '')}
-        ${item('FED FUNDS', ff.value != null ? `${num(ff.value, 2)}%` : '—', ff.value != null ? `${esc(mon(ff.date))} · ${ff.chg12m == null ? '—' : (ff.chg12m >= 0 ? '+' : '−') + Math.abs(ff.chg12m).toFixed(2)} pt in 12 months` : '')}
-        ${item('CURVE 10Y − 3M', bf.curve ? `${bf.curve.value >= 0 ? '+' : '−'}${Math.abs(bf.curve.value).toFixed(2)} pts` : '—', bf.curve ? esc(day(bf.curve.date)) : '')}
       </div>
-      <div style="font-family:var(--mono);font-size:10px;color:${bf.banksWeak ? 'var(--neg)' : 'var(--ink-dim)'};margin-top:6px">${bf.banksWeak == null ? 'Banks: no reading yet.' : bf.banksWeak ? (on ? 'Banks are elevated too - credit and lenders together: watch it with the Fed.' : 'Banks are elevated, credit spreads are not in an episode.') : (on ? 'Banks are not elevated: the credit move stays context.' : 'Banks are not elevated.')} The Fed's side is shown, not scored.</div>`;
+      <div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:10px 0 4px">THE FED - WEAK WHEN PUSHED INTO CRISIS MODE (any of the first three)</div>
+      <div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:520px"><tbody>${fedRows}</tbody></table></div>
+      <div style="font-family:var(--mono);font-size:10px;color:${tg.both ? 'var(--neg)' : 'var(--ink-dim)'};margin-top:6px">${verdict}</div>
+      ${evTable}
+      ${(fed.sources || []).length ? `<details style="margin-top:6px"><summary style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);cursor:pointer">Why these signs (the books and the professionals)</summary><ul style="font-size:10.5px;color:var(--ink-dim);line-height:1.5;margin:6px 0 0 16px;padding:0">${fed.sources.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}`;
     const eps = [].concat((hy.recentEpisodes || []).map(e => ['High yield', e]), ((baa && baa.recentEpisodes) || []).slice(-6).map(e => ['Baa', e]));
     const after = e => { const r = ((fol && fol.rows) || []).find(x => x.start === e.start); return r && r.after && r.after['12m'] != null ? sp(r.after['12m']) : '—'; };   // the S&P from a Baa episode that started the same day
     const epTable = eps.length ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:12px 0 4px">RECENT EPISODES</div>
@@ -239,5 +264,5 @@
       changeFmt: isSpread ? ((v, b) => `${v >= b ? '+' : '−'}${Math.abs(Math.round(v - b))} bp`) : isTR ? null : ((v, b) => `${v >= b ? '+' : '−'}${Math.abs(v - b).toFixed(2)} pp`),
       fmt: v => (isSpread ? Math.round(v) + ' bp' : isTR ? v.toFixed(1) : v.toFixed(2) + '%'), axisFmt: v => (isSpread ? Math.round(v) + '' : isTR ? Math.round(v) + '' : v.toFixed(1) + '%') });
   }
-  window.CreditTab = { render, load, _read: read, _back: back, _pctile: pctile, _regimeOf: regimeOf, _contextHtml: contextHtml, version: 'z247' };
+  window.CreditTab = { render, load, _read: read, _back: back, _pctile: pctile, _regimeOf: regimeOf, _contextHtml: contextHtml, version: 'z248' };
 })();
