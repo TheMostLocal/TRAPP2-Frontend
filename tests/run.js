@@ -117,9 +117,9 @@ test('F1 growth is read as a fraction once - MSFT +18.8% (the book holds 0.188),
   assert.strictEqual(_bookFraction({ 'revenue growth': '18.8%' }, ['revenuegrowth'], ['growth', 'revenue growth']), 0.188);   // a sheet's own header
   assert.strictEqual(_bookFraction({ revenuegrowth: '', earningsgrowth: '0.3' }, ['revenuegrowth'], ['growth', 'revenue growth']), null);   // never earnings growth
   const g = evaluateGrowth({ revenueGrowth: 0.188, epsGrowth: 0.323 });
-  assert.ok(/Revenue \+18\.8% YoY \(strong\)/.test(g.reason), g.reason);
+  assert.ok(/Revenue \+18\.8% YoY \(strong; latest quarter vs a year earlier, Yahoo\)/.test(g.reason), g.reason);   // z252: + its period
   const q = evaluateGrowth({ revenueGrowth: 0.101 });                                   // QLYS
-  assert.ok(/Revenue \+10\.1% YoY \(strong\)/.test(q.reason), q.reason);
+  assert.ok(/Revenue \+10\.1% YoY \(strong; /.test(q.reason), q.reason);
   const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
   assert.ok(!/sheetGrowth \? sheetGrowth \/ 100/.test(src), 'the second division is gone');
 });
@@ -837,7 +837,29 @@ test('Z251 official FX - the newer dated rate wins (TRAPP2-1 rates.json vs the E
   // the Market Wrap report says which rates convert
   const w = src('wrap.js');
   assert.ok(w.includes("add('app.fx', 'watch', 'App',") && w.includes("const VER = 'z251';"));
-  assert.ok(src('index.html').includes('app.js?v=20260615z251') && src('index.html').includes("var want = '20260615z251'"));
+  const b = /var APP_JS_BUILD = '(\d+z\d+)'/.exec(src('app.js'))[1];       // the guard, whatever the build: app.js = index.html
+  assert.ok(src('index.html').includes(`app.js?v=${b}`) && src('index.html').includes(`var want = '${b}'`), b);
+});
+
+test('Z252 health score growth (SR-F1) - the SEC TTM against the TTM a year earlier when the SEC revenue is trusted; every figure says its period', () => {
+  const asf = { MSFT: { end: '2026-09-30', t: { rev: 346445000000 }, b: {}, m: {}, use: { rev: 'sec' }, g: { rev: [0.1791, '2025-09-30', 293812000000] } },
+                QLYS: { end: '2026-09-30', t: { rev: 700e6 }, b: {}, m: {}, use: { rev: 'yahoo' }, g: { rev: [0.107, '2025-09-30', 632e6] } },
+                OLD:  { end: '2026-09-30', t: { rev: 1e9 }, b: {}, m: {}, use: { rev: 'sec' } } };
+  const { healthInputs, evaluateGrowth } = load(['healthInputs', 'evaluateGrowth'], {
+    pre: 'const window = { AsFiled: { entry: t => ASF[t] || null } }; const gradeFromScore = () => ({ label: "B" });',
+    globals: { ASF: asf } });
+  const m = healthInputs({ ticker: 'MSFT', currency: 'USD', revenueGrowth: 0.188 });     // 0.188 = Yahoo's latest quarter
+  assert.strictEqual(m.revenueGrowth, 0.1791);
+  assert.strictEqual(m._inputSrc.revenueGrowth, 'SEC as filed, TTM to 2026-09-30 vs TTM to 2025-09-30');
+  assert.ok(evaluateGrowth(m).reason.startsWith('Revenue +17.9% YoY (strong; TTM to 2026-09-30 vs a year earlier, SEC)'), evaluateGrowth(m).reason);
+  // the SEC revenue not trusted (use != 'sec'), or no year-earlier TTM: the books' figure stays and says it is Yahoo's quarter
+  const q = healthInputs({ ticker: 'QLYS', currency: 'USD', revenueGrowth: 0.107 });
+  assert.strictEqual(q.revenueGrowth, 0.107); assert.ok(!q._inputSrc.revenueGrowth);
+  assert.ok(evaluateGrowth(q).reason.includes('(strong; latest quarter vs a year earlier, Yahoo)'));
+  assert.strictEqual(healthInputs({ ticker: 'OLD', currency: 'USD', revenueGrowth: 0.05 }).revenueGrowth, 0.05);
+  // a foreign listing never takes the USD file's figure
+  assert.strictEqual(healthInputs({ ticker: 'MSFT', currency: 'EUR', revenueGrowth: 0.2 }).revenueGrowth, 0.2);
+  assert.ok(/YoY \(\$\{s\._revGrowthPer \|\| 'latest quarter, Yahoo'\}\)/.test(src('app.js')), 'the reasoning chain\'s trajectory says its period too');
 });
 
 const only = process.argv[2];
