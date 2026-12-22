@@ -341,6 +341,148 @@ test('Z245 What comes next - the card reads the pipeline\'s own files (contract 
   assert.ok(src('index.html').includes('whatnext.js?v=20260615z245'));
 });
 
+// ------------------------------------------------------------------------------------------------ z246 ---
+const plain = x => JSON.parse(JSON.stringify(x));                     // values made inside the VM sandbox
+function analystSandbox() {
+  const vm = require('vm');
+  const sb = { window: {}, console };
+  vm.createContext(sb);
+  vm.runInContext(src('analystcalls.js'), sb);
+  return sb.window.AnalystCalls;
+}
+const MU_LIST = () => fs.readFileSync(path.join(ROOT, 'tests/fixtures/analyst_calls_mu.txt'), 'utf8');   // his screenshot 2, 12-19
+const MU_BOFA = () => fs.readFileSync(path.join(ROOT, 'tests/fixtures/analyst_call_bofa_mu.txt'), 'utf8'); // his screenshot 1, 12-18
+
+test('Z246 analyst calls - his $MU list post gives 15 calls, one per bank, each with its move, target, prior, rating and day', () => {
+  const A = analystSandbox();
+  const r = A.parse(MU_LIST(), { postedAt: '2026-12-19' });           // a Saturday post: "this week" = Mon 12-14 .. Fri 12-18
+  assert.strictEqual(r.calls.length, 15);
+  assert.ok(r.dayWords);
+  const by = Object.fromEntries(r.calls.map(c => [c.firm, c]));
+  const row = c => [c.ticker, c.action, c.target, c.targetPrior, c.rating, c.date, c.direction];
+  assert.deepStrictEqual(row(by['Rosenblatt']), ['MU', 'raise', 2000, 1900, 'Buy', '2026-12-18', 'bullish']);
+  assert.deepStrictEqual(row(by['Susquehanna']), ['MU', 'affirm', 1750, 1750, 'Positive', '2026-12-18', 'bullish']);
+  assert.deepStrictEqual(plain(by['Susquehanna'].history), [{ action: 'cut', date: '2026-12-14', from: 2000, to: 1750 }]);
+  assert.deepStrictEqual(row(by['Lynx Equity']), ['MU', 'raise', 1575, 1325, null, '2026-12-17', 'bullish']);
+  assert.deepStrictEqual(row(by['Baird']), ['MU', 'maintain', 1520, 1520, 'Outperform', '2026-12-15', 'bullish']);
+  assert.deepStrictEqual(row(by['Freedom Capital']), ['MU', 'cut', 1250, 1600, 'Buy', '2026-12-18', 'bullish']);   // a cut, still a Buy
+  assert.deepStrictEqual(row(by['Bank of America']), ['MU', 'raise', 1100, 950, 'Buy', '2026-12-18', 'bullish']);
+  assert.deepStrictEqual(plain(by['Bank of America'].history), [{ action: 'cut', date: '2026-12-14', from: 1550, to: 950 }]);
+  assert.deepStrictEqual(row(by['UBS']), ['MU', 'maintain', 1100, 1100, 'Buy', '2026-12-17', 'bullish']);
+  assert.deepStrictEqual(row(by['J.P. Morgan']), ['MU', 'cut', 1075, 1540, 'Overweight', '2026-12-18', 'bullish']);
+  assert.strictEqual(by['BMO Capital Markets'].action, 'affirm');
+  assert.strictEqual(by['TD Cowen'].tier, null);
+  assert.strictEqual(by['J.P. Morgan'].tier, 'bulge bracket');
+  assert.strictEqual(by['Baird'].tier, 'middle market');
+});
+
+test('Z246 analyst calls - the BofA post alone is 1 call; both posts pasted together are still 15 (the BofA $1,100 raise merged)', () => {
+  const A = analystSandbox();
+  const one = A.parse(MU_BOFA(), { postedAt: '2026-12-18' });
+  assert.strictEqual(one.calls.length, 1);
+  const c = one.calls[0];
+  assert.deepStrictEqual([c.firm, c.ticker, c.action, c.target, c.date, c.direction], ['Bank of America', 'MU', 'raise', 1100, '2026-12-18', 'bullish']);
+  assert.ok(/AI-driven memory demand/.test(c.writeup), 'the write-up is kept with the call');
+  for (const posted of ['2026-12-18', '2026-12-19']) {                // the duplicate merges whichever day "Posted on" says
+    const both = A.parse(MU_BOFA() + '\n' + MU_LIST(), { postedAt: posted });
+    assert.strictEqual(both.calls.length, 15, posted);
+    const bofa = both.calls.filter(x => x.firmId === 'bank-of-america');
+    assert.strictEqual(bofa.length, 1);
+    assert.deepStrictEqual([bofa[0].date, bofa[0].target, bofa[0].targetPrior, bofa[0].mergedDuplicate], ['2026-12-18', 1100, 950, 1]);
+  }
+});
+
+test('Z246 analyst calls - nicknames map, look-alikes don\'t: "bofa", "Evercore ISI", "$MS" is a stock, "oil wells" is no bank, "$1,100 kept" is not $1.1M', () => {
+  const A = analystSandbox();
+  assert.strictEqual(A.firmByName('bofa').name, 'Bank of America');
+  assert.strictEqual(A.firmByName('Evercore ISI').name, 'Evercore');
+  assert.strictEqual(A.firmByName('RBC Capital Markets').name, 'RBC');
+  let r = A.parse('bofa raises $NVDA price target to $250 from $220, reiterates Buy', { postedAt: '2026-12-22' });
+  assert.deepStrictEqual(plain(r.calls).map(c => [c.firm, c.ticker, c.action, c.target, c.targetPrior, c.rating]), [['Bank of America', 'NVDA', 'raise', 250, 220, 'Buy']]);
+  r = A.parse('$MS trades higher after earnings; oil wells shut in Texas', { postedAt: '2026-12-22' });
+  assert.strictEqual(r.calls.length, 0);
+  r = A.parse('Morgan Stanley downgrades $TSLA to Underweight from Equal Weight, price target cut to $300', { postedAt: '2026-12-22' });
+  assert.deepStrictEqual(plain(r.calls).map(c => [c.firm, c.action, c.rating, c.ratingPrior, c.target, c.direction]), [['Morgan Stanley', 'downgrade', 'Underweight', 'Equal Weight', 300, 'bearish']]);
+  assert.strictEqual(A.toAppCall(r.calls[0], {}).note, 'downgrade + cut · PT $300 · Underweight (from Equal Weight)');
+  r = A.parse('Goldman upgrades $AMD to Buy; Barclays cuts $INTC PT to $20 · Wells Fargo cuts $QCOM to Underweight; target $18 (from $25)', { postedAt: '2026-12-22' });
+  assert.deepStrictEqual(plain(r.calls).map(c => [c.firm, c.ticker, c.action, c.target, c.targetPrior, c.rating, c.direction]),
+    [['Goldman Sachs', 'AMD', 'upgrade', null, null, 'Buy', 'bullish'], ['Barclays', 'INTC', 'cut', 20, null, null, 'bearish'], ['Wells Fargo', 'QCOM', 'downgrade', 18, 25, 'Underweight', 'bearish']]);
+  r = A.parse('Goldman Sachs initiates $AAPL at Neutral', { postedAt: '2026-12-22' });
+  assert.deepStrictEqual(plain(r.calls).map(c => [c.firm, c.action, c.rating, c.target, c.direction]), [['Goldman Sachs', 'initiate', 'Neutral', null, 'neutral']]);   // no target: still a call
+  r = A.parse('UBS $1,100 - Buy kept Thursday', { postedAt: '2026-12-19', ticker: 'MU' });
+  assert.strictEqual(r.calls[0].target, 1100);
+  r = A.parse('UBS reiterates Buy on $MU, price target $1,100', { postedAt: '2026-12-17' });
+  const later = A.parse('UBS reiterates Buy on $MU, price target $1,100', { postedAt: '2027-03-10' }).calls[0];
+  assert.ok(!A.sameCall(r.calls[0], later), 'the same target reiterated months later is a new call');
+  assert.ok(A.sameCall(r.calls[0], Object.assign({}, later, { date: '2026-12-19' })), '… two days apart it is the same call');
+  assert.strictEqual(A.weekdayDate('Monday', '2026-12-22'), '2026-12-21');   // a Tuesday paste: this week's Monday
+  assert.strictEqual(A.weekdayDate('Friday', '2026-12-22'), '2026-12-18');   // … and last Friday, never a future day
+  r = A.parse('Citi cuts price target to $90', { postedAt: '2026-12-22' });
+  assert.ok(r.warnings.length && r.calls[0].ticker === null, 'no ticker: a warning, the call is not added unticked');
+});
+
+test('Z246 firms - every firm on his 12-21 tier list (STATUS §1r entry 19) is there with its tier; research arms are aliases', () => {
+  const A = analystSandbox();
+  const his = {
+    'bulge bracket': ['JPMorgan', 'Goldman Sachs', 'Morgan Stanley', 'Bank of America', 'Citi'],
+    'elite boutique': ['Centerview Partners', 'Evercore', 'Lazard', 'Moelis & Company', 'PJT Partners', 'Perella Weinberg Partners', 'Qatalyst Partners'],
+    'global bank': ['Wells Fargo', 'RBC Capital Markets', 'BNP Paribas', 'HSBC', 'Mizuho', 'Mitsubishi UFJ', 'Nomura'],
+    'middle market': ['Jefferies', 'Houlihan Lokey', 'William Blair', 'Piper Sandler', 'Raymond James', 'Baird'],
+  };
+  let n = 0;
+  for (const [tier, names] of Object.entries(his)) for (const name of names) {
+    const f = A.firmByName(name);
+    assert.ok(f, name);
+    assert.strictEqual(f.tier, tier, name);
+    n++;
+  }
+  assert.strictEqual(n, 25);
+  assert.strictEqual(A.FIRMS.filter(f => f.tier).length, 25, 'tiers only for his 25 - the rest are untiered until he says');
+  const ids = A.FIRMS.map(f => f.id);
+  assert.strictEqual(new Set(ids).size, ids.length, 'one id per firm');
+  ids.forEach(id => assert.ok(/^[a-z0-9-]+$/.test(id), id));
+  const alias = new Map();
+  for (const f of A.FIRMS) for (const a of [f.name].concat(f.aliases)) {
+    const k = a.toLowerCase();
+    assert.ok(!alias.has(k) || alias.get(k) === f.id, `"${a}" names two firms`);
+    alias.set(k, f.id);
+  }
+  assert.strictEqual(A.firmByName('RBC Capital Markets').home, 'RY.TO');
+  for (const seen of ['Rosenblatt', 'Susquehanna', 'Lynx Equity', 'Cantor Fitzgerald', 'BMO Capital', 'Freedom Capital', 'TD Cowen', 'Wedbush', 'Melius Research', 'Needham', 'UBS', 'Deutsche Bank', 'Barclays', 'Bernstein', 'Evercore ISI'])
+    assert.ok(A.firmByName(seen), seen + ' (his screenshots + the call tracker)');
+});
+
+test('Z246 analyst calls - the app record, the backend rows (owner only, insert-only), the paste card, neutral calls not scored', async () => {
+  const A = analystSandbox();
+  const c = A.parse(MU_LIST(), { postedAt: '2026-12-19' }).calls.find(x => x.firmId === 'bank-of-america');
+  const a = A.toAppCall(c, { author: '@therotationwire', postedAt: '2026-12-19' });
+  assert.deepStrictEqual([a.source, a.firmId, a.ticker, a.direction, a.date, a.target, a.targetPrior, a.rating, a.sourceAuthor],
+    ['Bank of America', 'bank-of-america', 'MU', 'bullish', '2026-12-18', 1100, 950, 'Buy', '@therotationwire']);
+  assert.strictEqual(a.note, 'raise · PT $1100 (from $950) · Buy');
+  let posts = [];
+  const fakeFetch = async (url, init) => { posts.push([url.replace(/^.*\/rest\/v1\//, ''), JSON.parse(init.body), init.headers.Prefer]); return { ok: true }; };
+  let r = await A.pushToBackend([a], { url: 'https://x.supabase.co', signedIn: false, fetch: fakeFetch, headers: {} });
+  assert.strictEqual(r.sent, 0); assert.strictEqual(posts.length, 0);                 // a visitor: nothing sent
+  r = await A.pushToBackend([a], { url: 'https://x.supabase.co', signedIn: true, fetch: fakeFetch, headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' } });
+  assert.strictEqual(r.sent, 1);
+  assert.deepStrictEqual(posts.map(p => p[0]), ['firms?on_conflict=id', 'analyst_calls?on_conflict=id']);
+  assert.strictEqual(posts[1][1][0].id, 'bank-of-america|MU|2026-12-18|1100|raise');
+  assert.strictEqual(posts[1][1][0].firm_id, 'bank-of-america');
+  assert.deepStrictEqual(posts[1][1][0].history, [{ action: 'cut', date: '2026-12-14', from: 1550, to: 950 }]);
+  assert.ok(/ignore-duplicates/.test(posts[1][2]), 'insert-only: a call already there is left as it is');
+  const page = src('pages/probability.js');
+  assert.ok(page.includes('_analystPasteCard(today)') && page.includes('_wireAnalystPaste(host)'));
+  assert.ok(src('index.html').includes('analystcalls.js?v=20260615z246'));
+  const { scoreCall } = load(['scoreCall'], { globals: { _callPriceAt: (t, d) => (String(d).slice(0, 10) === '2026-12-18' ? 100 : 110) } });
+  const { callsBySource } = load(['callsBySource'], { globals: { window: { AnalystCalls: A }, callsScorecard: list => ({ n: list.length, pending: 0, winRate: null }) } });
+  const board = callsBySource([{ source: 'Evercore ISI' }, { source: 'Evercore' }, { source: 'Me' }], '1M');
+  assert.deepStrictEqual(board.map(x => [x.source, x.n]).sort(), [['Evercore', 2], ['Me', 1]]);
+  const n = scoreCall({ ticker: 'AAPL', date: '2026-12-18', direction: 'neutral', priceAtCall: 100 });
+  assert.strictEqual(n.retPct, null); assert.strictEqual(n.win, null); assert.strictEqual(n.rawPct, 10);
+  const b = scoreCall({ ticker: 'AAPL', date: '2026-12-18', direction: 'bullish', priceAtCall: 100 });
+  assert.strictEqual(b.win, true);
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 // ------------------------------------------------------------------------------------------------ z244 ---
 test('Z244 only the owner\'s device writes analytics_kv - a visitor\'s app (public anon key) pushed a restored, shorter NVDA thesis', async () => {

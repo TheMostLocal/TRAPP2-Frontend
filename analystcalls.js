@@ -1,0 +1,391 @@
+// ============================================================
+//  >>> DESTINATION: TheMostLocal/TRAPP2-Frontend
+//  >>> FILE PATH:   analystcalls.js      (index.html loads it before pages/probability.js is used)
+//
+//  z246 - ANALYST CALLS: the firm list and the PASTE IMPORT (TRAPP2-FIRM STATUS §1r entries 1, 2, 5 and 19; build
+//  order #3 then #1). Collin 12-19: "Make this work for analyst calls and try to pull the bank name, note Bank of America
+//  sometimes goes by bofa" · "a price target that can be optional" · "there were 15 different calls on that image. There
+//  should be 15 new calls after I paste that in. Please review duplicates" · 12-21: "Can we make sure all of these are
+//  included" (his tier list).
+//    FIRMS          one record per firm: canonical name, his tier (bulge bracket / elite boutique / global bank / middle
+//                   market - only for the firms on his 12-21 list), kind, home country, ticker, and the nicknames and
+//                   research-arm names as aliases (BofA -> Bank of America, Evercore ISI -> Evercore, RBC Capital
+//                   Markets -> RBC). The backend's public.firms is seeded from this list (TRAPP2-ANALYTICS
+//                   supabase/analyst_records.sql); a firm the import meets that isn't here can still be added by hand.
+//    parse(text, { postedAt })  ->  one call per firm per line - a list post gives one call per bank. Per call: the firm,
+//                   the ticker ($MU), the action (raise / cut / maintain / affirm / reiterate / upgrade / downgrade /
+//                   initiate), the target (optional) and the prior target, the rating and whether it changed, the
+//                   date (weekday words - "cut Monday" - are dated inside the week of the post date, which the paste
+//                   box asks for), the earlier moves in the same line as history ("raised Friday from $950 after
+//                   cutting Monday from $1,550"), the analyst's name when the text gives one, the write-up around the
+//                   calls (kept with them, for later company clues - nothing reaches company data unreviewed).
+//                   The call is the latest day's strongest move (a rating change > a start of coverage > a target
+//                   move > a rating kept); same-day moves are the same call ("raises to $250 from $220, reiterates
+//                   Buy" is the raise; "cuts $INTC to Underweight" is a downgrade).
+//                   Duplicates (sameCall): the same firm, ticker and target within a week - the BofA post on the day
+//                   and the weekly list's "raised Friday" are one call; the same target reiterated months later is a
+//                   new one. Duplicates inside one paste merge; the paste box also checks the calls already logged.
+//    pushToBackend  the owner's device only (signed in): unknown firms + the calls -> Supabase firms / analyst_calls,
+//                   insert-only (a call already there is ignored - keep-forever).
+// ============================================================
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || window.AnalystCalls) return;
+  const VER = 'z246';
+
+  // tier: only for the firms on Collin's 12-21 list (his words, not checked facts); null = not on his list
+  const T = { BB: 'bulge bracket', EB: 'elite boutique', GB: 'global bank', MM: 'middle market' };
+  // home = the home-market listing beside the US one (STATUS §1r entry 19: label by home country)
+  const F = (id, name, tier, kind, country, ticker, aliases, home) => ({ id, name, tier: tier || null, kind, country, ticker: ticker || null, aliases: aliases || [], home: home || null });
+  const FIRMS = [
+    // his list (12-21) - bulge bracket
+    F('jpmorgan', 'J.P. Morgan', T.BB, 'bank', 'US', 'JPM', ['JPMorgan', 'JP Morgan', 'J.P.Morgan', 'JPMorgan Chase', 'JPM', 'J.P. Morgan Securities']),
+    F('goldman-sachs', 'Goldman Sachs', T.BB, 'bank', 'US', 'GS', ['Goldman', 'GS', 'Goldman Sachs & Co']),
+    F('morgan-stanley', 'Morgan Stanley', T.BB, 'bank', 'US', 'MS', ['MS', 'Morgan Stanley & Co']),
+    F('bank-of-america', 'Bank of America', T.BB, 'bank', 'US', 'BAC', ['BofA', 'BOFA', 'BoA', 'BAML', 'BofA Securities', 'BofA Global Research', 'Bank of America Securities', 'Merrill Lynch', 'BofA Merrill Lynch', 'Bank of America Merrill Lynch']),
+    F('citi', 'Citi', T.BB, 'bank', 'US', 'C', ['Citigroup', 'Citibank', 'Citi Research']),
+    // elite boutique
+    F('centerview', 'Centerview Partners', T.EB, 'advisory', 'US', null, ['Centerview']),
+    F('evercore', 'Evercore', T.EB, 'advisory', 'US', 'EVR', ['Evercore ISI', 'Evercore Partners', 'ISI']),
+    F('lazard', 'Lazard', T.EB, 'advisory', 'US', 'LAZ', ['Lazard Freres', 'Lazard Frères']),
+    F('moelis', 'Moelis & Company', T.EB, 'advisory', 'US', 'MC', ['Moelis', 'Moelis & Co']),
+    F('pjt', 'PJT Partners', T.EB, 'advisory', 'US', 'PJT', ['PJT']),
+    F('perella-weinberg', 'Perella Weinberg Partners', T.EB, 'advisory', 'US', 'PWP', ['Perella Weinberg', 'Perella']),
+    F('qatalyst', 'Qatalyst Partners', T.EB, 'advisory', 'US', null, ['Qatalyst']),
+    // global commercial and investment banks
+    F('wells-fargo', 'Wells Fargo', T.GB, 'bank', 'US', 'WFC', ['Wells', 'Wells Fargo Securities', 'WFS']),
+    F('rbc', 'RBC', T.GB, 'bank', 'CA', 'RY', ['RBC Capital Markets', 'RBC Capital', 'Royal Bank of Canada'], 'RY.TO'),
+    F('bnp-paribas', 'BNP Paribas', T.GB, 'bank', 'FR', 'BNPQY', ['BNP', 'BNP Paribas Exane', 'Exane BNP Paribas', 'Exane'], 'BNP.PA'),
+    F('hsbc', 'HSBC', T.GB, 'bank', 'GB', 'HSBC', ['HSBC Global Research', 'HSBC Securities'], 'HSBA.L'),
+    F('mizuho', 'Mizuho', T.GB, 'bank', 'JP', 'MFG', ['Mizuho Securities', 'Mizuho Financial'], '8411.T'),
+    F('mufg', 'MUFG', T.GB, 'bank', 'JP', 'MUFG', ['Mitsubishi UFJ', 'MUFG Securities', 'Mitsubishi UFJ Financial'], '8306.T'),
+    F('nomura', 'Nomura', T.GB, 'bank', 'JP', 'NMR', ['Nomura Securities', 'Nomura Instinet', 'Instinet'], '8604.T'),
+    // middle market
+    F('jefferies', 'Jefferies', T.MM, 'bank', 'US', 'JEF', ['Jefferies Group', 'Jefferies LLC']),
+    F('houlihan-lokey', 'Houlihan Lokey', T.MM, 'advisory', 'US', 'HLI', ['Houlihan']),
+    F('william-blair', 'William Blair', T.MM, 'bank', 'US', null, ['Wm Blair', 'Blair']),
+    F('piper-sandler', 'Piper Sandler', T.MM, 'bank', 'US', 'PIPR', ['Piper', 'Piper Jaffray']),
+    F('raymond-james', 'Raymond James', T.MM, 'bank', 'US', 'RJF', ['RayJay', 'Raymond James Financial']),
+    F('baird', 'Baird', T.MM, 'bank', 'US', null, ['Robert W. Baird', 'RW Baird', 'R.W. Baird']),
+    // the call tracker's firms and his $MU screenshots (not on the tier list - no tier)
+    F('ubs', 'UBS', null, 'bank', 'CH', 'UBS', ['UBS Securities', 'UBS Global Research']),
+    F('barclays', 'Barclays', null, 'bank', 'GB', 'BCS', ['Barclays Capital']),
+    F('deutsche-bank', 'Deutsche Bank', null, 'bank', 'DE', 'DB', ['Deutsche', 'DB Research', 'DBK']),
+    F('wedbush', 'Wedbush', null, 'research', 'US', null, ['Wedbush Securities']),
+    F('bernstein', 'Bernstein', null, 'research', 'US', null, ['Sanford C. Bernstein', 'AllianceBernstein', 'Bernstein Research', 'Societe Generale Bernstein']),
+    F('rosenblatt', 'Rosenblatt', null, 'research', 'US', null, ['Rosenblatt Securities']),
+    F('susquehanna', 'Susquehanna', null, 'research', 'US', null, ['SIG', 'Susquehanna Financial', 'Susquehanna International']),
+    F('lynx-equity', 'Lynx Equity', null, 'research', 'CA', null, ['Lynx Equity Strategies', 'Lynx']),
+    F('cantor-fitzgerald', 'Cantor Fitzgerald', null, 'bank', 'US', null, ['Cantor']),
+    F('bmo', 'BMO Capital Markets', null, 'bank', 'CA', 'BMO', ['BMO Capital', 'BMO', 'Bank of Montreal']),
+    F('freedom-capital', 'Freedom Capital', null, 'research', 'US', null, ['Freedom Capital Markets', 'Freedom Broker']),
+    F('td-cowen', 'TD Cowen', null, 'bank', 'US', null, ['Cowen', 'TD Securities', 'Cowen and Company']),
+    F('melius', 'Melius Research', null, 'research', 'US', null, ['Melius']),
+    F('needham', 'Needham', null, 'research', 'US', null, ['Needham & Company', 'Needham & Co']),
+    // other frequent research houses
+    F('keybanc', 'KeyBanc Capital Markets', null, 'bank', 'US', 'KEY', ['KeyBanc', 'Key Banc', 'KeyBank']),
+    F('oppenheimer', 'Oppenheimer', null, 'bank', 'US', 'OPY', ['Oppenheimer & Co']),
+    F('stifel', 'Stifel', null, 'bank', 'US', 'SF', ['Stifel Nicolaus', 'Stifel Financial']),
+    F('truist', 'Truist Securities', null, 'bank', 'US', 'TFC', ['Truist']),
+    F('loop-capital', 'Loop Capital', null, 'research', 'US', null, ['Loop Capital Markets', 'Loop']),
+    F('guggenheim', 'Guggenheim', null, 'bank', 'US', null, ['Guggenheim Securities']),
+    F('macquarie', 'Macquarie', null, 'bank', 'AU', null, ['Macquarie Capital', 'Macquarie Research']),
+    F('morningstar', 'Morningstar', null, 'research', 'US', 'MORN', []),
+    F('argus', 'Argus Research', null, 'research', 'US', null, ['Argus']),
+    F('daiwa', 'Daiwa', null, 'bank', 'JP', null, ['Daiwa Securities', 'Daiwa Capital Markets']),
+    F('smbc-nikko', 'SMBC Nikko', null, 'bank', 'JP', null, ['SMBC', 'Nikko']),
+    F('scotiabank', 'Scotiabank', null, 'bank', 'CA', 'BNS', ['Scotia', 'Bank of Nova Scotia', 'Scotia Capital']),
+    F('cibc', 'CIBC', null, 'bank', 'CA', 'CM', ['CIBC World Markets', 'CIBC Capital Markets']),
+    F('canaccord', 'Canaccord Genuity', null, 'bank', 'CA', null, ['Canaccord']),
+    F('btig', 'BTIG', null, 'research', 'US', null, []),
+    F('benchmark', 'Benchmark', null, 'research', 'US', null, ['The Benchmark Company', 'Benchmark Co']),
+    F('da-davidson', 'D.A. Davidson', null, 'research', 'US', null, ['DA Davidson', 'Davidson']),
+    F('northland', 'Northland Capital Markets', null, 'research', 'US', null, ['Northland']),
+    F('craig-hallum', 'Craig-Hallum', null, 'research', 'US', null, ['Craig Hallum']),
+    F('roth', 'Roth Capital', null, 'research', 'US', null, ['Roth MKM', 'ROTH', 'Roth Capital Partners']),
+    F('hc-wainwright', 'H.C. Wainwright', null, 'research', 'US', null, ['HC Wainwright', 'H.C. Wainwright & Co']),
+    F('citizens-jmp', 'Citizens JMP', null, 'research', 'US', null, ['JMP Securities', 'JMP', 'Citizens']),
+    F('telsey', 'Telsey Advisory', null, 'research', 'US', null, ['Telsey', 'Telsey Advisory Group']),
+    F('redburn', 'Rothschild & Co Redburn', null, 'research', 'GB', null, ['Redburn', 'Redburn Atlantic']),
+    F('berenberg', 'Berenberg', null, 'bank', 'DE', null, ['Joh. Berenberg', 'Berenberg Bank']),
+    F('societe-generale', 'Societe Generale', null, 'bank', 'FR', null, ['SocGen', 'Société Générale']),
+    F('credit-suisse', 'Credit Suisse', null, 'bank', 'CH', null, ['CS', 'Credit-Suisse']),
+    F('new-street', 'New Street Research', null, 'research', 'GB', null, ['New Street']),
+    F('moffettnathanson', 'MoffettNathanson', null, 'research', 'US', null, ['Moffett Nathanson']),
+    F('seaport', 'Seaport Research Partners', null, 'research', 'US', null, ['Seaport', 'Seaport Global']),
+    F('arete', 'Arete Research', null, 'research', 'GB', null, ['Arete']),
+    F('tigress', 'Tigress Financial', null, 'research', 'US', null, ['Tigress Financial Partners']),
+  ];
+
+  // ------------------------------------------------------------------------------------------ firm matching ---
+  const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const EVERYDAY = new Set(['Wells', 'Benchmark', 'Loop', 'Lynx', 'Citizens', 'Seaport', 'Argus', 'Blair', 'Roth', 'ROTH', 'Piper',
+    'Davidson', 'Nikko', 'Melius', 'Needham', 'Cantor', 'Baird', 'Scotia', 'Instinet', 'Exane', 'Freedom Broker', 'Houlihan', 'Perella',
+    'Goldman', 'Deutsche', 'Cowen', 'Macquarie', 'Guggenheim', 'Oppenheimer', 'Truist', 'Stifel', 'Telsey', 'Redburn', 'Berenberg', 'Arete', 'New Street', 'Moelis', 'Lazard', 'Centerview', 'Qatalyst']);
+  let _index = null;
+  function firmIndex() {
+    if (_index) return _index;
+    const all = [];
+    for (const f of FIRMS) for (const a of [f.name].concat(f.aliases)) all.push({ a, f });
+    all.sort((x, y) => y.a.length - x.a.length);                    // the longest name wins (Bank of America Securities)
+    _index = all.map(({ a, f }) => {
+      // a short all-caps code (GS, MS, DB, SIG) or a name that is also an everyday word (Wells, Benchmark, Loop) matches
+      // only as written; the rest in any case ("bofa", "BofA", "BOFA")
+      const exact = (a.replace(/[^A-Za-z]/g, '').length <= 4 && a === a.toUpperCase()) || EVERYDAY.has(a);
+      // not a cashtag ($MS is Morgan Stanley's stock, not its call), not inside a longer word
+      return { f, re: new RegExp('(^|[^$A-Za-z0-9&])(' + escRe(a).replace(/\\ /g, '\\s+') + ')(?![A-Za-z0-9])', exact ? '' : 'i') };
+    });
+    return _index;
+  }
+  function findFirms(line) {
+    const hits = [];
+    for (const { f, re } of firmIndex()) {
+      const m = re.exec(line);
+      if (!m) continue;
+      const start = m.index + m[1].length, end = start + m[2].length;
+      if (hits.some(h => start < h.end && end > h.start)) continue;   // inside a longer name already found
+      if (hits.some(h => h.f.id === f.id)) continue;
+      hits.push({ f, start, end });
+    }
+    return hits.sort((a, b) => a.start - b.start);
+  }
+  function firmByName(name) {
+    const n = String(name || '').trim().toLowerCase();
+    return FIRMS.find(f => f.name.toLowerCase() === n || f.aliases.some(a => a.toLowerCase() === n)) || null;
+  }
+
+  // ------------------------------------------------------------------------------------------------ pieces ---
+  const RATING = [
+    ['Strong Buy', 'bullish'], ['Buy', 'bullish'], ['Outperform', 'bullish'], ['Overweight', 'bullish'], ['Positive', 'bullish'],
+    ['Accumulate', 'bullish'], ['Add', 'bullish'], ['Top Pick', 'bullish'], ['Market Outperform', 'bullish'], ['Sector Outperform', 'bullish'],
+    ['Neutral', 'neutral'], ['Hold', 'neutral'], ['Equal Weight', 'neutral'], ['Equal-Weight', 'neutral'], ['Market Perform', 'neutral'],
+    ['Sector Perform', 'neutral'], ['Peer Perform', 'neutral'], ['In-Line', 'neutral'], ['In Line', 'neutral'], ['Sector Weight', 'neutral'],
+    ['Underperform', 'bearish'], ['Underweight', 'bearish'], ['Sell', 'bearish'], ['Negative', 'bearish'], ['Reduce', 'bearish'], ['Strong Sell', 'bearish'],
+  ];
+  const RATING_RE = new RegExp('\\b(' + RATING.map(r => escRe(r[0]).replace(/[- ]/g, '[- ]')).sort((a, b) => b.length - a.length).join('|') + ')\\b', 'gi');
+  const ratingOf = s => { const k = String(s).toLowerCase().replace(/-/g, ' '); const r = RATING.find(x => x[0].toLowerCase().replace(/-/g, ' ') === k); return r ? r[0].replace('Equal-Weight', 'Equal Weight') : null; };
+  const leanOf = r => { const x = RATING.find(y => y[0].toLowerCase() === String(r || '').toLowerCase()); return x ? x[1] : null; };
+  const ACTIONS = [
+    ['upgrade', /\bupgrad(?:e|es|ed|ing)\b/i], ['downgrade', /\bdowngrad(?:e|es|ed|ing)\b/i],
+    ['initiate', /\b(?:initiat(?:e|es|ed|ing)|start(?:s|ed)? coverage|resum(?:e|es|ed|ing))\b/i],
+    ['raise', /\b(?:rais(?:e|es|ed|ing)|hik(?:e|es|ed|ing)|lift(?:s|ed|ing)?|boost(?:s|ed|ing)?|increas(?:e|es|ed|ing)|bump(?:s|ed)?)\b/i],
+    ['cut', /\b(?:cut(?:s|ting)?|lower(?:s|ed|ing)?|trim(?:s|med|ming)?|reduc(?:e|es|ed|ing)|slash(?:es|ed|ing)?)\b/i],
+    ['reiterate', /\breiterat(?:e|es|ed|ing)\b/i], ['affirm', /\b(?:affirm(?:s|ed|ing)?|reaffirm(?:s|ed|ing)?)\b/i],
+    ['maintain', /\b(?:maintain(?:s|ed|ing)?|keep(?:s|ing)?|kept|unchanged)\b/i],
+  ];
+  const PRI = { upgrade: 3, downgrade: 3, initiate: 2, raise: 1, cut: 1, reiterate: 0, affirm: 0, maintain: 0 };
+  const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const DAY_RE = /\b(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:rs|rsday)?|fri(?:day)?|today|yesterday)\b/i;
+  const MONEY_RE = /(?:US)?\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?:\s?([kK])\b)?/g;
+  const money = (w, d, k) => { const v = +(w.replace(/,/g, '') + (d ? '.' + d : '')); return k ? v * 1000 : v; };
+  const iso = d => d.toISOString().slice(0, 10);
+  // A weekday word inside the post's week: the Monday of the week holding the post date (a weekend post: that same
+  // week); a day after the post date is last week's.
+  function weekdayDate(word, postedAt) {
+    const p = new Date(String(postedAt || new Date().toISOString()).slice(0, 10) + 'T12:00:00Z');
+    const w = String(word).toLowerCase();
+    if (w === 'today') return iso(p);
+    if (w === 'yesterday') return iso(new Date(p.getTime() - 864e5));
+    const want = DAYS.findIndex(d => d.startsWith(w.slice(0, 3)));
+    if (want < 0) return null;
+    const dow = p.getUTCDay();
+    const monday = new Date(p.getTime() - ((dow + 6) % 7) * 864e5);
+    let d = new Date(monday.getTime() + ((want + 6) % 7) * 864e5);
+    if (d > p) d = new Date(d.getTime() - 7 * 864e5);
+    return iso(d);
+  }
+  function tickersIn(s) { return Array.from(new Set((String(s).match(/\$([A-Z]{1,5}(?:\.[A-Z])?)\b/g) || []).map(x => x.slice(1)))); }
+
+  // One line with a firm -> its moves (each action with its day and 'from'), the headline target and the rating.
+  function parseLine(line, postedAt) {
+    const text = line;
+    const moves = [];
+    for (const [action, re] of ACTIONS) {
+      const g = new RegExp(re.source, 'gi');
+      let m;
+      while ((m = g.exec(text))) {
+        if (moves.some(x => m.index >= x.at && m.index < x.end)) continue;
+        moves.push({ action, at: m.index, end: m.index + m[0].length });
+      }
+    }
+    moves.sort((a, b) => a.at - b.at);
+    const amounts = [];
+    let mm;
+    MONEY_RE.lastIndex = 0;
+    while ((mm = MONEY_RE.exec(text))) {
+      const before = text.slice(Math.max(0, mm.index - 7), mm.index).toLowerCase();
+      amounts.push({ v: money(mm[1], mm[2], mm[3]), at: mm.index, from: /\bfrom\s*$/.test(before), to: /\bto\s*$/.test(before) });
+    }
+    for (let i = 0; i < moves.length; i++) {                           // each move owns the text up to the next one
+      const seg = text.slice(moves[i].end, i + 1 < moves.length ? moves[i + 1].at : text.length);
+      const dm = DAY_RE.exec(seg);
+      moves[i].date = dm ? weekdayDate(dm[1], postedAt) : null;
+      moves[i].dayWord = dm ? dm[1] : null;
+      const fr = amounts.find(a => a.from && a.at >= moves[i].end && a.at < moves[i].end + seg.length);
+      moves[i].from = fr ? fr.v : null;
+      const to = amounts.find(a => a.to && a.at >= moves[i].end && a.at < moves[i].end + seg.length);
+      moves[i].to = to ? to.v : null;
+    }
+    // a weekday word before the first verb ("Friday: BofA raised …") dates a move that has none
+    const lead = DAY_RE.exec(text.slice(0, moves.length ? moves[0].at : text.length));
+    for (const mv of moves) if (!mv.date && lead) { mv.date = weekdayDate(lead[1], postedAt); mv.dayWord = lead[1]; }
+    const head = amounts.find(a => a.to) || amounts.find(a => !a.from) || null;
+    const ratings = [];
+    RATING_RE.lastIndex = 0;
+    let rm;
+    while ((rm = RATING_RE.exec(text))) {
+      const before = text.slice(Math.max(0, rm.index - 6), rm.index).toLowerCase();
+      ratings.push({ r: ratingOf(rm[1]), at: rm.index, from: /\bfrom\s*$/.test(before), to: /\bto\s*$/.test(before) });
+    }
+    const rNew = (ratings.find(r => r.to) || ratings.find(r => !r.from) || {}).r || null;
+    const rOld = (ratings.find(r => r.from) || {}).r || null;
+    const kept = /\b(kept|maintain|maintains|maintained|reiterat|affirm|keeps)/i.test(text);
+    return { moves, ratingTo: ratings.some(r => r.to), target: head ? head.v : null, rating: rNew, ratingPrior: rOld || (rNew && kept ? rNew : null), amounts, dayWords: !!DAY_RE.exec(text) };
+  }
+
+  function callKey(c) { return [c.firmId, c.ticker, c.date || '', c.target == null ? '' : c.target].join('|'); }
+  // two records of one call (STATUS §1r entry 2: same bank, ticker, target and day): the same firm, ticker and target
+  // within a week - a post on the day and the weekly list that dates it "Friday" are one call, the same target
+  // reiterated months later is a new one; without a target, the same firm, ticker and day
+  function dupKey(c) { return [c.firmId, c.ticker, c.target == null ? 'd' + (c.date || '') : 't' + c.target].join('|'); }
+  const dayNo = d => Math.round(Date.parse(String(d || '').slice(0, 10) + 'T12:00:00Z') / 86400000);
+  function sameCall(a, b) {
+    if (!a || !b || a.firmId !== b.firmId || a.ticker !== b.ticker) return false;
+    if (a.target == null || b.target == null) return a.target == null && b.target == null && String(a.date) === String(b.date);
+    if (+a.target !== +b.target) return false;
+    const da = dayNo(a.date), db = dayNo(b.date);
+    return !(da === da && db === db) || Math.abs(da - db) <= 7;     // an unreadable day: same firm, ticker and target is enough
+  }
+
+  // -------------------------------------------------------------------------------------------------- parse ---
+  function parse(text, opts) {
+    opts = opts || {};
+    const postedAt = String(opts.postedAt || new Date().toISOString()).slice(0, 10);
+    const lines = String(text || '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-')
+      .replace(/\u00a0/g, ' ').split(/\r?\n|\s·\s|\s\|\s(?=[A-Z])/).map(s => s.trim()).filter(Boolean);
+    const allTickers = tickersIn(text);
+    const defaultTicker = opts.ticker || (allTickers.length === 1 ? allTickers[0] : null);
+    const calls = [], other = [], warnings = [];
+    let dayWords = false;
+    for (const line of lines) {
+      const hits = findFirms(line);
+      const lt = tickersIn(line);
+      const ticker = (lt.length === 1 ? lt[0] : null) || defaultTicker;
+      if (!hits.length) { other.push(line); continue; }
+      // one firm per line in a list post; a line naming two firms is split at the second firm
+      let used = false;
+      for (let h = 0; h < hits.length; h++) {
+        const part = line.slice(hits[h].start, h + 1 < hits.length ? hits[h + 1].start : line.length);
+        const pt = tickersIn(part);                                     // "Goldman upgrades $AMD; Barclays cuts $INTC": each its own
+        const p = parseLine(part, postedAt);
+        if (!p.moves.length && p.target == null && !p.rating) continue;     // a firm mentioned in passing ("BofA points to …")
+        used = true;
+        if (p.dayWords) dayWords = true;
+        // the call is the latest day's strongest move (a rating change > a start of coverage > a target move > a rating
+        // kept); moves on that day (or with no day) are the same call ("raises to $250 from $220, reiterates Buy" is the
+        // raise; "downgrades to Underweight, target cut to $300" is the downgrade); earlier days' moves are its history
+        const dated = p.moves.filter(m => m.date).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.at - b.at));
+        const anchor = dated.length ? dated[dated.length - 1] : null;
+        const group = (anchor ? dated.filter(m => m.date === anchor.date) : []).concat(p.moves.filter(m => !m.date));
+        const last = group.reduce((best, m) => (!best || PRI[m.action] > PRI[best.action] ? m : best), null);
+        const priorMove = group.find(m => m.from != null) || null;
+        const earlier = anchor ? dated.filter(m => m.date !== anchor.date) : [];
+        const history = [];
+        for (let i = 0; i < earlier.length; i++) {
+          const mv = earlier[i], nxt = i + 1 < earlier.length ? earlier[i + 1] : priorMove;
+          history.push({ action: mv.action, date: mv.date, from: mv.from, to: (nxt && nxt.from != null) ? nxt.from : (mv.to != null ? mv.to : p.target) });
+        }
+        const also = Array.from(new Set(group.filter(m => m !== last && PRI[m.action] > 0 && m.action !== (last && last.action)).map(m => m.action)));
+        let action = last ? last.action : (p.rating ? 'maintain' : null);
+        // "cuts $INTC to Underweight" / "raised to Buy": a rating moved, so it is a downgrade / an upgrade
+        if (p.ratingTo && (action === 'cut' || action === 'raise')) action = action === 'cut' ? 'downgrade' : 'upgrade';
+        const lean = leanOf(p.rating) || (action === 'raise' || action === 'upgrade' || action === 'initiate' ? 'bullish'
+          : action === 'cut' || action === 'downgrade' ? 'bearish' : null);
+        const anaM = /\banalyst\s+([A-Z][a-z]+(?:\s+[A-Z]\.)?\s+[A-Z][A-Za-z'-]+)/.exec(line);
+        const c = {
+          firmId: hits[h].f.id, firm: hits[h].f.name, tier: hits[h].f.tier, ticker: (pt.length === 1 ? pt[0] : null) || ticker || null, action,
+          also, target: p.target, targetPrior: priorMove ? priorMove.from : (/^(maintain|affirm|reiterate)$/.test(action || '') ? p.target : null),
+          rating: p.rating, ratingPrior: p.ratingPrior,
+          date: (anchor && anchor.date) || (last && last.date) || postedAt,
+          dateFrom: (anchor || last) && (anchor || last).dayWord ? `"${(anchor || last).dayWord}" in the week of ${postedAt}` : 'the post date',
+          direction: lean || 'neutral', history, analyst: anaM ? anaM[1] : null, line,
+        };
+        if (!c.ticker) warnings.push(`no ticker for ${c.firm} - add $TICKER to the paste`);
+        calls.push(c);
+      }
+      if (!used) other.push(line);
+    }
+    // duplicates inside one paste (sameCall) -> one call: the fuller one, the lines merged
+    const merged = [];
+    for (const c of calls) {
+      const prev = merged.find(m => sameCall(m, c));
+      if (!prev) { merged.push(c); continue; }
+      const richer = (x => (x.targetPrior != null) + (x.rating != null) + x.history.length);
+      const dated = x => (x.dateFrom !== 'the post date');
+      if (richer(c) + dated(c) > richer(prev) + dated(prev)) { const keep = prev.line; Object.assign(prev, c, { line: keep + '\n' + c.line }); } else { prev.line += '\n' + c.line; }
+      prev.mergedDuplicate = (prev.mergedDuplicate || 0) + 1;
+    }
+    // the same firm and ticker twice with different moves in one paste: the latest stays a call, the earlier joins its history
+    const byFirm = new Map();
+    for (const c of merged) {
+      const k = c.firmId + '|' + c.ticker, prev = byFirm.get(k);
+      if (!prev) { byFirm.set(k, c); continue; }
+      const [older, newer] = (prev.date <= c.date) ? [prev, c] : [c, prev];
+      newer.history = newer.history.concat([{ action: older.action, date: older.date, from: older.targetPrior, to: older.target }], older.history)
+        .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      newer.line = older.line + '\n' + newer.line;
+      older.dropped = true;
+      byFirm.set(k, newer);
+    }
+    const out = merged.filter(c => !c.dropped);
+    const writeup = other.filter(s => s.length > 20 && !/^(price target changes|highest to lowest)/i.test(s)).join(' ').slice(0, 2000);
+    for (const c of out) c.writeup = writeup || null;
+    return { calls: out, postedAt, ticker: defaultTicker, dayWords, warnings, writeup: writeup || null, version: VER };
+  }
+
+  // the app's call record (loadCalls / saveCalls - kept in this browser, XTRAPP and Supabase, z241)
+  function toAppCall(c, src) {
+    const id = `${c.ticker}-${c.date}-${c.firmId}-${c.target == null ? 'nt' : c.target}`;
+    const bits = [c.action + ((c.also || []).length ? ' + ' + c.also.join(' + ') : ''), c.target != null ? `PT $${c.target}` + (c.targetPrior != null && c.targetPrior !== c.target ? ` (from $${c.targetPrior})` : '') : null, c.rating].filter(Boolean);
+    if (c.ratingPrior && c.rating && c.ratingPrior !== c.rating) bits[bits.length - 1] = `${c.rating} (from ${c.ratingPrior})`;
+    return {
+      id, source: c.firm, firmId: c.firmId, ticker: c.ticker, direction: c.direction, date: c.date,
+      note: bits.join(' · '), action: c.action, target: c.target, targetPrior: c.targetPrior, rating: c.rating, ratingPrior: c.ratingPrior,
+      also: c.also || [], history: c.history, analyst: c.analyst, writeup: c.writeup, raw: c.line, sourceAuthor: (src && src.author) || null,
+      postedAt: (src && src.postedAt) || null, imported: VER, createdAt: new Date().toISOString(),
+    };
+  }
+
+  // ------------------------------------------------------------------------------- the backend (owner only) ---
+  async function pushToBackend(appCalls, deps) {
+    deps = deps || {};
+    const url = deps.url || (typeof getPortSupabaseUrl === 'function' ? getPortSupabaseUrl() : '');
+    const signed = deps.signedIn != null ? deps.signedIn : (typeof portAuthSignedIn === 'function' && portAuthSignedIn());
+    const fetchFn = deps.fetch || (typeof fetch === 'function' ? fetch : null);
+    if (!url || !signed || !fetchFn) return { sent: 0, why: 'not signed in as the owner on this device' };
+    try { if (typeof portAuthEnsureFresh === 'function' && !deps.headers) await portAuthEnsureFresh(); } catch (e) {}
+    const headers = deps.headers || (typeof _portSupabaseHeaders === 'function' ? _portSupabaseHeaders({ 'Prefer': 'resolution=ignore-duplicates,return=minimal' }) : null);
+    if (!headers) return { sent: 0, why: 'no session headers' };
+    const firms = Array.from(new Map(appCalls.map(c => [c.firmId, FIRMS.find(f => f.id === c.firmId) || { id: c.firmId, name: c.source }])).values())
+      .map(f => ({ id: f.id, name: f.name, tier: f.tier || null, kind: f.kind || null, country: f.country || null, ticker: f.ticker || null, home_listing: f.home || null, aliases: f.aliases || [], added_by: 'app ' + VER }));
+    const rows = appCalls.map(c => ({
+      id: [c.firmId, c.ticker, c.date || '', c.target == null ? '' : c.target, c.action || ''].join('|'),
+      firm_id: c.firmId, analyst_name: c.analyst || null, ticker: c.ticker, call_date: c.date || null, action: c.action || null,
+      rating: c.rating || null, rating_prior: c.ratingPrior || null, target: c.target, target_prior: c.targetPrior, direction: c.direction,
+      source: c.sourceAuthor || null, source_posted_at: c.postedAt || null, raw: c.raw || null, writeup: c.writeup || null,
+      also: c.also || [], history: c.history || [], build: VER,
+    }));
+    let sent = 0;
+    const post = async (table, body) => {
+      const r = await fetchFn(`${url}/rest/v1/${table}?on_conflict=id`, { method: 'POST', headers, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error(`${table} HTTP ${r.status}`);
+    };
+    try {
+      if (firms.length) await post('firms', firms);
+      if (rows.length) { await post('analyst_calls', rows); sent = rows.length; }
+    } catch (e) { return { sent, why: e.message }; }
+    return { sent, why: null };
+  }
+
+  window.AnalystCalls = { version: VER, FIRMS, parse, callKey, dupKey, sameCall, toAppCall, firmByName, findFirms, weekdayDate, pushToBackend };
+})();
