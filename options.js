@@ -101,6 +101,12 @@
     } catch (e) {}
     return SUMM;
   }
+  // z240 SR-F4: the summary row's skew / term (the OPTIONS READ card's convention) for the engine read beside it -
+  // synchronous, from what loadSummary() already holds (null until it has loaded)
+  window.optionsSummaryRow = tk => {
+    const r = SUMM && SUMM.tickers ? SUMM.tickers[String(tk || '').toUpperCase()] : null;
+    return r ? { skew25: r.skew25 != null ? r.skew25 : null, termSlope: r.termSlope != null ? r.termSlope : null, atmIv30: r.atmIv30, dte30: r.dte30 } : null;
+  };
   function readHtml(tk, s) {
     if (!s) return '';
     if (s.noQuotes) {                                                   // z208: fetched with no live quotes

@@ -10261,6 +10261,62 @@ async function loadOptionsManifest() {
   return _optionsManifest;
 }
 
+// ============================================================
+//   z240 SR-F4 (site review addenda 15, 44, 55, 59, 61, 71, 74): ONE skew / term convention for everything the app
+//   SHOWS - the OPTIONS READ card's (TRAPP2-OPTIONS fetch_options.summarize_chain, line for line):
+//     skew = the 25-delta put IV minus the 25-delta call IV of the expiry nearest 30 days (+ = puts richer,
+//            downside demand); the contract whose delta is nearest +-0.25, within 0.12;
+//     term = the ATM IV of the expiry nearest 90 days minus that of the one nearest 30 (+ = normal, - = inverted,
+//            near-term stress); ATM = the mean IV at the strike nearest spot.
+//   IV = the parity-consistent mid IV (ivMid), else Yahoo's when a quote stands behind it (not a placeholder).
+//   The engine line used the ATM put - call gap (a put-call-parity residue, not skew: "-6pp upside chase" beside
+//   "+3.1 pts puts richer") and near - far (the opposite sign). Those two stay the BOT's inputs (extractOptionsSignal
+//   and signals.json, unchanged) and are no longer shown as skew / term. Pure: chain -> {skew25, termSlope, atmIv30, dte30}.
+// ============================================================
+function _optIvOf(o) {
+  if (!o) return null;
+  if (o.ivMid) return +o.ivMid;
+  const v = o.iv;
+  if (typeof v !== 'number' || !(v > 0.005 && v < 5)) return null;
+  if (!((o.bid || 0) > 0 || (o.ask || 0) > 0)) return null;                  // no quote behind it
+  if (v <= 0.0625) {
+    const k = Math.log2(v);
+    if (Math.abs(k - Math.round(k)) < 1e-9 || [0.0625, 0.0313, 0.0312, 0.0156, 0.0078, 0.0039].includes(Math.round(v * 1e4) / 1e4)) return null;
+  }
+  return v;
+}
+function optionsSkewTerm(od) {
+  const S = od && od.spot, exps = (od && Array.isArray(od.expiries)) ? od.expiries : [];
+  if (!S || !exps.length) return null;
+  const near = target => {
+    const xs = exps.filter(e => (e.dte || 0) >= 1);
+    return xs.length ? xs.reduce((b, e) => Math.abs((e.dte || 0) - target) < Math.abs((b.dte || 0) - target) ? e : b) : null;
+  };
+  const atm = e => {
+    const rows = [].concat(e.calls || [], e.puts || []).filter(o => _optIvOf(o));
+    if (!rows.length) return null;
+    const k = rows.reduce((b, o) => Math.abs(o.strike - S) < Math.abs(b.strike - S) ? o : b).strike;
+    const ivs = rows.filter(o => o.strike === k).map(_optIvOf);
+    return ivs.length ? ivs.reduce((a, b) => a + b, 0) / ivs.length : null;
+  };
+  const atDelta = (rows, target) => {
+    const xs = (rows || []).filter(o => o.delta != null && _optIvOf(o));
+    if (!xs.length) return null;
+    const o = xs.reduce((b, x) => Math.abs(x.delta - target) < Math.abs(b.delta - target) ? x : b);
+    return Math.abs(o.delta - target) <= 0.12 ? _optIvOf(o) : null;
+  };
+  const e30 = near(30), e90 = near(90);
+  const a30 = e30 ? atm(e30) : null, a90 = e90 ? atm(e90) : null;
+  const out = { skew25: null, termSlope: null, atmIv30: a30 != null ? +a30.toFixed(4) : null, dte30: e30 ? e30.dte : null };
+  if (e30) {
+    const p25 = atDelta(e30.puts, -0.25), c25 = atDelta(e30.calls, 0.25);
+    if (p25 && c25) out.skew25 = +(p25 - c25).toFixed(4);
+  }
+  if (a30 && a90 && e90 !== e30) out.termSlope = +(a90 - a30).toFixed(4);
+  return out;
+}
+if (typeof window !== 'undefined') window.optionsSkewTerm = optionsSkewTerm;
+
 // Extract a tradeable SIGNAL from a cached options chain. Options carry forward-
 // looking information the price history can't: implied volatility (expected move),
 // put/call IV skew (crash fear vs upside chase), and the IV term structure (event
@@ -10566,10 +10622,16 @@ async function renderOptionsTab(ticker) {
       const lean = _sig.ivSignal;
       const leanLabel = Math.abs(lean) < 0.06 ? 'neutral' : lean < 0 ? 'caution / mean-revert (vol rich)' : 'calm (vol cheap)';
       const leanColor = Math.abs(lean) < 0.06 ? 'var(--ink-dim)' : lean < 0 ? 'var(--neg)' : 'var(--pos)';
-      const skewTxt = _sig.skew == null ? '—' : `${_sig.skew >= 0 ? '+' : ''}${(_sig.skew * 100).toFixed(0)}pp${_sig.skew > 0.04 ? ' (downside fear)' : _sig.skew < -0.04 ? ' (upside chase)' : ''}`;
-      const termTxt = _sig.termSlope == null ? '—' : `${_sig.termSlope >= 0 ? '+' : ''}${(_sig.termSlope * 100).toFixed(0)}pp${_sig.termSlope > 0.03 ? ' (near-term event risk)' : ''}`;
-      ivReadHtml = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin-top:8px;padding-top:8px;border-top:1px solid var(--rule);line-height:1.7">
-        <span style="color:var(--ink-faint)">engine read</span> · ATM IV <strong style="color:var(--ink)">${(_sig.iv * 100).toFixed(0)}%</strong> · put/call skew ${skewTxt} · term ${termTxt} · lean <strong style="color:${leanColor}">${leanLabel}</strong>
+      // z240 SR-F4: skew and term in the OPTIONS READ card's convention (one function, optionsSkewTerm) - this chain,
+      // else the pipeline's summary row for it; the bot's own inputs (ATM put - call gap, near - far) only in the tooltip
+      const _c = (typeof _optionsCache === 'object' && _optionsCache[tk]) ? _optionsCache[tk].data : null;
+      const _st = (_c && optionsSkewTerm(_c)) || ((typeof window !== 'undefined' && typeof window.optionsSummaryRow === 'function') ? window.optionsSummaryRow(tk) : null) || {};
+      const _pts = v => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)} pts`;
+      const skewTxt = _st.skew25 == null ? '—' : `${_pts(_st.skew25)}${_st.skew25 > 0 ? ' (puts richer)' : _st.skew25 < 0 ? ' (calls richer)' : ''}`;
+      const termTxt = _st.termSlope == null ? '—' : `${_pts(_st.termSlope)}${_st.termSlope < -0.01 ? ' (inverted)' : _st.termSlope > 0.01 ? ' (normal)' : ' (flat)'}`;
+      const _botIn = `The bot's own inputs (unchanged, z240): ATM put - call IV gap ${_sig.skew == null ? '—' : (_sig.skew * 100).toFixed(1) + ' pts'}, near - far IV ${_sig.termSlope == null ? '—' : (_sig.termSlope * 100).toFixed(1) + ' pts'} (${_sig.refDte}-day reference). Skew and term here use the card's convention: 25-delta put minus call; 90-day minus 30-day ATM IV.`;
+      ivReadHtml = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin-top:8px;padding-top:8px;border-top:1px solid var(--rule);line-height:1.7" title="${escapeHtml(_botIn)}">
+        <span style="color:var(--ink-faint)">engine read</span> · ATM IV <strong style="color:var(--ink)">${(_sig.iv * 100).toFixed(0)}%</strong> · 25Δ skew ${skewTxt} · term ${termTxt} · bot lean <strong style="color:${leanColor}">${leanLabel}</strong>
         <span style="color:var(--ink-faint)"> (${_sig.refDte}d ref)</span>
       </div>`;
     }
@@ -10632,16 +10694,16 @@ function _renderMarketOptionsPanel() {
           <span style="font-family:var(--mono);font-size:12px;font-weight:700;color:${rc};text-transform:uppercase">${mo.volRegime}</span>
           <span style="font-family:var(--mono);font-size:11px;color:${tc}">trend ${mo.marketTrend>=0?'+':''}${mo.marketTrend}</span>
         </div>
-        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-dim);margin-top:2px">index ATM IV (SPY/QQQ/IWM) · breadth IV ${(mo.breadthIV*100).toFixed(1)}%${mo.avgSkew!=null?` · avg skew ${(mo.avgSkew*100).toFixed(1)}pp`:''}${mo.avgTermSlope!=null?` · term ${(mo.avgTermSlope*100).toFixed(1)}pp`:''}</div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-dim);margin-top:2px" title="${escapeHtml(`The bot's regime inputs (unchanged, z240): average ATM put - call IV gap ${mo.avgSkew != null ? (mo.avgSkew * 100).toFixed(1) + ' pts' : '—'}, average near - far IV ${mo.avgTermSlope != null ? (mo.avgTermSlope * 100).toFixed(1) + ' pts' : '—'}. Skew and term shown here: 25-delta put minus call; 90-day minus 30-day ATM IV (the OPTIONS READ card's convention).`)}">index ATM IV (SPY/QQQ/IWM) · breadth IV ${(mo.breadthIV*100).toFixed(1)}%${mo.breadth && mo.breadth.medianSkew25 != null ? ` · median 25Δ skew ${mo.breadth.medianSkew25 >= 0 ? '+' : ''}${(mo.breadth.medianSkew25 * 100).toFixed(1)} pts` : ''}${mo.breadth && mo.breadth.medianTerm != null ? ` · median term ${mo.breadth.medianTerm >= 0 ? '+' : ''}${(mo.breadth.medianTerm * 100).toFixed(1)} pts` : ''}</div>
       </div>
       <button class="btn btn-ghost" id="mkt-opt-refresh" style="font-size:9px;padding:3px 8px">↻ Refresh</button>
     </div>
     <div style="margin-top:10px;display:flex;flex-direction:column;gap:4px">
       <div><span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint);text-transform:uppercase">Richest IV: </span>${lead(mo.richestIV, 'iv', v => (v*100).toFixed(0)+'%')}</div>
-      ${mo.heaviestSkew.length ? `<div><span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint);text-transform:uppercase">Heaviest downside skew: </span>${lead(mo.heaviestSkew, 'skew', v => (v*100).toFixed(1)+'pp')}</div>` : ''}
+      ${mo.breadth && Array.isArray(mo.breadth.heaviestSkew25) && mo.breadth.heaviestSkew25.length ? `<div><span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint);text-transform:uppercase">Heaviest downside skew (25Δ put − call): </span>${lead(mo.breadth.heaviestSkew25, 'skew25', v => (v >= 0 ? '+' : '') + (v*100).toFixed(1)+' pts')}${mo.breadth.skew25Suspect ? `<span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint)" title="A 25-delta skew beyond 30 pts is a quote problem, not a reading - left out of the leaders (z240)">· ${mo.breadth.skew25Suspect} left out (beyond 30 pts)</span>` : ''}</div>` : ''}
     </div>
     ${mo.breadth ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-dim);margin-top:8px">Breadth (${mo.breadth.n} names): term structure inverted <span style="color:${(mo.breadth.invertedShare || 0) >= 0.3 ? 'var(--neg)' : 'var(--ink)'}">${mo.breadth.invertedShare != null ? (mo.breadth.invertedShare * 100).toFixed(0) + '%' : '—'}</span> · 25Δ skew ≥ 6 pts ${mo.breadth.skewHighShare != null ? (mo.breadth.skewHighShare * 100).toFixed(0) + '%' : '—'} · IV rank ≥ 80 ${mo.breadth.ivRankHighShare != null ? (mo.breadth.ivRankHighShare * 100).toFixed(0) + '%' : '—'} · put/call OI ${mo.breadth.putCallOI != null ? mo.breadth.putCallOI.toFixed(2) : '—'} · unusual activity put-led ${mo.breadth.unusualPutLedShare != null ? (mo.breadth.unusualPutLedShare * 100).toFixed(0) + '%' : '—'}</div>` : ''}
-    <div style="font-family:var(--mono);font-size:8px;color:var(--ink-faint);margin-top:8px;opacity:0.85">${mo.source === 'market.json' ? 'Precomputed by TRAPP2-OPTIONS: the read over the index ETFs and the full-ladder names (core list + 400 largest); breadth over every fresh chain.' : 'Aggregated across the loaded option chains.'} Feeds the bot's regime (rich IV / fear de-risks) and a market-trend tilt. Index IV is the market's expected move; downside skew = crash-protection bid; term slope &gt;0 = near-term event risk.</div>
+    <div style="font-family:var(--mono);font-size:8px;color:var(--ink-faint);margin-top:8px;opacity:0.85">${mo.source === 'market.json' ? 'Precomputed by TRAPP2-OPTIONS: the read over the index ETFs and the full-ladder names (core list + 400 largest); breadth over every fresh chain.' : 'Aggregated across the loaded option chains.'} Feeds the bot's regime (rich IV / fear de-risks) and a market-trend tilt. Index IV is the market's expected move; downside skew (25Δ put − call, + = puts richer) = crash-protection bid; term (90-day − 30-day ATM IV) &lt;0 = inverted, near-term event risk.</div>
   </div>`;
 }
 

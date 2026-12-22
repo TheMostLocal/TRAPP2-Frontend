@@ -86,6 +86,20 @@ test('F5 option P/L per structure - debit spread, long call, long put', () => {
   assert.strictEqual(_botOptionPnl({ instrument: 'shares' }, 10, '2026-12-01'), null);
 });
 
+// ------------------------------------------------------------------------------------------------ SR-F4 ---
+test('F4 skew / term - one convention: the app computes exactly what the pipeline card shows (same chain)', () => {
+  const fx = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'options_chain_syn.json'), 'utf8'));
+  const { optionsSkewTerm } = load(['_optIvOf', 'optionsSkewTerm']);
+  const r = optionsSkewTerm(fx.chain);
+  assert.deepStrictEqual(r, { skew25: fx.expect.skew25, termSlope: fx.expect.termSlope, atmIv30: fx.expect.atmIv30, dte30: fx.expect.dte30 });
+  assert.ok(r.skew25 > 0, 'puts richer reads +');                         // +5.0 pts
+  assert.ok(fx.botSignal.skew < 0, 'the bot\'s ATM gap on the same chain is negative - why it may not be shown as skew');
+  const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.ok(src.includes('25Δ skew ${skewTxt}') && !src.includes('put/call skew ${skewTxt}'), 'the engine line shows the card convention');
+  assert.ok(!src.includes("lead(mo.heaviestSkew, 'skew'"), 'the Market Options leaders are not the ATM gap');
+  assert.strictEqual(optionsSkewTerm({ spot: 100, expiries: [] }), null);
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 const only = process.argv[2];
 let ok = 0, fail = 0;
