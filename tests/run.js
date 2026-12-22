@@ -6,6 +6,8 @@
 //  needs out of the shipped file by name (a top-level `function name(` ... the next `}` in column 0) and runs them in
 //  isolation - what is tested is exactly what ships. Offline, < 1 s, no packages.
 //  Run: node tests/run.js        (every test)      node tests/run.js F5   (the tests whose name contains "F5")
+//  z241: + the keep-forever tests (analyst calls saved to XTRAPP + Supabase, merged without loss); extract() also lifts
+//  one-line functions (the whole declaration on one line, its braces balanced).
 // ============================================================
 'use strict';
 const fs = require('fs');
@@ -21,6 +23,9 @@ function extract(name, file = 'app.js') {
   const re = new RegExp('\\n(async )?function ' + name.replace(/\$/g, '\\$') + '\\(');
   const m = re.exec(s);
   if (!m) throw new Error(`no top-level function ${name} in ${file}`);
+  const eol = s.indexOf('\n', m.index + 1), line = s.slice(m.index + 1, eol);
+  const opens = (line.match(/\{/g) || []).length, closes = (line.match(/\}/g) || []).length;
+  if (opens && opens === closes && /\}\s*$/.test(line)) return line + '\n';   // z241: a one-line function
   const j = s.indexOf('\n}\n', m.index + 1);
   return s.slice(m.index + 1, j + 2);
 }
@@ -304,6 +309,98 @@ test('F12 Find a Contract - the headline odds use the date\'s ATM IV (the Option
 });
 
 // -------------------------------------------------------------------------------------------------- run ---
+// ------------------------------------------------------------------------------------------------ z241 ---
+function fakeStorage() {
+  const m = new Map();
+  return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k), _m: m };
+}
+function callsKit() {
+  const localStorage = fakeStorage(), log = [];
+  const g = {
+    localStorage,
+    _xtrappSoon: why => log.push('xtrapp:' + why),
+    analyticsSupabaseConfigured: () => true,
+    analyticsSupabasePushKV: () => { log.push('supabase'); return Promise.resolve(1); },
+  };
+  const pre = "const CALLS_STORAGE = 'valuatio.calls.v1'; const CALLS_DELETED = 'valuatio.calls.deleted.v1';";
+  const f = load(['loadCalls', 'saveCalls', 'loadCallTombstones', 'removeCall', 'mergeCalls'], { pre, globals: g });
+  return Object.assign(f, { localStorage, log });
+}
+
+test('Z241 keep-forever - a saved call goes to XTRAPP and Supabase at once; removing one is recorded, not silent', () => {
+  const k = callsKit();
+  // the constants the test assumes are the shipped ones
+  assert.ok(src('app.js').includes("const CALLS_STORAGE = 'valuatio.calls.v1';"));
+  assert.ok(src('app.js').includes("const CALLS_DELETED = 'valuatio.calls.deleted.v1';"));
+  const a = { id: 'SPY-2026-12-18-1', source: 'Me', ticker: 'SPY', direction: 'bullish', date: '2026-12-18', createdAt: '2026-12-18T10:00:00Z' };
+  const b = { id: 'MU-2026-12-19-2', source: 'Citi', ticker: 'MU', direction: 'bullish', date: '2026-12-19', createdAt: '2026-12-19T10:00:00Z' };
+  k.saveCalls([a, b]);
+  assert.deepStrictEqual(k.loadCalls().map(c => c.id), [a.id, b.id]);
+  assert.deepStrictEqual(k.log, ['xtrapp:calls', 'supabase']);      // before z241: neither - the call stayed in this browser
+  k.log.length = 0;
+  assert.strictEqual(k.removeCall(a.id), true);
+  assert.deepStrictEqual(k.loadCalls().map(c => c.id), [b.id]);
+  const dead = k.loadCallTombstones();
+  assert.ok(/^\d{4}-\d\d-\d\dT/.test(dead[a.id]), 'the removal is recorded with its time');
+  assert.deepStrictEqual(k.log, ['xtrapp:calls', 'supabase']);      // and travels at once
+  assert.strictEqual(k.removeCall(''), false);
+  // the button asks first and goes through removeCall (pages/probability.js)
+  const page = src('pages/probability.js');
+  const i = page.indexOf("querySelectorAll('[data-callrm]')");
+  const handler = page.slice(i, page.indexOf('}));', i));
+  assert.ok(/confirm\(/.test(handler) && /removeCall\(id\)/.test(handler), 'the remove button confirms, then removeCall');
+});
+
+test('Z241 keep-forever - merging another copy never drops a call: adds, newer edit wins, only the owner\'s removal removes', () => {
+  const k = callsKit();
+  const c1 = { id: 'c1', ticker: 'AAPL', createdAt: '2026-12-01T00:00:00Z', note: 'old' };
+  const c2 = { id: 'c2', ticker: 'MSFT', createdAt: '2026-12-02T00:00:00Z' };
+  const c3 = { id: 'c3', ticker: 'NVDA', createdAt: '2026-12-03T00:00:00Z' };
+  k.saveCalls([c1, c2, c3]); k.log.length = 0;
+  const c1new = Object.assign({}, c1, { note: 'edited', editedAt: '2026-12-10T00:00:00Z' });
+  const c1stale = Object.assign({}, c1, { note: 'stale copy' });
+  const c4 = { id: 'c4', ticker: 'MU', createdAt: '2026-12-19T00:00:00Z' };
+  // another device: has c4 (new), an edit of c1, and removed c3
+  let n = k.mergeCalls([c1new, c4, { id: 'c3', ticker: 'NVDA' }], { c3: '2026-12-20T00:00:00Z' });
+  assert.strictEqual(n, 1);
+  assert.deepStrictEqual(k.loadCalls().map(c => c.id).sort(), ['c1', 'c2', 'c4']);
+  assert.strictEqual(k.loadCalls().find(c => c.id === 'c1').note, 'edited');
+  assert.ok(k.loadCallTombstones().c3, 'the removal is kept on this device too');
+  // an older copy never overwrites the newer edit; an empty copy drops nothing
+  k.mergeCalls([c1stale], {});
+  assert.strictEqual(k.loadCalls().find(c => c.id === 'c1').note, 'edited');
+  k.mergeCalls([], {});
+  assert.deepStrictEqual(k.loadCalls().map(c => c.id).sort(), ['c1', 'c2', 'c4']);
+  // a removed call does not come back from a copy that still has it
+  k.mergeCalls([{ id: 'c3', ticker: 'NVDA', createdAt: '2026-12-30T00:00:00Z' }], {});
+  assert.ok(!k.loadCalls().some(c => c.id === 'c3'));
+  assert.deepStrictEqual(k.log, [], 'a merge writes this device only - no push loop');
+});
+
+test('Z241 keep-forever - the calls ride in XTRAPP and in the PORT file, and the PORT import merges them', () => {
+  const pay = extract('_buildXtrappPayload');
+  assert.ok(pay.includes("calls: (typeof loadCalls === 'function') ? loadCalls() : [],"), 'XTRAPP payload: calls');
+  assert.ok(pay.includes("callsDeleted: (typeof loadCallTombstones === 'function') ? loadCallTombstones() : {},"), 'XTRAPP payload: removals');
+  assert.ok(/mergeCalls\(Array\.isArray\(j\.calls\) \? j\.calls : \[\], j\.callsDeleted \|\| \{\}\)/.test(src('app.js')), 'XTRAPP read merges calls');
+  const k = callsKit();
+  const call = { id: 'c9', ticker: 'GLD', createdAt: '2026-12-21T00:00:00Z' };
+  k.saveCalls([call]);
+  const { buildProbabilityData, applyProbabilityImport } = load(['buildProbabilityData', 'applyProbabilityImport'], {
+    pre: 'const loadTheses = () => [];',
+    globals: { loadCalls: k.loadCalls, loadCallTombstones: k.loadCallTombstones, mergeCalls: k.mergeCalls },
+  });
+  const doc = buildProbabilityData();
+  assert.deepStrictEqual(doc.calls, [call]);
+  assert.deepStrictEqual(doc.callsDeleted, {});
+  const k2 = callsKit();
+  const { applyProbabilityImport: imp2 } = load(['applyProbabilityImport'], {
+    globals: { mergeCalls: k2.mergeCalls },
+  });
+  assert.strictEqual(imp2({ calls: [call], callsDeleted: {} }), 0);   // no theses in the file - the calls still land
+  assert.deepStrictEqual(k2.loadCalls(), [call]);
+  assert.strictEqual(typeof applyProbabilityImport, 'function');
+});
+
 const only = process.argv[2];
 let ok = 0, fail = 0;
 for (const [name, fn] of TESTS) {

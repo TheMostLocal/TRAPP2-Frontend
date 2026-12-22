@@ -564,7 +564,10 @@ function renderCallsView(host) {
   });
   host.querySelectorAll('[data-callrm]').forEach(b => b.addEventListener('click', () => {
     const id = b.getAttribute('data-callrm');
-    saveCalls(loadCalls().filter(c => c.id !== id));
+    // z241 keep-forever: removing a call is the owner's decision - asked once, then recorded (a tombstone that travels in
+    // XTRAPP); the copies already saved (XTRAPP's history, Supabase) stay
+    if (typeof confirm === 'function' && !confirm('Remove this call from your list? The removal is recorded, and the copies already saved (XTRAPP history, Supabase) are kept.')) return;
+    if (typeof removeCall === 'function') removeCall(id); else saveCalls(loadCalls().filter(c => c.id !== id));
     renderProbabilityTab();
   }));
   host.querySelector('#calls-sync')?.addEventListener('click', async () => {
