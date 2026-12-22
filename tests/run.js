@@ -1057,7 +1057,29 @@ test('Z261 a Wikidata profile is used only when it is the company (12-22: UNH = 
   assert.strictEqual(globalThis.__z261state.company._factsRejected.UNH.name, 'University of New Hampshire');
   const ibm = await fetchTrapp2CompanyFacts('IBM');
   assert.ok(ibm && ibm.name === 'IBM' && ibm._identity === 'same website');
-  assert.ok(src('index.html').includes('app.js?v=20260615z261') && a.includes("var APP_JS_BUILD = '20260615z261';"));
+  assert.ok(/app\.js\?v=20260615z2(6[1-9]|[7-9]\d)/.test(src('index.html')) && /var APP_JS_BUILD = '20260615z2(6[1-9]|[7-9]\d)';/.test(a));   // z261 or later
+});
+
+test('Z263 the careers come only with a profile that is the company (12-22: BA showed British Airways\' Sean Doyle as its CEO)', async () => {
+  const mk = (profile) => {
+    const seen = [];
+    const { fetchTrapp2LeadershipCareer } = load(['fetchTrapp2LeadershipCareer'], { pre: `
+      const state = { _historyManifest: null };
+      const GH_RAW = 'https://raw.githubusercontent.com/TheMostLocal';
+      const fetchTrapp2CompanyFacts = async t => (${JSON.stringify(profile)});
+      const fetch = async url => { __seen.push(url); return { ok: true, json: async () => ({ ticker: 'BA', people: [{ name: 'Sean Doyle' }] }) }; };`,
+      globals: { __seen: seen } });
+    return { f: fetchTrapp2LeadershipCareer, seen };
+  };
+  const wrong = mk(null);                                        // z261 set British Airways aside: no profile
+  assert.strictEqual(await wrong.f('BA'), null);
+  assert.strictEqual(wrong.seen.length, 0, 'the career file is never read');
+  const right = mk({ name: 'IBM', _identity: 'same website' });
+  const c = await right.f('IBM');
+  assert.ok(c && c.people.length === 1 && right.seen[0].endsWith('/leadership/by_ticker/IBM.json'));
+  const ceo = extract('fnCEO');
+  assert.ok(ceo.includes('state.company?._factsRejected?.[String(ticker).toUpperCase()]') && ceo.includes("is another entity - <strong>"), 'the CEO function says why');
+  assert.ok(src('index.html').includes('app.js?v=20260615z263') && src('app.js').includes("var APP_JS_BUILD = '20260615z263';"));
 });
 
 const only = process.argv[2];
