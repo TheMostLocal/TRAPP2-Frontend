@@ -37,7 +37,7 @@
   if (typeof window === 'undefined' || window.__valuatioWrap) return;
   window.__valuatioWrap = true;
 
-  const VER = 'z236';
+  const VER = 'z251';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const TAB_KEY = 'valuatio.wrap.tab';
   const TABS = [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['checks', 'Checks']];
@@ -230,6 +230,22 @@
         + (mp.length ? `: ${mp.slice(0, 12).join(', ')}${mp.length > 12 ? ` +${mp.length - 12} more` : ''}` : ''),
         'The local runner publishes these to the mirror; a file it never publishes (or a path the app asks for that no longer exists) misses every visit.');
     }
+    // z251: which FX rates this browser converts foreign listings with - TRAPP2-1's rates.json (every 15 min while the
+    // local runner runs) or the ECB's official fixing (TRAPP2-ANALYTICS data/fx/official.json), whichever is newer
+    try {
+      const lc = (typeof window.loadFxRatesCache === 'function') ? window.loadFxRatesCache() : null;
+      const of = (typeof window.loadFxOfficial === 'function') ? window.loadFxOfficial() : null;
+      const la = lc && lc.updatedAt ? Date.parse(lc.updatedAt) : NaN;
+      const fd = of && of.latestDate;
+      const wk = !now.weekend;
+      if (!lc && !of) add('app.fx', 'error', 'App', 'No FX rates loaded - foreign listings convert with the hard-coded June-2026 table',
+        'TRAPP2-1 data/fx/rates.json (the mirror, then GitHub) and TRAPP2-ANALYTICS data/fx/official.json both failed.');
+      else if (wk && (!isFinite(la) || Date.now() - la > 6 * 3600e3)) add('app.fx', 'watch', 'App',
+        (isFinite(la) ? `TRAPP2-1's FX rates were written ${ago(lc.updatedAt)}` : 'No TRAPP2-1 FX rates')
+        + (fd ? ` - currencies convert at the ECB's ${fd} fixing where it is newer` : ' and no official rates loaded'),
+        'The local runner writes rates.json every 15 minutes while it runs; the ECB fixes once a day (14:15 CET).');
+      else add('app.fx', 'ok', 'App', `FX rates: TRAPP2-1 ${isFinite(la) ? fmtET(lc.updatedAt) : 'not loaded'}${fd ? ` · ECB fixing ${fd}` : ''}`);
+    } catch {}
     const rt = runnerTime(p.runner);
     if (m && m.on && rt && now.open && Date.now() - Date.parse(rt) > 45 * 60000) add('app.runner', 'stale', 'App', `The local runner's status was written ${ago(rt)}`, 'In the session it publishes every few minutes - check the Chromebook (valuatio status).');
     if (num(p.storage) != null && p.storage > 4.5e6) add('app.storage', 'watch', 'App', `Browser storage ${(p.storage / 1e6).toFixed(2)} MB of the 5 MB budget`);

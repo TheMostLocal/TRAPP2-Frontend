@@ -793,6 +793,53 @@ test('Z241 keep-forever - the calls ride in XTRAPP and in the PORT file, and the
   assert.strictEqual(typeof applyProbabilityImport, 'function');
 });
 
+test('Z251 official FX - the newer dated rate wins (TRAPP2-1 rates.json vs the ECB fixing); FX pairs fall back to the ECB series', () => {
+  const store = {};
+  const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+  const live = { updatedAt: '2026-12-22T15:30:00Z', rates: { EUR: { usdPer: 1.0451 }, KRW: { usdPer: 0.000686 } } };
+  const off = { latestDate: '2026-12-21', rates: { EUR: { usdPer: 1.0449, date: '2026-12-21', fixedAt: '2026-12-21T13:15:00Z' },
+                                                   TRY: { usdPer: 0.0274, date: '2026-12-21', fixedAt: '2026-12-21T13:15:00Z' } } };
+  const { fxRatePick, _fxOfficialSlim, fxRatesUsdPer } = load(['fxRatePick', '_fxOfficialSlim', 'fxRatesUsdPer'], {
+    pre: 'let _cache = null, _off = null; const loadFxRatesCache = () => _cache, loadFxOfficial = () => _off; ' +
+         'const FX_USD_PER_FALLBACK = { EUR: 1.17, TRY: 0.03, HUF: 0.0028 }; function __set(c, o) { _cache = c; _off = o; }',
+    globals: { localStorage: ls } });
+  // TRAPP2-1 fresh (today 1530Z) beats the ECB's 12-21 fixing; a currency TRAPP2-1 lacks comes from the ECB
+  assert.strictEqual(fxRatePick('EUR', live, off).src, 'TRAPP2-1 rates.json');
+  assert.strictEqual(fxRatePick('TRY', live, off).usdPer, 0.0274);
+  assert.strictEqual(fxRatePick('KRW', live, off).usdPer, 0.000686);
+  // the local runner off since 12-19: its file is older than the fixing -> the ECB rate
+  const old = { updatedAt: '2026-12-19T21:00:00Z', rates: live.rates };
+  const p = fxRatePick('eur', old, off);
+  assert.strictEqual(p.usdPer, 1.0449); assert.ok(/^ECB reference rate 2026-12-21/.test(p.src));
+  // an undated live file loses to a dated fixing; neither -> null
+  assert.strictEqual(fxRatePick('EUR', { rates: live.rates }, off).usdPer, 1.0449);
+  assert.strictEqual(fxRatePick('HUF', old, off), null);
+  // the slim copy kept in the browser: usdPer / date / fixedAt only, bad rows dropped
+  const slim = _fxOfficialSlim({ latestDate: '2026-12-21', rates: { eur: { usdPer: 1.0449, perUsd: 0.957, pair: 'EURUSD=X', date: '2026-12-21', fixedAt: 'x', src: 'ECB' },
+                                                                     BAD: { usdPer: 0 }, NAN: { usdPer: 'n/a' } } });
+  assert.deepStrictEqual(Object.keys(slim.rates), ['EUR']);
+  assert.deepStrictEqual(Object.keys(slim.rates.EUR).sort(), ['date', 'fixedAt', 'usdPer']);
+  assert.strictEqual(_fxOfficialSlim({}), null);
+  // the app's lookup (liveOnly = no hard-coded table): the dated rates first, the June table only when allowed
+  assert.strictEqual(typeof fxRatesUsdPer, 'function');
+  const a = src('app.js');
+  assert.ok(/const pick = fxRatePick\(currency\);\n  if \(pick\) return pick\.usdPer;/.test(a), 'fxRatesUsdPer asks fxRatePick first');
+  assert.ok(a.includes("const FX_OFFICIAL_URL = GH_RAW + '/TRAPP2-ANALYTICS/main/data/fx/official.json';"));
+  assert.ok(/fetchFxOfficialFile\(\)\.catch\(\(\) => \{\}\);\n    setInterval\(\(\) => \{ fetchFxOfficialFile\(\)/.test(a), 'loaded at start, hourly');
+  // FX pair histories: TRAPP2-1 first, then the ECB series, then the books; a stock never asks the FX folder
+  const { _histBases } = load(['_histBases'], { pre: "const GH_RAW = 'R'; const FX_OFFICIAL_HIST = 'R/TRAPP2-ANALYTICS/main/data/fx/history/'; const _histBookGet = () => null; const window = {};" });
+  assert.deepStrictEqual(_histBases('EURGBP=X').slice(0, 3), ['R/TRAPP2-1/main/data/history/', 'R/TRAPP2-ANALYTICS/main/data/fx/history/', 'R/TRAPP2/main/data/history/']);
+  assert.ok(!_histBases('AAPL').some(b => b.includes('/fx/')) && !_histBases('BTC-USD').some(b => b.includes('/fx/')) && !_histBases('KRW=X').some(b => b.includes('/fx/')));
+  // the ECB history file reads like a book's: {ticker, src, history: [[date, rate]]}
+  const { normalizeHistoryArray } = load(['normalizeHistoryArray']);
+  const h = normalizeHistoryArray({ ticker: 'AUDJPY=X', src: 'ECB', history: [['2026-12-18', 98.1], ['2026-12-21', 98.2]] }, 'AUDJPY=X');
+  assert.ok(Array.isArray(h) && h.length === 2 && h[1].price === 98.2 && String(h[1].date).startsWith('2026-12-21'));
+  // the Market Wrap report says which rates convert
+  const w = src('wrap.js');
+  assert.ok(w.includes("add('app.fx', 'watch', 'App',") && w.includes("const VER = 'z251';"));
+  assert.ok(src('index.html').includes('app.js?v=20260615z251') && src('index.html').includes("var want = '20260615z251'"));
+});
+
 const only = process.argv[2];
 let ok = 0, fail = 0;
 (async () => {                                // z243: a test may return a promise - it is awaited
