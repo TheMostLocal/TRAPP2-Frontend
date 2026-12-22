@@ -521,6 +521,52 @@ test('Z246 analyst calls - the app record, the backend rows (owner only, insert-
   assert.strictEqual(b.win, true);
 });
 
+// ------------------------------------------------------------------------------------------------ z249 ---
+test('Z249 equity stakes both ways - Amazon owns Anthropic, Anthropic is owned by Amazon (contract fixture from stakes.py on the real data)', () => {
+  const vm = require('vm');
+  const sb = { window: {}, console, document: { getElementById: () => null } };
+  vm.createContext(sb);
+  vm.runInContext(src('stakes.js'), sb);
+  const St = sb.window.Stakes;
+  assert.ok(St && St.version === 'z249' && typeof St.html === 'function');
+  const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/stakes_sample.json'), 'utf8'));
+  const prices = { ANT: 150, AMZN: 270 }, caps = { AMZN: 2.9e12, ANT: 2.0e12 };
+  const ctx = { price: t => prices[t] || null, mcap: t => caps[t] || null, name: t => ({ ANT: 'Anthropic', AMZN: 'Amazon.com' }[t] || null), money: v => St._usd(v) };
+  const txt = h => h.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
+  // the holder's page
+  const a = txt(St.html(doc, 'AMZN', ctx));
+  assert.ok(a.includes('WHAT AMZN OWNS'), 'the holder side');
+  assert.ok(a.includes('ANT Anthropic 1,936,452,353 Class N 14.5%'), a.slice(0, 400));
+  assert.ok(a.includes('$290.5B') && a.includes('$522.6B'), 'value now at the live $150 and the converted maximum');
+  assert.ok(a.includes('23.4%'), 'the converted maximum as a percent');
+  assert.ok(a.includes('$1.9B'), '$ per $1 of ANT');
+  assert.ok(a.includes('10.0%'), "the stake as a share of Amazon's market cap ($290.5B / $2.9T)");
+  assert.ok(a.includes('$18.0B') && a.includes('$272.5B') && a.includes('×16.1'), 'cash paid, the gain on it and the multiple');
+  assert.ok(a.includes('not yet checked'), 'not checked against the filing yet: says so');
+  assert.ok(a.includes('The value is not cash flow'), "entry 7's accounting note");
+  assert.ok(/BETA .*5\.3% of the class \(13G\)/.test(a), 'a 13G stake beside it, at its filed class percent');
+  // the holding's page
+  const o = txt(St.html(doc, 'ANT', ctx));
+  assert.ok(o.includes('WHO OWNS ANT - COMPANIES · 8 from the prospectus hold 29.2%'), o.slice(0, 300));
+  assert.ok(o.includes('AMZN Amazon.com 1,936,452,353 Class N') && o.indexOf('AMZN') < o.indexOf('GOOGL') && o.indexOf('GOOGL') < o.indexOf('NVDA'), 'largest first');
+  assert.ok(o.includes('$20.0B+'), "Google's cost is partial: '+' and no gain");
+  assert.ok(/TSM .*6,024,096 Class N .*TSMC Partners/.test(o), 'TSMC Partners named');
+  // checked in the filing: the ✓ links to the 424B4
+  const ok = JSON.parse(JSON.stringify(doc));
+  ok.stakes.forEach(r => { if (r.kind === 'prospectus') { r.checked = true; r.checkedIn = { form: '424B4', url: 'https://www.sec.gov/Archives/edgar/data/2130357/x/d424b4.htm', filed: '2026-11-18' }; } });
+  assert.ok(St.html(ok, 'ANT', ctx).includes('424B4 ✓'), 'checked');
+  // no live price: the SEC run's, marked *
+  const noLive = Object.assign({}, ctx, { price: () => null });
+  assert.ok(txt(St.html(doc, 'AMZN', noLive)).includes('$287.6B*'), "the SEC run's price, starred");
+  // nothing to show: nothing rendered; text from the file escaped
+  assert.strictEqual(St.html(doc, 'ZZZZ', ctx), '');
+  const evil = JSON.parse(JSON.stringify(doc)); evil.holdings.ANT.name = '<img src=x onerror=alert(1)>';
+  assert.ok(!St.html(evil, 'AMZN', ctx).includes('<img src=x'), 'escaped');
+  const page = src('pages/company.js');
+  assert.ok(page.includes('<div id="company-stakes"></div>') && page.includes("window.Stakes.renderInto('company-stakes', s.ticker)"));
+  assert.ok(src('index.html').includes('stakes.js?v=20260615z249'));
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 // ------------------------------------------------------------------------------------------------ z244 ---
 test('Z244 only the owner\'s device writes analytics_kv - a visitor\'s app (public anon key) pushed a restored, shorter NVDA thesis', async () => {
