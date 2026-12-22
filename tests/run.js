@@ -876,6 +876,91 @@ test('Z254 early-warning table - a change series shows its LEVEL (with the unit)
   assert.ok(src('index.html').includes('warning.js?v=20260615z254'));
 });
 
+test('Z257 site check SR-76 / SR-77 - the command box takes every symbol the app takes; the tape % is today\'s move, never yesterday\'s', () => {
+  const tre = /const TICKER_REGEX = [^\n]+;/.exec(src('app.js'))[0];
+  const { parseCommand } = load(['isValidTicker', 'parseCommand'], { pre: tre + "\nconst TERMINAL_FUNCTIONS = { GP: {}, DES: {}, HELP: {} };" });
+  for (const [cmd, t, m] of [['AUDUSD=X GP', 'AUDUSD=X', 'GP'], ['es=f gp', 'ES=F', 'GP'], ['^GSPC DES', '^GSPC', 'DES'], ['BTC-USD GP', 'BTC-USD', 'GP'],
+                             ['7203.T DES', '7203.T', 'DES'], ['GOOGL GP', 'GOOGL', 'GP'], ['BRK-B', 'BRK-B', null]]) {
+    const r = parseCommand(cmd);
+    assert.strictEqual(r.ticker, t, cmd); assert.strictEqual(r.mnem, m, cmd);
+  }
+  assert.strictEqual(parseCommand('HELP').ticker, null);
+  // the tape: the backend tape's session move first (SPY -0.58 % while its history's last two closes say +0.56 %)
+  const mk = (tape, sessionOpen, hist, row) => load(['priceChangeFromHistory', '_histChangeNow', '_tapeChangePct'], { pre: `
+    const vTapePrice = t => (${JSON.stringify(tape)})[t] || null;
+    const getSheetCacheObj = () => ({ data: { priceHistory: ${JSON.stringify(hist)} } });
+    const loadPriceHistCache = () => ({});
+    const marketSession = () => ({ isOpen: ${sessionOpen} });
+    const lastTradingDate = () => '2026-12-22';
+    const state = { stockbook: { rows: ${JSON.stringify(row ? [row] : [])} } };` })._tapeChangePct;
+  const hist = { SPY: [{ date: '2026-12-18', price: 670 }, { date: '2026-12-21', price: 673.75 }] };
+  near(mk({ SPY: { changePct: -0.58, tier: 'LIVE' } }, true, hist)('SPY'), -0.0058, 1e-12, 'the tape');
+  near(mk({ SPY: { changePct: -0.58, tier: 'STALE' } }, true, hist)('SPY'), -0.0058, 1e-12, 'a stale tape point is still the price shown beside it');
+  assert.strictEqual(mk({}, true, hist)('SPY'), null, 'in session with no tape point: not yesterday\'s +0.56 %');
+  assert.strictEqual(mk({}, true, hist, { ticker: 'SPY', changesPercentage: 0.56 })('SPY'), null, 'nor the book\'s last-run %');
+  near(mk({}, false, hist)('SPY'), 673.75 / 670 - 1, 1e-12, 'after the close: the last completed session');
+  near(mk({}, true, { SPY: [{ date: '2026-12-21', price: 673.75 }, { date: '2026-12-22', price: 669.84 }] })('SPY'), 669.84 / 673.75 - 1, 1e-12, 'a history with today\'s bar');
+  near(mk({ '^GSPC': { changePct: (7306.35 / 7349.16 - 1) * 100 } }, true, {})('^GSPC'), 7306.35 / 7349.16 - 1, 1e-12, 'an index with no cached history now shows its %');
+});
+
+test('Z257 site check SR-78 - DES: the yield is the book\'s decimal, the market cap in UNITS, a listing after the first bar is not an IPO, the SIC line is the industry', async () => {
+  const a = src('app.js');
+  const des = extract('fnDES');
+  assert.ok(des.includes('_researchDivYield(merged)') && !des.includes('dy < 0.001'), 'one yield reader');
+  assert.ok(des.includes('fmt$(merged.marketCap)') && !des.includes('formatHumanNumber(merged.marketCap)'), 'market cap through fmt$ (UNITS)');
+  assert.ok(/if \(merged\[k\] == null \|\| merged\[k\] === '' \|\| merged\[k\] === '—'\) merged\[k\] = v;/.test(des), 'the book row wins; enrichment fills blanks');
+  const { _researchDivYield } = load(['_researchDivYield'], { pre: 'const _num = v => (v == null || v === "" || !isFinite(+v)) ? null : +v;' });
+  assert.strictEqual((_researchDivYield({ dividendYield: 0.0081, _divYieldNormalized: true }) * 100).toFixed(2), '0.81', 'WMT 0.81 %, not 0.01 %');
+  assert.strictEqual((_researchDivYield({ dividendYield: 0.0257 }) * 100).toFixed(2), '2.57');
+  const { ipoDateView, _earliestIso } = load(['ipoDateView', '_earliestIso'], { pre: `
+    const getHistoryForTicker = t => t === 'WMT' ? [{ date: '2006-06-13', price: 15.1 }, { date: '2006-06-14', price: 15.2 }] : null;
+    const fetchGitHubHistory = async () => null; const window = {};` });
+  const w = await ipoDateView('WMT', '2025-12-09');
+  assert.strictEqual(w.label, 'Listed here'); assert.ok(/trading since 2006-06-13 or earlier, so not its IPO/.test(w.note));
+  assert.strictEqual((await ipoDateView('WMT', '1972-08-25')).label, 'IPO Date');
+  assert.strictEqual((await ipoDateView('NEWCO', '2025-12-09')).label, 'IPO Date', 'no history to check against: as given');
+  assert.strictEqual(_earliestIso('2025-12-09', '1972-08-25', null, 'None'), '1972-08-25');
+  assert.ok(a.includes('ipoDate: _earliestIso(polygon?.ipoDate, ov.IPODate)'));
+  const { _sicLike, _sicTitle } = load(['_sicLike', '_sicTitle']);
+  assert.ok(_sicLike('RETAIL-VARIETY STORES') && _sicLike('SERVICES-PREPACKAGED SOFTWARE') && !_sicLike('Retail') && !_sicLike('Consumer Defensive') && !_sicLike('IT'));
+  assert.strictEqual(_sicTitle('RETAIL-VARIETY STORES'), 'Retail-Variety Stores');
+  assert.ok(/sector: null,\n\s+industry: data\.sic_description \? _sicTitle\(data\.sic_description\) : null,/.test(a), 'Polygon\'s SIC line maps to industry');
+});
+
+test('Z257 site check SR-79 / SR-80 - the trends board says its time; the bot\'s risk figures: net of deposits, per trade, never off the tape', () => {
+  const tr = src('trends.js');
+  assert.ok(tr.includes('insideCard(doc, now)') && tr.includes('boardCard(doc, now)') && tr.includes("'Markets board' + asOfNote(doc, now)"));
+  assert.ok(/as of \$\{esc\(doc\.etTime\)\} ET, the trends run - the headline is the/.test(tr));
+  assert.ok(src('index.html').includes('trends.js?v=20260615z257'));
+  assert.ok(extract('loadBotPriceHistories').includes('Object.assign(_botCloseCache, gotC)') && !extract('loadBotPriceHistories').includes('_botCloseCache[t] = '), 'the closes switch in at once');
+  const mk = (series, closes, bets) => load(['_betTrimEvents', '_betExitRealized', 'botTradePl', 'botSettledStats', 'botRiskMetrics'], { pre: `
+    const _botDailySeries = () => ${JSON.stringify(series)};
+    const _botCloseCache = ${JSON.stringify(closes)};
+    const BOT_STARTING_BANKROLL = 100000;
+    const botMarkToMarket = () => ({ bets: ${JSON.stringify(bets)}, capitalBase: 100000 });
+    const botTickerLedger = () => ({ positions: [], openPositions: [], totalRealized: 0, totalUnrealized: 0 });
+    const _botPriceOf = () => null; const getHistoryForTicker = () => null; const getStockbookRow = () => null;` }).botRiskMetrics;
+  const bets = [
+    { ticker: 'AAA', status: 'closed', pnl: 300, entryDate: '2026-06-16', instrument: 'shares' },
+    { ticker: 'BBB', status: 'closed', pnl: -200, entryDate: '2026-06-17', instrument: 'shares' },
+    { ticker: 'CCC', status: 'closed', pnl: 100, entryDate: '2026-06-17', instrument: 'shares', trims: [{ date: '2026-06-18', realized: 50 }], realizedTrim: 50 },
+    { ticker: 'GLD', status: 'open', pnl: 0, entryDate: '2026-06-18', instrument: 'shares' },
+    { ticker: 'DJT', status: 'open', pnl: 0, entryDate: '2026-12-15', instrument: 'option', optionType: 'put' }];
+  const series = [{ date: '2026-06-18', value: 100000, flow: 0 }, { date: '2026-06-22', value: 103929.07, flow: 3429.07 }, { date: '2026-06-23', value: 103000, flow: 0 },
+                  { date: '2026-06-24', value: 104000, flow: 0 }, { date: '2026-06-25', value: 104500, flow: 0 }, { date: '2026-06-26', value: 104400, flow: 0 }];
+  const r = mk(series, { AAA: [{ d: '2026-06-16', c: 10 }] }, bets)();
+  near(r.bestDay, 1000 / 103000, 1e-9, 'the $3,429.07 adjustment day counts +0.5 %, not +3.9 % - the best day is 06-24\'s +0.97 %');
+  near(r.worstDay, 103000 / 103929.07 - 1, 1e-9);
+  near(r.maxDD, 103000 / 103929.07 - 1, 1e-9, 'the drawdown on the time-weighted index');
+  assert.strictEqual(r.profitFactor, 400 / 200, 'per trade: (300 + 100) / 200 - CCC\'s exit 50 + trim 50');
+  near(r.expectancy, 200 / 3, 1e-9, 'per closed trade');
+  assert.deepStrictEqual(r.noHist, ['BBB', 'CCC', 'GLD'], 'names with no daily close');
+  assert.strictEqual(r.optCount, 1);
+  const r0 = mk(series, {}, bets)();
+  assert.ok(r0.closesIn === false && r0.bestDay === null && r0.worstDay === null && r0.maxDD === null && r0.annVol === null && r0.sharpe === null, 'before the closes: no series figure off the tape');
+  assert.strictEqual(r0.profitFactor, 2, 'the trade figures need no closes');
+});
+
 const only = process.argv[2];
 let ok = 0, fail = 0;
 (async () => {                                // z243: a test may return a promise - it is awaited
