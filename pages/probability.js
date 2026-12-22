@@ -574,7 +574,12 @@ function renderCallsView(host) {
     const msg = host.querySelector('#calls-msg');
     if (typeof analyticsSupabasePushKV !== 'function') { msg.textContent = 'analytics Supabase not configured'; return; }
     msg.textContent = 'syncing…';
-    try { const n = await analyticsSupabasePushKV(); msg.textContent = `✓ pushed ${n} row(s)`; }
+    try {
+      const n = await analyticsSupabasePushKV();
+      const why = typeof window.analyticsPushStatus === 'function' ? window.analyticsPushStatus() : null;
+      // z244: only the owner's device writes the shared record (GitHub token or the owner sign-in)
+      msg.textContent = !n && why === 'not-owner' ? 'not sent - only your own device (GitHub token or the owner sign-in) writes the shared record' : `✓ pushed ${n} row(s)`;
+    }
     catch { msg.textContent = 'sync failed — check Analytics Supabase config'; }
   });
   host.querySelectorAll('.bot-ticker-link').forEach(el => el.addEventListener('click', () => {

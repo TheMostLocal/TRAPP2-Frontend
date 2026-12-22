@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z242';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z244';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z241';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded)
+const VALUATIO_BUILD = '20260615z244';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -38782,8 +38782,15 @@ async function analyticsSupabaseLoadKV(category) {
 //   TRAPP2-ANALYTICS supabase/anon_write_lock.sql.
 function _analyticsWriteHeaders(extra) {
   const anon = getAnalyticsSupabaseAnon();
-  return { 'apikey': anon, 'Authorization': `Bearer ${anon}`, 'Content-Type': 'application/json', ...(extra || {}) };
+  let bearer = anon;
+  try {   // z244: the owner's session when the analytics tables are in the PORT project (they are: one project)
+    const sess = (typeof _portAuthGet === 'function') ? _portAuthGet() : null;
+    const pu = (typeof getPortSupabaseUrl === 'function') ? getPortSupabaseUrl() : '';
+    if (sess && sess.access_token && pu && pu === getAnalyticsSupabaseUrl()) bearer = sess.access_token;
+  } catch {}
+  return { 'apikey': anon, 'Authorization': `Bearer ${bearer}`, 'Content-Type': 'application/json', ...(extra || {}) };
 }
+if (typeof window !== 'undefined') window.analyticsPushStatus = () => _analyticsLastPushError;   // z244: 'not-owner' / 'forbidden' / …
 let _analyticsLastPushError = null;   // 'forbidden' | 'http-NNN' | 'network' | 'no-regime' | null
 
 // Push the research grades the app currently holds → research_grades table.
@@ -38892,8 +38899,22 @@ async function analyticsSupabasePushAll() {
 //   • call:<id> + calls:leaderboard:<window> — analyst calls and their win-rate rollup
 //   (z223: regime:* rows are the pipeline's)
 // keyed so the table's `category` (text before ':') groups them.
+// z244: only the OWNER's device writes the shared record. Every browser gets the public anon key (z143, so anyone can
+// read), and a visitor's app pushed whatever it had: at 0747 ET 12-22 a browser that had just restored the theses from the
+// public XTRAPP copy overwrote probability:NVDA with a shorter history (13 of 14 timeline points, 18 of 21 snapshots) -
+// caught and kept by z241's kept_rows, put back 0752 ET. The owner's device is the one with the GitHub token (XTRAPP) or the
+// owner sign-in (Data Sources -> Portfolio); a restore from XTRAPP / the repo is not an edit, so it never pushes either.
+function _analyticsOwnerDevice() {
+  try {
+    return !!((typeof hasGitHubToken === 'function' && hasGitHubToken()) || (typeof portAuthSignedIn === 'function' && portAuthSignedIn()));
+  } catch { return false; }
+}
 async function analyticsSupabasePushKV() {
   if (!analyticsSupabaseConfigured()) return 0;
+  if (!_analyticsOwnerDevice()) { _analyticsLastPushError = 'not-owner'; return 0; }
+  if (typeof _xtSync !== 'undefined' && _xtSync && _xtSync.mergeDepth > 0) return 0;   // merging a copy is not an edit
+  // z244: signed in as the owner, and the analytics tables live in the PORT project (one project) -> write as the owner
+  try { if (typeof portAuthSignedIn === 'function' && portAuthSignedIn() && typeof portAuthEnsureFresh === 'function') await portAuthEnsureFresh(); } catch {}
   const now = new Date().toISOString();
   const rows = [];
   try {

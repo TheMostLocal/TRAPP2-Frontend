@@ -311,6 +311,43 @@ test('F12 Find a Contract - the headline odds use the date\'s ATM IV (the Option
 });
 
 // -------------------------------------------------------------------------------------------------- run ---
+// ------------------------------------------------------------------------------------------------ z244 ---
+test('Z244 only the owner\'s device writes analytics_kv - a visitor\'s app (public anon key) pushed a restored, shorter NVDA thesis', async () => {
+  const sent = [];
+  const G = {};
+  const mk = (owner, merging) => load(['_analyticsOwnerDevice', 'analyticsSupabasePushKV'], {
+    pre: `let _analyticsLastPushError = null; const _xtSync = { mergeDepth: ${merging ? 1 : 0} }; G.err = () => _analyticsLastPushError;`,
+    globals: {
+      G, analyticsSupabaseConfigured: () => true, hasGitHubToken: () => owner, portAuthSignedIn: () => false, portAuthEnsureFresh: async () => {},
+      loadTheses: () => [{ id: 't1792449969190', ticker: 'NVDA', probTimeline: [1, 2] }], loadCalls: () => [], callsBySource: () => [], scoreCall: c => c,
+      getAnalyticsSupabaseUrl: () => 'https://gixs.supabase.co', _analyticsWriteHeaders: h => h || {},
+      fetch: async (url, init) => { sent.push([url, JSON.parse(init.body)]); return { ok: true, text: async () => '' }; },
+    },
+  });
+  // 0747 ET 12-22: a fresh browser (no token, not signed in) restored XTRAPP's copy and pushed it - now it pushes nothing
+  let f = mk(false, false);
+  assert.strictEqual(await f.analyticsSupabasePushKV(), 0);
+  assert.strictEqual(G.err(), 'not-owner');
+  assert.strictEqual(sent.length, 0);
+  // the owner's device while it merges a copy (XTRAPP / the repo): not an edit, nothing pushed
+  f = mk(true, true);
+  assert.strictEqual(await f.analyticsSupabasePushKV(), 0);
+  assert.strictEqual(sent.length, 0);
+  // the owner's device, a real save: pushed
+  f = mk(true, false);
+  assert.strictEqual(await f.analyticsSupabasePushKV(), 1);
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(sent[0][1][0].key, 'probability:NVDA');
+  // signed in as the owner and the analytics tables in the PORT project: the write carries the owner's session, else the anon key
+  const hdr = (sess, portUrl) => load(['_analyticsWriteHeaders'], { globals: {
+    getAnalyticsSupabaseAnon: () => 'anon-key', _portAuthGet: () => sess, getPortSupabaseUrl: () => portUrl, getAnalyticsSupabaseUrl: () => 'https://gixs.supabase.co' } })._analyticsWriteHeaders();
+  assert.strictEqual(hdr({ access_token: 'owner-jwt' }, 'https://gixs.supabase.co').Authorization, 'Bearer owner-jwt');
+  assert.strictEqual(hdr({ access_token: 'owner-jwt' }, 'https://other.supabase.co').Authorization, 'Bearer anon-key');
+  assert.strictEqual(hdr(null, 'https://gixs.supabase.co').Authorization, 'Bearer anon-key');
+  assert.strictEqual(hdr(null, '').apikey, 'anon-key');
+  assert.ok(/not-owner/.test(src('pages/probability.js')), 'the Calls sync button says why nothing was sent');
+});
+
 // ------------------------------------------------------------------------------------------------ z243 ---
 // numeraire.js is one closure, so it is run whole in a small sandbox (no page) and read through window.Numeraire.
 function numeraireSandbox(loader) {
