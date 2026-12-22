@@ -311,13 +311,13 @@ test('F12 Find a Contract - the headline odds use the date\'s ATM IV (the Option
 });
 
 // ------------------------------------------------------------------------------------------------ z245 ---
-test('Z247 Credit in context - the Credit page reads credit_context.json (contract fixture from credit_context.py on the real 12-18 data)', () => {
+test('Z247 + Z248 Credit in context - the Credit page reads credit_context.json, the Fed by the books (contract fixture from credit_context.py on the real 12-18 data)', () => {
   const vm = require('vm');
   const sb = { window: {}, console, document: { getElementById: () => null } };
   vm.createContext(sb);
   vm.runInContext(src('credit.js'), sb);
   const C = sb.window.CreditTab;
-  assert.ok(C && typeof C._contextHtml === 'function' && C.version === 'z247');
+  assert.ok(C && typeof C._contextHtml === 'function' && C.version === 'z248');
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/credit_context_sample.json'), 'utf8'));
   const h = C._contextHtml(doc);
   const text = h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -326,8 +326,17 @@ test('Z247 Credit in context - the Credit page reads credit_context.json (contra
   assert.ok(text.includes('Recent high 3.91% on Dec 15, 2026 - the widest since Apr 30, 2025 (3.94%)'), "entry 8's FRED check");
   assert.ok(text.includes('12 months up 19 of 25 (76%) · median +17.0% up 79% · median +11.7%'), 'after a widening vs every day');
   assert.ok(text.includes('A new recession began within a year after 1 of 25'), 'recessions, with the base rate');
-  assert.ok(text.includes('LOAN OFFICERS TIGHTENING net 1.7% · small firms 5.1%') && text.includes('Banks are not elevated: the credit move stays context.'));
-  assert.ok(text.includes("The Fed's side is shown, not scored."));
+  assert.ok(text.includes('LOAN OFFICERS TIGHTENING net 1.7% · small firms 5.1%'));
+  // z248: the Fed by the books, the verdict, the evidence against every recession
+  assert.ok(text.includes('THE FED - WEAK WHEN PUSHED INTO CRISIS MODE'), 'the Fed signs');
+  assert.ok(text.includes('Fast cuts no fed funds 3.88% (Nov 2026), +0.25 pt in 6 months'), 'fast cuts read');
+  assert.ok(text.includes('not inverted in the last year'), 'the curve read');
+  assert.ok(text.includes('Emergency lending not read discount-window primary credit - arrives with the next early-warning fetch'), 'not fetched yet: says so, not "no"');
+  assert.ok(text.includes('room to cut 3.88 pts'), 'out of room as context');
+  assert.ok(text.includes('Neither banks nor the Fed show weakness: the credit move stays context.'), 'the verdict');
+  assert.ok(/Banks \+ Fed together 1990 39 64% 18% 3 of 4 1 of 5/.test(text), 'the evidence row for both together');
+  assert.ok(/Fed weakness \(fast cuts or a bull-steepening un-inversion\) 1955 143 51% 26% 7 of 10 7 of 24/.test(text), 'the Fed row');
+  assert.ok(text.includes('Why these signs (the books and the professionals)'), 'the sources');
   assert.ok(/High yield .*on/.test(text) && text.includes('RECENT EPISODES'), 'the open episode in the table');
   assert.ok(h.includes('min-width:440px') && h.includes('overflow-x:auto'), 'tables scroll on a phone');
   const evil = JSON.parse(JSON.stringify(doc)); evil.now.read = '<img src=x onerror=alert(1)>'; evil.fact.text = '<script>x</script>';
@@ -336,7 +345,7 @@ test('Z247 Credit in context - the Credit page reads credit_context.json (contra
   assert.ok(C._contextHtml(null).includes("arrives with TRAPP2-ANALYTICS' next Today's Trends run"), 'no file yet: says what it waits for');
   const bare = { series: { hy: doc.series.hy }, now: { asOf: '2026-12-18', episodeOn: [] } };
   assert.ok(C._contextHtml(bare).includes('No credit-stress episode on'), 'a partial file still renders');
-  assert.ok(src('index.html').includes('credit.js?v=20260615z247'));
+  assert.ok(src('index.html').includes('credit.js?v=20260615z248'));
 });
 
 test('Z245 What comes next - the card reads the pipeline\'s own files (contract fixtures from transitions.py on the real regime read)', () => {
