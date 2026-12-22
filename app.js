@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z257';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z258';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z257';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z258';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -1250,6 +1250,43 @@ function ensureRowNormalized(row) {
   row._currencyUnconverted = false;
   return row;
 }
+
+// z258: a foreign listing's VALUATION runs in USD - z123's rule, which only the book rows kept. The valuation stock came
+// from the sheet / Yahoo in the LOCAL currency and was used as dollars: 7203.T (Toyota, Tokyo) read "Current Price
+// $3,440" (yen), its intrinsic value ¥10.8k showed as 2.99 oz gold (about $10,800 a share), the Units quote card read
+// +16,190 % (¥3,440 against yesterday's USD close), and syncStockToStockbook then wrote ¥3,440 into the book's USD row.
+// The book rows' own rule converts it (price-like fields at the trading rate, sub-units too; statements at the reporting
+// rate); a price already in dollars (it matches the book row's USD price) is left alone, and so is a 52-week figure
+// that is already in dollars beside a local price (the sources mix).
+function _valuationToUsd(stock) {
+  if (!stock || !stock.ticker || stock._usdNormalized) return stock;
+  if (typeof rowUnitKind === 'function' && rowUnitKind(stock) !== 'money') return stock;
+  const ccy = (stock.currency && stock.currency !== 'USD') ? stock.currency : _tickerLocalCurrency(stock.ticker);
+  if (!ccy || ccy === 'USD') return stock;
+  const row = (typeof getStockbookRow === 'function') ? getStockbookRow(stock.ticker) : null;
+  if (row) { try { ensureRowNormalized(row); } catch (e) {} }
+  const px = +stock.price;
+  if (row && row._usdNormalized && +row.price > 0 && px > 0 && Math.abs(px / +row.price - 1) < 0.25) {   // already dollars
+    stock._usdNormalized = true; stock._localCurrency = row._localCurrency || ccy; stock._fxRate = row._fxRate; return stock;
+  }
+  const before = {};
+  for (const f of ['priorClose', 'high52', 'low52', 'fmpHigh52', 'fmpLow52', 'operatingCashFlow', 'capex']) before[f] = stock[f];
+  ensureRowNormalized(stock);
+  if (!stock._usdNormalized) return stock;                     // no FX rate: flagged _currencyUnconverted, nothing invented
+  const usd = +stock.price;
+  for (const f of ['priorClose', 'high52', 'low52', 'fmpHigh52', 'fmpLow52']) {
+    const was = +before[f];
+    if (!(was > 0) || !(usd > 0)) continue;
+    const nowR = +stock[f] / usd, wasR = was / usd;           // a 52-week high a fifth of the price is not a 52-week high
+    if ((nowR < 0.2 || nowR > 5) && wasR >= 0.2 && wasR <= 5) { stock[f] = was; if (stock._localFinancials) delete stock._localFinancials[f]; }
+  }
+  const fr = stock._finRate;
+  if (fr != null && fr > 0 && fr !== 1) for (const f of ['operatingCashFlow', 'capex']) {
+    if (typeof before[f] === 'number' && isFinite(before[f])) { stock._localFinancials[f] = before[f]; stock[f] = before[f] * fr; }
+  }
+  return stock;
+}
+if (typeof window !== 'undefined') window._valuationToUsd = _valuationToUsd;
 
 // USD market cap for a row, normalizing on demand. Returns
 // { value, converted, currency, discrepancy } — discrepancy=true means we
@@ -7569,6 +7606,10 @@ function syncStockToStockbook(stock) {
 
   // Fields to mirror from canonical → stockbook. Only updates if the new
   // value is non-null; preserves stockbook-only fields like custom notes.
+  // z258: a valuation stock still in its local currency (no FX rate) never writes its money fields into a book row
+  // that is in USD - that put ¥3,440 into 7203.T's dollar row
+  const _ex = idx >= 0 ? rows[idx] : null;
+  const _localOnly = !!(_ex && _ex._usdNormalized && _ex._localCurrency && _ex._localCurrency !== 'USD' && !stock._usdNormalized);
   const mirror = {
     ticker,
     name:        stock.name        ?? null,
@@ -7576,11 +7617,11 @@ function syncStockToStockbook(stock) {
     subSector:   stock.subSector   ?? null,
     industry:    stock.industry    ?? null,
     description: stock.description ?? null,
-    price:       stock.price       ?? null,
-    marketCap:   stock.marketCap   ?? null,
+    price:       _localOnly ? null : (stock.price     ?? null),
+    marketCap:   _localOnly ? null : (stock.marketCap ?? null),
     pe:          stock.pe          ?? null,
     beta:        stock.beta        ?? null,
-    eps:         stock.eps         ?? null,
+    eps:         _localOnly ? null : (stock.eps       ?? null),
     polygonLogo: stock.polygonLogo ?? null,
     fcsLogo:     stock.fcsLogo     ?? null,
     image:       stock.image       ?? null,
@@ -7826,7 +7867,7 @@ async function loadValuation(savedRecord = null) {
   if (_ls) _ls.begin(ticker);
   try {
     const raw = await fetchStock(ticker);
-    const stock = normalizeStock(raw);
+    const stock = _valuationToUsd(normalizeStock(raw));   // z258: a foreign listing's model runs in USD
     state.stock = stock;
     // Merge any richer fetched financial fields back into the stockbook row so
     // the Research tab gains coverage from what valuation pulled (foreign ADRs
@@ -19962,13 +20003,17 @@ function renderTodayStrip(stock) {
     return num / 100;
   }
 
-  const last = stock.price ?? parseNum(raw['last price'] || raw['price'] || raw['close']);
-  const change = parseNum(raw['change']);
+  // z258: the sheet's intraday cells are in the LISTING's currency; the book row's price factor (sub-units too) puts them
+  // in dollars beside the stock's USD price - 7203.T's strip mixed ¥ cells with a converted last price
+  const _k = (sbRow && sbRow._usdNormalized && +sbRow._fxRate > 0 && (typeof rowUnitKind !== 'function' || rowUnitKind(sbRow) === 'money')) ? +sbRow._fxRate : 1;
+  const _kv = v => (v == null ? v : v * _k);
+  const last = stock.price ?? _kv(parseNum(raw['last price'] || raw['price'] || raw['close']));
+  const change = _kv(parseNum(raw['change']));
   const changePct = parsePctCell(raw['changepct']);
-  const open = parseNum(raw['priceopen'] || raw['price open'] || raw['open']);   // z134: the pipeline writes priceopen (Yahoo's official open)
-  const high = parseNum(raw['high']);
-  const low = parseNum(raw['low']);
-  const prevClose = parseNum(raw['closeyest'] || raw['prev close']);
+  const open = _kv(parseNum(raw['priceopen'] || raw['price open'] || raw['open']));   // z134: the pipeline writes priceopen (Yahoo's official open)
+  const high = _kv(parseNum(raw['high']));
+  const low = _kv(parseNum(raw['low']));
+  const prevClose = _kv(parseNum(raw['closeyest'] || raw['prev close']));
   const volume = parseNum(raw['volume']);
   const tradetime = (raw['tradetime'] || raw['date'] || '').toString().trim();
 
@@ -19983,7 +20028,7 @@ function renderTodayStrip(stock) {
   // z134: an index is a level (no "$"); an FX pair its market quote
   const _kind = (typeof rowUnitKind === 'function' && stock && stock.ticker) ? rowUnitKind({ ticker: stock.ticker }) : 'money';
   const fmtPrice = (v) => v == null ? '—' : _kind === 'index' ? (+v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : _kind === 'fx' && typeof fmtFxRate === 'function' ? fmtFxRate(v) : fmt$(v);
-  const fmtChange = (v) => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(2);
+  const fmtChange = (v) => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(_kind === 'fx' || (Math.abs(v) > 0 && Math.abs(v) < 0.01) ? 4 : 2);   // z258: an FX pair's +0.0042, not +0.00
   const fmtPct = (v) => v == null ? '—' : (v >= 0 ? '+' : '') + (v * 100).toFixed(2) + '%';
   const fmtVol = (v) => {
     if (v == null) return '—';

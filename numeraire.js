@@ -492,14 +492,19 @@
     }
     const n = usdNow(d), row = rowOf(tk);
     try { if (row && typeof ensureRowNormalized === 'function') ensureRowNormalized(row); } catch (e) {}
-    const px = row && !row._currencyUnconverted && +row.price > 0 ? +row.price : (stock && +stock.price);   // USD
+    // z258: dollars only - the book row once normalised, else the valuation stock if it is in USD (converted, or a listing
+    // with no local currency). The fallback took a yen price as dollars: 7203.T read 0.95 oz gold, +16,190 %.
+    const _loc = (typeof window._tickerLocalCurrency === 'function') ? window._tickerLocalCurrency(tk) : null;
+    const rowUsd = row && !row._currencyUnconverted && (row._usdNormalized || !_loc) && +row.price > 0 ? +row.price : null;
+    const stUsd = stock && +stock.price > 0 && (stock._usdNormalized || (!_loc && (!stock.currency || stock.currency === 'USD'))) ? +stock.price : null;
+    const px = rowUsd != null ? rowUsd : stUsd;   // USD
     const parts = [];
     if (n && px > 0) {
       const r = px / n.v;
       parts.push(`<span style="color:var(--amber);font-weight:700">1 ${esc(tk)} = ${esc(d.symbol + fmtUnits(r) + d.suffix)}</span>`);
       parts.push(`<span>1 ${esc(d.short)} = ${esc(fmtUnits(1 / r))} ${esc(tk)}</span>`);
       parts.push(`<span>1 ${esc(d.short)} = $${n.v.toLocaleString('en-US', { minimumFractionDigits: n.v < 1 ? 4 : 2, maximumFractionDigits: n.v < 1 ? 6 : 2 })}${n.at ? ' · ' + esc(fmtET(n.at)) : ''}</span>`);
-    } else parts.push(`<span>no ${esc(d.tag)} price - amounts stay in USD</span>`);
+    } else parts.push(!n ? `<span>no ${esc(d.tag)} price - amounts stay in USD</span>` : `<span>no dollar price for ${esc(tk)} yet (${esc(_loc || 'local')} quote, no FX rate) - its ${esc(d.short)} figures wait for it</span>`);   // z258
     const stl = staleNote(d);
     if (stl) parts.push(`<span style="color:var(--amber)">${esc(stl)}</span>`);
     parts.push(`<span style="color:var(--ink-faint)">master switch: every amount in ${esc(d.short)} at its own day's price - today's at today's, a chart point or a fill at its day's, a statement over its period · the model and the bot run in USD</span>`);

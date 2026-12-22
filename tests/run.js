@@ -648,7 +648,7 @@ test('Z243 Units picker - it loads the books itself: "gold" read "No asset in th
   const code = src('numeraire.js');
   assert.ok(/place\(\);\s*\n\s*ensureBooks\(\);/.test(code), 'openPop asks for the books');
   assert.ok(/if \(saved && saved !== 'USD'\) \{[\s\S]{0,200}ensureBooks\(\);/.test(code), 'a unit saved from an earlier visit asks too');
-  assert.ok(src('index.html').includes('numeraire.js?v=20260615z243'));
+  assert.ok(/numeraire\.js\?v=20260615z2(4[3-9]|[5-9]\d)/.test(src('index.html')))   // z258: z243 or later;
 });
 
 // ------------------------------------------------------------------------------------------------ z242 ---
@@ -959,6 +959,42 @@ test('Z257 site check SR-79 / SR-80 - the trends board says its time; the bot\'s
   const r0 = mk(series, {}, bets)();
   assert.ok(r0.closesIn === false && r0.bestDay === null && r0.worstDay === null && r0.maxDD === null && r0.annVol === null && r0.sharpe === null, 'before the closes: no series figure off the tape');
   assert.strictEqual(r0.profitFactor, 2, 'the trade figures need no closes');
+});
+
+test('Z258 a foreign listing\'s valuation runs in USD (7203.T): the stock converts at the book\'s rule, a dollar price stays, the book row is never written in yen', () => {
+  const a = src('app.js');
+  const esc = /const EXCHANGE_SUFFIX_CURRENCY = \{[\s\S]*?\n\};/.exec(a)[0];
+  const mk = (rowOf, jpy) => load(['_isCnIndexCode', 'rowUnitKind', '_tickerLocalCurrency', '_restoreLocalRow', 'normalizeRowToUSD', 'ensureRowNormalized', '_valuationToUsd'], { pre: esc + `
+    const _fxRateToUSD = c => (c === 'JPY' ? ${jpy} : c === 'GBP' ? 1.27 : null);
+    const getStockbookRow = t => (${JSON.stringify(rowOf || {})})[t] || null; const window = {};` })._valuationToUsd;
+  const toyota = () => ({ ticker: '7203.T', currency: 'USD', price: 3440, marketCap: 3440 * 13.0e9, eps: 345.15, totalDebt: 43.2e12, cash: 14.23e12,
+    freeCashFlow: -3.04e12, ebitda: 5.95e12, operatingCashFlow: 4.2e12, capex: -7.2e12, high52: 22.11, low52: 21.27, priorClose: 3420 });
+  const s = mk(null, 0.0062)(toyota());
+  assert.ok(s._usdNormalized && s._localCurrency === 'JPY');
+  near(s.price, 3440 * 0.0062, 1e-9, 'price $21.33, not "$3,440"');
+  near(s.eps, 345.15 * 0.0062, 1e-9); near(s.totalDebt, 43.2e12 * 0.0062, 1); near(s.freeCashFlow, -3.04e12 * 0.0062, 1);
+  near(s.operatingCashFlow, 4.2e12 * 0.0062, 1); near(s.capex, -7.2e12 * 0.0062, 1);
+  near(s.priorClose, 3420 * 0.0062, 1e-9, 'a yen close converts');
+  assert.strictEqual(s.high52, 22.11, 'a 52-week figure already in dollars beside a yen price is left alone');
+  assert.strictEqual(s.low52, 21.27);
+  // a dollar price (it matches the book row's USD price) is not converted again
+  const row = { ticker: '7203.T', currency: 'JPY', price: 21.33, _usdNormalized: true, _localPrice: 3440, _localCurrency: 'JPY', _fxRate: 0.0062 };
+  const d = mk({ '7203.T': row }, 0.0062)(Object.assign(toyota(), { price: 21.40 }));
+  assert.ok(d._usdNormalized && d.price === 21.40 && d.eps === 345.15, 'flagged, not converted');
+  // a US listing and an index are untouched; no FX rate converts nothing and says so
+  const us = mk(null, 0.0062)({ ticker: 'AAPL', currency: 'USD', price: 270 });
+  assert.ok(us.price === 270 && !us._usdNormalized);
+  const ix = mk(null, 0.0062)({ ticker: '^N225', currency: 'JPY', price: 50000 });
+  assert.strictEqual(ix.price, 50000);
+  const nofx = mk(null, 'null')(toyota());
+  assert.ok(nofx.price === 3440 && nofx._currencyUnconverted === true && !nofx._usdNormalized, 'nothing invented without a rate');
+  // the wiring
+  assert.ok(a.includes('const stock = _valuationToUsd(normalizeStock(raw));'));
+  assert.ok(/price:\s+_localOnly \? null : \(stock\.price/.test(extract('syncStockToStockbook')), 'a local-currency stock never writes the USD row');
+  assert.ok(extract('renderTodayStrip').includes("const open = _kv(parseNum(raw['priceopen']"), 'the strip\'s sheet cells in dollars');
+  const nm = src('numeraire.js');
+  assert.ok(nm.includes('const px = rowUsd != null ? rowUsd : stUsd;') && !nm.includes(': (stock && +stock.price);   // USD'), 'the Units card takes dollars only');
+  assert.ok(src('index.html').includes('numeraire.js?v=20260615z258'));
 });
 
 const only = process.argv[2];
