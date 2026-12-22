@@ -12,6 +12,10 @@
      • The books' credit ETFs (HYG, JNK, LQD, EMB, VCSH) — price return, distributions excluded.
    Read: junk spread level (tight < 300 bp · normal < 450 · wide < 650 · stressed < 900 · distressed),
    its 1-month move, CCC − BB (decompression = the weakest credits lagging), HY − IG.
+   z247 (build order #7, TRAPP2-FIRM STATUS §1r entries 8 + 11): CREDIT IN CONTEXT - TRAPP2-ANALYTICS
+   data/derived/credit_context.json (pipeline/credit_context.py, written by Today's Trends): is a credit-stress episode
+   on (the spread 1.00 pt (HY) / 0.50 pt (Baa) above its 6-month low), what the S&P 500 did after every past one against
+   every day, and the banks + Fed beside it. Context, not a driver: the bot doesn't read it.
    ========================================================================== */
 (function () {
   'use strict';
@@ -67,6 +71,68 @@
     if (dec != null) parts.push(`CCC − BB ${Math.round(dec)} bp${dec1m != null ? ` (${bp(dec1m)} 1M${dec1m >= 25 ? ': the weakest credits are lagging — decompression' : dec1m <= -25 ? ': the weakest credits are catching up — reach for yield' : ''})` : ''}`);
     if (ig && ig.length) parts.push(`IG ${Math.round(L(ig) * 100)} bp (${bp(M(ig))} 1M)`);
     return { text: parts.join(' · '), regime: rg, hyBp, hy1m, p };
+  }
+
+  // ---------------------------------------------------------------- z247 credit in context ----
+  const CTX = { doc: null, at: 0 };
+  async function loadContext() {
+    if (CTX.doc && Date.now() - CTX.at < 10 * 60000) return CTX.doc;
+    try { CTX.doc = await getJSON(`${RAW()}/TRAPP2-ANALYTICS/main/data/derived/credit_context.json`); CTX.at = Date.now(); } catch (e) { CTX.doc = null; }
+    return CTX.doc;
+  }
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const day = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || '')); return m ? `${MON[+m[2] - 1]} ${+m[3]}, ${m[1]}` : '—'; };
+  const mon = s => { const m = /^(\d{4})-(\d{2})/.exec(String(s || '')); return m ? `${MON[+m[2] - 1]} ${m[1]}` : '—'; };
+  const sp = x => (x == null || !isFinite(x) ? '—' : `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1)}%`);
+  const sh = x => (x == null || !isFinite(x) ? '—' : `${Math.round(x * 100)}%`);
+  const num = (x, nd) => (x == null || !isFinite(x) ? '—' : (+x).toFixed(nd));
+  function contextHtml(doc) {
+    const note = t => `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">${t}</div>`;
+    if (!doc || !doc.series || !doc.series.hy) return note("Credit in context arrives with TRAPP2-ANALYTICS' next Today's Trends run (data/derived/credit_context.json).");
+    const hy = doc.series.hy, baa = doc.series.baa, f = doc.followed || {}, fol = f.baa, folM = f.baaM, bf = doc.banksFed || {}, now = doc.now || {};
+    const on = (now.episodeOn || []).length > 0;
+    const col = on ? 'var(--amber)' : 'var(--ink-dim)';
+    const head = `<h4>Credit in context <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· context, not a driver · what usually followed, both ways · data to ${esc(day(now.asOf))}</span></h4>`;
+    const state = `<div style="font-family:var(--mono);font-size:10.5px;color:${col};font-weight:700;margin-bottom:4px">${on ? 'A credit-stress episode is on' : 'No credit-stress episode on'}${hy.episode ? ` · high yield since ${esc(day(hy.episode.start))} (6-month low ${num(hy.episode.low && hy.episode.low.value, 2)}% on ${esc(day(hy.episode.low && hy.episode.low.date))})` : ''}</div>
+      <div style="font-family:var(--mono);font-size:10px;color:var(--ink);line-height:1.6">${esc(now.read || '')}</div>`;
+    const pk = hy.recentPeak || {};
+    const peak = pk.value != null ? `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);line-height:1.6">Recent high ${num(pk.value, 2)}% on ${esc(day(pk.date))} - ${pk.widestSince ? `the widest since ${esc(day(pk.widestSince.date))} (${num(pk.widestSince.value, 2)}%)` : 'the widest in the ~3 years FRED keeps'}. At or above ${sh(hy.shareAtOrBelow)} of days since ${esc(mon(hy.first))}.</div>` : '';
+    const fact = doc.fact && doc.fact.text ? `<div style="font-size:12px;color:var(--ink);line-height:1.55;margin:8px 0;padding:8px 10px;border-left:2px solid ${col};background:rgba(224,176,76,.05)">${esc(doc.fact.text)}</div>` : '';
+    let table = '';
+    if (fol && fol.horizons) {
+      const rows = [['3m', '3 months'], ['6m', '6 months'], ['12m', '12 months']].map(([k, lab]) => {
+        const h = fol.horizons[k] || {}, a = h.after || {}, b = h.all || {};
+        return `<tr><td>${lab}</td><td>${a.n ? `up ${a.up} of ${a.n} (${sh(a.upShare)}) · median ${sp(a.median)}` : '—'}</td><td>${b.n ? `up ${sh(b.upShare)} · median ${sp(b.median)}` : '—'}</td></tr>`;
+      }).join('');
+      const rec = fol.recession || {}, fall = fol.fall20 || {};
+      table = `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:10px 0 4px">THE S&amp;P 500 AFTER A BAA WIDENING (0.5 pt off its 6-month low) · ${fol.episodes} since ${esc(String(fol.from || '').slice(0, 4))}, against every trading day</div>
+        <div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:440px"><thead><tr><th style="text-align:left">Later</th><th style="text-align:left">After a widening</th><th style="text-align:left">Every day</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-dim);line-height:1.6;margin-top:4px">${rec.n ? `A new recession began within a year after ${rec.newWithin12m} of ${rec.n} (${rec.atStart} started inside one; every day: ${sh((rec.allDays || {}).newWithin12mShare)}).` : ''} ${fall.n ? `A 20% fall within a year after ${fall.hits} of ${fall.n} (every day: ${sh((fall.allDays || {}).share)}).` : ''}</div>`;
+      if (folM && folM.horizons && folM.horizons['12m']) {
+        const a = folM.horizons['12m'].after || {}, b = folM.horizons['12m'].all || {};
+        table += `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);line-height:1.6">The long check, monthly since ${esc(String(folM.from || '').slice(0, 4))}: ${folM.episodes} widenings - up a year later after ${a.up} of ${a.n} (${sh(a.upShare)}, median ${sp(a.median)}) against ${sh(b.upShare)} of all 12-month stretches (median ${sp(b.median)}).</div>`;
+      }
+    }
+    const item = (lab, val, sub) => `<div style="min-width:130px;flex:1"><div style="font-family:var(--mono);font-size:8.5px;letter-spacing:.08em;color:var(--ink-faint)">${lab}</div><div style="font-family:var(--mono);font-size:11px;color:var(--ink)">${val}</div>${sub ? `<div style="font-family:var(--mono);font-size:8.5px;color:var(--ink-faint)">${sub}</div>` : ''}</div>`;
+    const pil = p => (p && p.score != null ? `${Math.round(p.score)}/100${p.elevated ? ' · elevated' : ''}` : '—');
+    const ff = bf.fedFunds || {};
+    const banks = `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:12px 0 4px">BANKS + FED BESIDE IT (STATUS §1r entry 11: the signal is the two weakening together)</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px 14px">
+        ${item('LENDERS PILLAR', pil(bf.lenders), 'early-warning engine · 75+ = elevated')}
+        ${item('LOSS DATA PILLAR', pil(bf.loss), 'delinquencies, charge-offs')}
+        ${item('LOAN OFFICERS TIGHTENING', bf.sloos ? `net ${num(bf.sloos.value, 1)}%` + (bf.sloosSmall ? ` · small firms ${num(bf.sloosSmall.value, 1)}%` : '') : '—', bf.sloos ? `${esc(mon(bf.sloos.date))} survey · business loans` : '')}
+        ${item('DELINQUENCIES', bf.delinquencies ? `${num(bf.delinquencies.value, 2)}%` : '—', bf.delinquencies ? `all bank loans · ${esc(mon(bf.delinquencies.date))}` : '')}
+        ${item('FED FUNDS', ff.value != null ? `${num(ff.value, 2)}%` : '—', ff.value != null ? `${esc(mon(ff.date))} · ${ff.chg12m == null ? '—' : (ff.chg12m >= 0 ? '+' : '−') + Math.abs(ff.chg12m).toFixed(2)} pt in 12 months` : '')}
+        ${item('CURVE 10Y − 3M', bf.curve ? `${bf.curve.value >= 0 ? '+' : '−'}${Math.abs(bf.curve.value).toFixed(2)} pts` : '—', bf.curve ? esc(day(bf.curve.date)) : '')}
+      </div>
+      <div style="font-family:var(--mono);font-size:10px;color:${bf.banksWeak ? 'var(--neg)' : 'var(--ink-dim)'};margin-top:6px">${bf.banksWeak == null ? 'Banks: no reading yet.' : bf.banksWeak ? (on ? 'Banks are elevated too - credit and lenders together: watch it with the Fed.' : 'Banks are elevated, credit spreads are not in an episode.') : (on ? 'Banks are not elevated: the credit move stays context.' : 'Banks are not elevated.')} The Fed's side is shown, not scored.</div>`;
+    const eps = [].concat((hy.recentEpisodes || []).map(e => ['High yield', e]), ((baa && baa.recentEpisodes) || []).slice(-6).map(e => ['Baa', e]));
+    const after = e => { const r = ((fol && fol.rows) || []).find(x => x.start === e.start); return r && r.after && r.after['12m'] != null ? sp(r.after['12m']) : '—'; };   // the S&P from a Baa episode that started the same day
+    const epTable = eps.length ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:12px 0 4px">RECENT EPISODES</div>
+      <div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:480px"><thead><tr><th style="text-align:left">Spread</th><th style="text-align:left">Started</th><th>6-month low</th><th>Peak</th><th style="text-align:left">Over</th><th>S&amp;P 12m on</th></tr></thead>
+      <tbody>${eps.map(([lab, e]) => `<tr><td>${lab}${e.retrigger ? ' <span style="color:var(--amber)">re-trigger</span>' : ''}</td><td>${esc(day(e.start))}</td><td>${num(e.low && e.low.value, 2)}</td><td>${num(e.peak && e.peak.value, 2)} <span style="color:var(--ink-faint)">${esc(day(e.peak && e.peak.date))}</span></td><td>${e.end ? esc(day(e.end)) : '<b style="color:var(--amber)">on</b>'}</td><td>${after(e)}</td></tr>`).join('')}</tbody></table></div>` : '';
+    const rules = `<div style="font-family:var(--mono);font-size:8.5px;color:var(--ink-faint);line-height:1.6;margin-top:8px">An episode: the spread 1.00 pt (high yield) or 0.50 pt (Baa) above its 6-month low; over when the gap is under half that; a re-trigger starts within ${esc(doc.retriggerDays || 30)} days of the last one's end. High yield: ICE BofA via FRED (~3 years kept). Baa − 10Y: Moody's via FRED, daily since 1986, monthly since 1953. S&amp;P 500 price change, no dividends. Recessions: NBER. Built ${esc(doc.build || '')}.</div>`;
+    return head + state + peak + fact + table + banks + epTable + rules;
   }
 
   function ladderSvg(d) {
@@ -145,6 +211,7 @@
         <div style="font-family:var(--mono);font-size:10.5px;color:var(--ink);margin-top:6px;line-height:1.6">${r ? esc(r.text) : 'High-yield spreads not in the data yet.'}</div>
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px">Bands for the junk spread: tight &lt; 300 bp · normal &lt; 450 · wide &lt; 650 · stressed &lt; 900 · distressed beyond. Context, not a signal: the bot records it on every trade.</div>
       </section>
+      <section class="company-card" style="margin:0 0 12px" id="cr-context"><div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">Loading credit in context…</div></section>
       <section class="company-card" style="margin:0 0 12px"><h4>Spread board <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· option-adjusted spread over Treasuries · changes in bp · percentile of ~3 years · tap a row to chart it</span></h4>
         <div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:520px"><thead><tr><th style="text-align:left">Series</th><th>Now</th><th>1W</th><th>1M</th><th>3M</th><th>1Y</th><th>Pctile</th></tr></thead><tbody>${boardRows(d)}</tbody></table></div></section>
       <section class="company-card" style="margin:0 0 12px"><h4>Quality ladder <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· spread by rating, AAA → CCC</span></h4>${ladderSvg(d)}</section>
@@ -154,6 +221,7 @@
       <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);line-height:1.6;margin-bottom:12px">Sources: ICE BofA indices (FRED; ICE limits FRED to ~3 years), Moody's seasoned yields (FRED, since 1986), FINRA TRACE (official API, noncommercial use), the books' ETF closes. Not wired, by design: BondTerminal (paid terminal), aistockwire / CCIR / ZeroHedge (articles and research pages without a data feed — scraping them would break their terms and break on any redesign). Single bonds (e.g. CoreWeave's 2030–2032 notes) can come from FINRA's TRACE trade data with the same credentials — next step once connected.</div>`;
     host.querySelectorAll('[data-cr-pick]').forEach(tr => tr.onclick = () => { S.pick = tr.dataset.crPick; drawChart(d); host.querySelector('#cr-chart').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
     drawChart(d);
+    loadContext().then(doc => { const el = host.querySelector('#cr-context'); if (el && host.isConnected) el.innerHTML = contextHtml(doc); }).catch(() => {});   // z247
     const etf = await etfHtml();
     const box = host.querySelector('#cr-etfs');
     if (box) { box.innerHTML = etf || '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No ETF history.</div>';
@@ -171,5 +239,5 @@
       changeFmt: isSpread ? ((v, b) => `${v >= b ? '+' : '−'}${Math.abs(Math.round(v - b))} bp`) : isTR ? null : ((v, b) => `${v >= b ? '+' : '−'}${Math.abs(v - b).toFixed(2)} pp`),
       fmt: v => (isSpread ? Math.round(v) + ' bp' : isTR ? v.toFixed(1) : v.toFixed(2) + '%'), axisFmt: v => (isSpread ? Math.round(v) + '' : isTR ? Math.round(v) + '' : v.toFixed(1) + '%') });
   }
-  window.CreditTab = { render, load, _read: read, _back: back, _pctile: pctile, _regimeOf: regimeOf };
+  window.CreditTab = { render, load, _read: read, _back: back, _pctile: pctile, _regimeOf: regimeOf, _contextHtml: contextHtml, version: 'z247' };
 })();
