@@ -862,6 +862,20 @@ test('Z252 health score growth (SR-F1) - the SEC TTM against the TTM a year earl
   assert.ok(/YoY \(\$\{s\._revGrowthPer \|\| 'latest quarter, Yahoo'\}\)/.test(src('app.js')), 'the reasoning chain\'s trajectory says its period too');
 });
 
+test('Z254 early-warning table - a change series shows its LEVEL (with the unit) and reads its change, labelled so', () => {
+  const vm = require('vm');
+  const sb = { window: {}, document: { getElementById: () => null, addEventListener: () => {}, querySelector: () => null, querySelectorAll: () => [] }, console, fetch: async () => ({ ok: false }), setTimeout: () => 0, setInterval: () => 0 };
+  vm.createContext(sb); vm.runInContext(src('warning.js'), sb);
+  const html = sb.window.EarlyWarning._indicatorsHtml({ indicators: [
+    { key: 'baa_d', pillar: 'lender', label: 'Baa spread, 6-month change', series: 'BAA10Y', transform: 'chg6', value: 1.57, unit: 'pts', date: '2026-12-18', x: 0.0477, score: 59.4 },
+    { key: 'cc_dq', pillar: 'loss', label: 'Credit-card delinquencies', series: 'DRCCLACBS', transform: 'yoy_diff', value: 2.83, unit: '%', date: '2026-07-01', x: -0.11, score: 48.7 }] });
+  assert.ok(/<th title="the series' latest level[^"]*">Level<\/th>/.test(html), 'Level header with its tooltip');
+  assert.ok(html.includes('1.57 <span style="color:var(--ink-faint)">pts</span>'), 'the level with its unit');
+  assert.ok(html.includes('0.05 <span style="color:var(--ink-faint)">Δ 6m</span>'), 'the read: the 6-month change');
+  assert.ok(!/<th>Latest<\/th>/.test(html));
+  assert.ok(src('index.html').includes('warning.js?v=20260615z254'));
+});
+
 const only = process.argv[2];
 let ok = 0, fail = 0;
 (async () => {                                // z243: a test may return a promise - it is awaited

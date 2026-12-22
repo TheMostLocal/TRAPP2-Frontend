@@ -121,13 +121,13 @@
     const base = (d.track || {}).base;
     const tf = { level: 'level', yoy_diff: 'Δ 1y', yoy_pct: '% 1y', chg6: 'Δ 6m', yoy_gap: 'gap 1y' };
     return `<div style="overflow-x:auto;margin-top:6px"><table class="sb-table" style="width:100%;min-width:640px;${mono};font-size:10px">
-      <thead><tr><th style="text-align:left">Series</th><th style="text-align:left">Pillar</th><th>Latest</th><th>As of</th><th>Read</th><th>Score</th><th title="warnings (crossings into the top fifth) since the series began → how many were followed by a 20% fall or a recession within 2 years">Track</th></tr></thead>
+      <thead><tr><th style="text-align:left">Series</th><th style="text-align:left">Pillar</th><th title="the series' latest level - for a change series (Δ 1y, % 1y, Δ 6m, gap 1y) the level it moved from, not the change">Level</th><th>As of</th><th title="what the score reads: the level, or its change over the window shown">Read</th><th>Score</th><th title="warnings (crossings into the top fifth) since the series began → how many were followed by a 20% fall or a recession within 2 years">Track</th></tr></thead>
       <tbody>${rows.map(r => `<tr><td style="text-align:left">${esc(r.label)} <span style="color:var(--ink-faint)">${esc(r.series)}</span></td><td style="text-align:left;color:var(--ink-dim)">${esc(r.pillar)}</td>
-        <td>${r.value == null ? '—' : esc(num(r.value, Math.abs(r.value) >= 100 ? 0 : 2))}</td><td style="color:var(--ink-faint)">${esc(r.date || '—')}</td>
+        <td>${r.value == null ? '—' : `${esc(num(r.value, Math.abs(r.value) >= 100 ? 0 : 2))} <span style="color:var(--ink-faint)">${esc(r.unit || '')}</span>`}</td><td style="color:var(--ink-faint)">${esc(r.date || '—')}</td>
         <td>${r.x == null ? '—' : `${esc(num(r.x, 2))} <span style="color:var(--ink-faint)">${esc(tf[r.transform] || '')}</span>`}</td>
         <td style="color:${r.score == null ? 'var(--ink-faint)' : r.pillar === 'growth' ? (r.score >= 60 ? 'var(--pos)' : r.score <= 35 ? 'var(--neg)' : 'var(--ink)') : (r.score >= 75 ? 'var(--neg)' : r.score <= 35 ? 'var(--pos)' : 'var(--ink)')}">${r.score == null ? (r.value == null ? 'no data' : 'building') : Math.round(r.score)}</td>
         <td>${trackTxt(r.track, base)}</td></tr>`).join('')}</tbody></table></div>
-      <div style="${small};margin-top:4px">Score = percentile vs the series' own history (stress pillars: higher = more stress; growth: higher = stronger). "Building": fewer than 5 years of history on file. Track: warnings → hits (a 20% S&P 500 fall or a recession within 2 years; ${base != null ? Math.round(base * 100) + '% of all months were followed by one' : 'base rate pending'}). Missing: ${esc(((d.coverage || {}).missing || []).join(', ') || 'none')}.</div>`;
+      <div style="${small};margin-top:4px">Level = the series' latest value; Read = what is scored - the level itself, or its change (Δ 1y, % 1y, Δ 6m, gap 1y): "Baa spread, 6-month change" shows the spread's level and reads its 6-month change. Score = percentile vs the series' own history (stress pillars: higher = more stress; growth: higher = stronger). "Building": fewer than 5 years of history on file. Track: warnings → hits (a 20% S&P 500 fall or a recession within 2 years; ${base != null ? Math.round(base * 100) + '% of all months were followed by one' : 'base rate pending'}). Missing: ${esc(((d.coverage || {}).missing || []).join(', ') || 'none')}.</div>`;
   }
 
   function bottomUpHtml(bu, exposures) {
@@ -342,5 +342,5 @@
     const panel = document.querySelector('.tab-panel[data-panel="regime"]');
     if (panel && panel.classList.contains('active') && !document.getElementById('early-warning-card')) renderCard(false);
   }, 1500);
-  window.EarlyWarning = { load, renderCard, loadIpo };
+  window.EarlyWarning = { load, renderCard, loadIpo, _indicatorsHtml: indicatorsHtml };   // z254: for tests/run.js
 })();
