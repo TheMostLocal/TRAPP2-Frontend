@@ -996,6 +996,14 @@ test('Z258 a foreign listing\'s valuation runs in USD (7203.T): the stock conver
   assert.ok(nm.includes('const px = rowUsd != null ? rowUsd : stUsd;') && !nm.includes(': (stock && +stock.price);   // USD'), 'the Units card takes dollars only');
   assert.ok(src('index.html').includes('numeraire.js?v=20260615z258'));
 });
+test('Z258 live check #886 - the IPO check reads the FULL daily file (the sheet history is a year long)', async () => {
+  const { ipoDateView } = load(['ipoDateView'], { pre: `
+    const getHistoryForTicker = () => [{ date: '2025-12-22', price: 118 }, { date: '2025-12-23', price: 119 }];
+    const fetchGitHubHistory = async () => null;
+    const window = { VChart: { fetchDaily: async () => [{ d: '2006-06-13', c: 15.1 }, { d: '2006-06-14', c: 15.2 }] } };` });
+  const w = await ipoDateView('WMT', '2025-12-09');
+  assert.strictEqual(w.label, 'Listed here'); assert.ok(w.note.includes('2006-06-13'));
+});
 
 const only = process.argv[2];
 let ok = 0, fail = 0;

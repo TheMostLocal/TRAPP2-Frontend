@@ -5764,11 +5764,14 @@ function formatHumanNumber(n) {
 async function ipoDateView(ticker, ipoDate) {
   const d = String(ipoDate || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
-  let h = null;
-  try { h = (typeof getHistoryForTicker === 'function') ? getHistoryForTicker(ticker) : null; } catch {}
-  if ((!h || h.length < 2) && typeof fetchGitHubHistory === 'function') { try { h = await fetchGitHubHistory(ticker); } catch {} }
-  let first = null;
-  if (Array.isArray(h) && h.length) { const x = h[0]; first = String(Array.isArray(x) ? x[0] : (x && x.date) || '').slice(0, 10); }
+  // z258 (live check #886): the FULL daily file first - the sheet's history the sync getter returns is a year long, so
+  // WMT's first bar read 2025-12-22 and "IPO Date 2025-12-09" stood; each source's earliest bar, the earliest wins
+  const firstOf = h => { if (!Array.isArray(h) || !h.length) return null; const x = h[0]; const v = String(Array.isArray(x) ? x[0] : (x && (x.d || x.date)) || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; };
+  const firsts = [];
+  try { if (typeof window !== 'undefined' && window.VChart && typeof window.VChart.fetchDaily === 'function') firsts.push(firstOf(await window.VChart.fetchDaily(ticker))); } catch {}
+  try { if (typeof fetchGitHubHistory === 'function') firsts.push(firstOf(await fetchGitHubHistory(ticker))); } catch {}
+  try { if (typeof getHistoryForTicker === 'function') firsts.push(firstOf(getHistoryForTicker(ticker))); } catch {}
+  const first = firsts.filter(Boolean).sort()[0] || null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(first || '') && first < d) return { label: 'Listed here', value: d, note: `on its current exchange - trading since ${first} or earlier, so not its IPO` };
   return { label: 'IPO Date', value: d, note: '' };
 }
