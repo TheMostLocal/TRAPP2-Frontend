@@ -144,6 +144,38 @@ test('F2 the health score reads the cards\' files - MSFT FCF $59.96B (SEC TTM), 
   assert.ok(src.includes('s = healthInputs(normalizeEngineFields(s));'), 'computeCompanyHealth reads the files first');
 });
 
+// ------------------------------------------------------------------------------------------------ SR-F8 ---
+test('F8 "SEC" is the filing\'s figure - QLYS header EPS $6.01 / P/E 40.01 (Yahoo $6.39 the check), never ✓ SEC beside Yahoo\'s', () => {
+  const cells = {};
+  const cell = () => ({ textContent: '$6.39', kids: [], appendChild(n) { this.kids.push(n); }, querySelectorAll() { return []; } });
+  cells['s-eps'] = cell(); cells['s-pe'] = cell();
+  const document = { addEventListener() {}, getElementById: id => cells[id] || null, createElement: () => ({ style: {}, set textContent(v) { this.t = v; }, get textContent() { return this.t; } }) };
+  const window = {};
+  new Function('window', 'document', fs.readFileSync(path.join(ROOT, 'asfiled.js'), 'utf8'))(window, document);
+  const A = window.AsFiled;
+  const qlys = { end: '2026-09-30', filed: ['10-Q', '2026-11-09'], t: { eps: 6.01 }, how: { eps: 'FY+3Q' },
+                 y: { eps: [6.39, -0.0595, 'near'] }, use: { eps: 'sec' } };
+  A._S.doc = { tickers: { QLYS: qlys } };
+  const s = A.patchStock({ ticker: 'QLYS', currency: 'USD', price: 240.47, eps: 6.39, pe: 37.63 });
+  assert.strictEqual(s.eps, 6.01); assert.strictEqual(s._epsYahoo, 6.39);
+  near(s.pe, 240.47 / 6.01, 1e-9);                                       // 40.01, not 37.63
+  A.renderCells(s);
+  assert.strictEqual(cells['s-eps'].textContent, '$6.01');
+  assert.strictEqual(cells['s-pe'].textContent, (240.47 / 6.01).toFixed(2));
+  assert.strictEqual(cells['s-eps'].kids[0].textContent, 'SEC ≈');           // a 5.9 % gap is not a ✓
+  assert.ok(/Yahoo: \$6\.39/.test(cells['s-eps'].kids[0].title));
+  assert.strictEqual(A.secMark({ y: { eps: [15.68, 0.0006, 'agree'] } }, 'eps'), ' ✓');
+  // disputed (the filing isn't used): the shown figure stays and gets "≠ SEC", never "✓ SEC"
+  cells['s-eps'] = cell(); cells['s-pe'] = cell();
+  A._S.doc = { tickers: { DJT: { end: '2026-09-30', t: { eps: -0.5 }, y: { eps: [-0.7, -0.29, 'check'] }, use: {} } } };
+  A.renderCells({ ticker: 'DJT', currency: 'USD', price: 20 });
+  assert.strictEqual(cells['s-eps'].textContent, '$6.39');
+  assert.strictEqual(cells['s-eps'].kids[0].textContent, '≠ SEC');
+  // the Sheet cross-check: ✓ only within 1 % per share
+  const dr = fs.readFileSync(path.join(ROOT, 'datareview.js'), 'utf8');
+  assert.ok(dr.includes("const tight = key === 'eps' ? 0.01 : 0.02;"));
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 const only = process.argv[2];
 let ok = 0, fail = 0;

@@ -321,7 +321,10 @@
       if (num(ours) == null || num(theirs) == null || theirs === 0) return;
       const gap = Math.abs(ours - theirs) / Math.max(Math.abs(ours), Math.abs(theirs));
       const ok = gap <= tol;
-      lines.push(`<span style="white-space:nowrap" title="${esc(oursNote)}">${esc(label)}: statements ${esc(fmtV(ours))} · sheet ${esc(fmtV(theirs))} <span style="color:${ok ? 'var(--pos)' : 'var(--neg)'}">${ok ? '✓' : `⚠ ${(gap * 100).toFixed(1)}%`}</span></span>`);
+      // z240 SR-F8 (addendum 70 item 3): ✓ only within 1 % per share / 2 % for totals; ≈ with the gap up to the tolerance; ⚠ beyond
+      const tight = key === 'eps' ? 0.01 : 0.02;
+      const mark = gap <= tight ? '✓' : ok ? `≈ ${(gap * 100).toFixed(1)}%` : `⚠ ${(gap * 100).toFixed(1)}%`;
+      lines.push(`<span style="white-space:nowrap" title="${esc(oursNote)}">${esc(label)}: statements ${esc(fmtV(ours))} · sheet ${esc(fmtV(theirs))} <span style="color:${gap <= tight ? 'var(--pos)' : ok ? 'var(--ink-dim)' : 'var(--neg)'}">${mark}</span></span>`);
       if (!ok) items.push({ id: `xchk:${T}:${key}:${ttm.through || q0.date || ''}`, type: 'dataCheck', kind: 'xchk', source: 'This browser', area: 'Financials',
         sev: gap > 0.25 ? 'error' : 'watch', ticker: T, mcap: stock.marketCap || null,
         label: `${T}: ${label} - the statements say ${fmtV(ours)}, your Google Sheet ${fmtV(theirs)} (${(gap * 100).toFixed(1)}% apart)`,
