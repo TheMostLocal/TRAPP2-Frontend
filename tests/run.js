@@ -282,6 +282,27 @@ test('F10 news - priced from the close before the article (QLYS +6.5% on its new
   assert.ok(!src.includes('(a.datetime < 1e12 ? a.datetime : a.datetime / 1000)'), 'no number test on an ISO string');
 });
 
+// ------------------------------------------------------------------------------------------------ SR-F12 ---
+test('F12 Find a Contract - the headline odds use the date\'s ATM IV (the Options Read\'s), printed; not the nearest expiry\'s', () => {
+  const window = {};
+  const document = { addEventListener() {}, querySelector: () => null, getElementById: () => null, readyState: 'complete' };
+  new Function('window', 'document', 'setTimeout', 'setInterval', 'console', 'localStorage', 'fetch',
+    fs.readFileSync(path.join(ROOT, 'options.js'), 'utf8'))(window, document, () => 0, () => 0, { log() {}, warn() {} }, { getItem: () => null }, async () => ({ ok: false }));
+  const O = window.__optionsTest;
+  const S = 452.15;
+  const leg = (K, iv, type) => ({ strike: K, ivMid: iv, iv, bid: 1, ask: 1.1, mid: 1.05, openInterest: 100, type });
+  const exp = (expiry, iv) => ({ expiry, calls: [leg(450, iv, 'call'), leg(500, iv * 0.8, 'call')], puts: [leg(450, iv, 'put'), leg(400, iv * 1.2, 'put')] });
+  const data = { spot: S, riskFreeRate: 0.04, expiries: [exp('2026-12-24', 0.15), exp('2027-01-15', 0.315), exp('2027-02-19', 0.32)] };
+  const ivd = O.ivForDate(data, '2027-01-20', '2026-12-22');
+  assert.ok(ivd.iv > 0.31 && ivd.iv < 0.325, 'between the Jan and Feb ATM IVs: ' + ivd.iv);
+  assert.ok(/between the 2027-01-15 and 2027-02-19 expiries/.test(ivd.how) && ivd.days === 29, ivd.how);
+  const r = O.findContracts(data, S * 1.10, '2027-01-20', '2026-12-22');
+  assert.ok(r.pTarget > 0.12 && r.pTarget < 0.17, 'MSFT +10% in 29 days on ~31.5% IV: ' + r.pTarget);   // the review: about 13-14%, the bug: 7%
+  assert.ok(r.list.every(c => c.ivOdds > 0.3), 'every row\'s P(past BE) on its expiry\'s ATM IV');
+  const src = fs.readFileSync(path.join(ROOT, 'options.js'), 'utf8');
+  assert.ok(src.includes('(IV ${(r.ivd.iv * 100).toFixed(1)}%, ${esc(r.ivd.how)}, ${r.ivd.days} days)'), 'the IV is printed beside the odds');
+});
+
 // -------------------------------------------------------------------------------------------------- run ---
 const only = process.argv[2];
 let ok = 0, fail = 0;

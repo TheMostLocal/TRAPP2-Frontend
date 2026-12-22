@@ -35,14 +35,42 @@
   const money = v => (v == null || !isFinite(v)) ? '—' : '$' + (+v).toFixed(2);
   const pct = v => (v == null || !isFinite(v)) ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(0)}%`;
 
-  function findContracts(data, target, date) {
-    const S = +data.spot, r = +data.riskFreeRate || 0.04, now = todayISO();
+  // z240 SR-F12 (site review addenda 63, 71, 74): ONE IV rule for every odds figure - the ATM IV of the expiry in
+  // question (the mean IV at the strike nearest spot: the OPTIONS READ card's definition, the one its expected move
+  // uses); the headline's date between two expiries reads the total variance interpolated between them. The headline
+  // used the NEAREST expiry's ATM contract (a day or two out) and each row its own strike's IV, so MSFT's +10% by
+  // 2027-01-20 read 7% beside the card's +-8.72% (about 13-14%). The IV and days used are printed beside the odds.
+  const ivOf = o => { const v = +(o && (o.ivMid || o.iv)); return v > 0 && v < 5 ? v : null; };
+  function atmIvOf(e, S) {
+    const rows = [...(e.calls || []), ...(e.puts || [])].filter(o => ivOf(o));
+    if (!rows.length) return null;
+    const k = rows.reduce((b, o) => Math.abs(o.strike - S) < Math.abs(b.strike - S) ? o : b).strike;
+    const ivs = rows.filter(o => o.strike === k).map(ivOf);
+    return ivs.reduce((a, b) => a + b, 0) / ivs.length;
+  }
+  function ivForDate(data, date, now) {
+    const S = +data.spot, T = yrs(now, date);
+    const ex = (data.expiries || []).filter(e => e.expiry > now).map(e => ({ e, T: yrs(now, e.expiry), v: atmIvOf(e, S) }))
+      .filter(x => x.v != null && x.T > 0).sort((a, b) => a.T - b.T);
+    if (!ex.length) return null;
+    const lo = [...ex].reverse().find(x => x.T <= T), hi = ex.find(x => x.T >= T);
+    if (lo && hi && lo !== hi) {
+      const w = lo.v * lo.v * lo.T + (hi.v * hi.v * hi.T - lo.v * lo.v * lo.T) * (T - lo.T) / (hi.T - lo.T);
+      return { iv: Math.sqrt(Math.max(w, 0) / T), how: `ATM IV between the ${lo.e.expiry} and ${hi.e.expiry} expiries`, days: Math.round(T * 365) };
+    }
+    const one = hi || lo;
+    return { iv: one.v, how: `ATM IV of the ${one.e.expiry} expiry`, days: Math.round(T * 365) };
+  }
+
+  function findContracts(data, target, date, nowISO) {
+    const S = +data.spot, r = +data.riskFreeRate || 0.04, now = nowISO || todayISO();
     const side = target >= S ? 'calls' : 'puts', type = side === 'calls' ? 'call' : 'put';
     const exps = (data.expiries || []).filter(e => e.expiry >= date);
     const use = (exps.length ? exps : (data.expiries || []).slice(-1)).slice(0, 3);
     const out = [];
     for (const e of use) {
       const Trem = yrs(date, e.expiry), Tnow = yrs(now, e.expiry);
+      const eAtm = atmIvOf(e, S);                                         // z240 SR-F12: this expiry's ATM IV for the odds
       for (const c of (e[side] || [])) {
         const cost = (+c.ask > 0) ? +c.ask : ((+c.mid > 0) ? +c.mid : +c.last);
         const civ = +(c.ivMid || c.iv);          // z107: parity-consistent mid IV when available
@@ -50,15 +78,14 @@
         const val = bs(type, target, +c.strike, Trem, r, civ);
         const be = type === 'call' ? +c.strike + cost : +c.strike - cost;
         out.push({ expiry: e.expiry, strike: +c.strike, type, cost, val, ret: val / cost - 1, be,
-                   pBe: pBeyond(S, be, Tnow, r, civ, type === 'call'), oi: +c.openInterest || 0, iv: civ });
+                   pBe: pBeyond(S, be, Tnow, r, eAtm || civ, type === 'call'), oi: +c.openInterest || 0, iv: civ, ivOdds: eAtm || civ });
       }
     }
     out.sort((a, b) => b.ret - a.ret);
-    // odds the stock is past the target by the date (nearest-to-ATM IV)
-    const near = (data.expiries || [])[0];
-    const atm = near ? [...(near.calls || []), ...(near.puts || [])].sort((a, b) => Math.abs(a.strike - S) - Math.abs(b.strike - S))[0] : null;
-    const pTarget = atm ? pBeyond(S, target, yrs(now, date), r, +(atm.ivMid || atm.iv), target >= S) : null;
-    return { list: out.slice(0, 8), side, pTarget, S };
+    // odds the stock is past the target by the date - the ATM IV for that date (z240 SR-F12)
+    const ivd = ivForDate(data, date, now);
+    const pTarget = ivd ? pBeyond(S, target, yrs(now, date), r, ivd.iv, target >= S) : null;
+    return { list: out.slice(0, 8), side, pTarget, S, ivd };
   }
 
   function finderHtml(tk, data) {
@@ -83,12 +110,12 @@
     const r = findContracts(data, target, date);
     if (!r.list.length) { out.innerHTML = '<div style="color:var(--ink-faint);font-family:var(--mono);font-size:10px">No priced contracts on that side of the chain.</div>'; return; }
     const head = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin-bottom:6px">${esc(tk)} ${target >= r.S ? '▲' : '▼'} to ${money(target)} (${pct(target / r.S - 1)}) by ${esc(date)} → best ${r.side}, valued at that date if ${esc(tk)} is there.
-      ${r.pTarget != null ? `Options market odds of ${esc(tk)} being past ${money(target)} by then: <strong style="color:var(--ink)">${(r.pTarget * 100).toFixed(0)}%</strong>.` : ''}</div>`;
+      ${r.pTarget != null ? `Options market odds of ${esc(tk)} being past ${money(target)} by then: <strong style="color:var(--ink)">${(r.pTarget * 100).toFixed(0)}%</strong> <span style="color:var(--ink-faint)">(IV ${(r.ivd.iv * 100).toFixed(1)}%, ${esc(r.ivd.how)}, ${r.ivd.days} days)</span>.` : ''}</div>`;
     out.innerHTML = head + `<div style="overflow-x:auto"><table class="sb-table" style="font-size:11px;min-width:max-content"><thead><tr>
       <th>contract</th><th>cost now</th><th>value at target</th><th>return</th><th>breakeven</th><th>P(past BE)</th><th>OI</th></tr></thead><tbody>` +
       r.list.map(c => `<tr><td>${esc(c.expiry)} ${c.strike} ${c.type === 'call' ? 'C' : 'P'}</td><td>${money(c.cost)}</td><td>${money(c.val)}</td>
-        <td style="color:${c.ret >= 0 ? 'var(--pos)' : 'var(--neg)'}">${pct(c.ret)}</td><td>${money(c.be)}</td><td>${(c.pBe * 100).toFixed(0)}%</td><td>${c.oi}</td></tr>`).join('') +
-      `</tbody></table></div><div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px">Value at target = Black-Scholes with each contract's IV and its time left after your date; cost = current ask. Odds are market-implied (lognormal), not a forecast. Per share — x100 per contract. Paper research, not advice.</div>`;
+        <td style="color:${c.ret >= 0 ? 'var(--pos)' : 'var(--neg)'}">${pct(c.ret)}</td><td>${money(c.be)}</td><td title="lognormal on the ${esc(c.expiry)} expiry's ATM IV ${(c.ivOdds * 100).toFixed(1)}% (z240)">${(c.pBe * 100).toFixed(0)}%</td><td>${c.oi}</td></tr>`).join('') +
+      `</tbody></table></div><div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px">Value at target = Black-Scholes with each contract's IV and its time left after your date; cost = current ask. Odds are market-implied (lognormal on the ATM IV of the expiry in question - the Options Read's IV, the one its expected move uses), not a forecast. Per share — x100 per contract. Paper research, not advice.</div>`;
   }
 
   // ---- Options read (z114): TRAPP2-OPTIONS summary.json, one card per ticker ----
@@ -103,6 +130,7 @@
   }
   // z240 SR-F4: the summary row's skew / term (the OPTIONS READ card's convention) for the engine read beside it -
   // synchronous, from what loadSummary() already holds (null until it has loaded)
+  window.__optionsTest = { findContracts, ivForDate, atmIvOf };      // z240: tests/run.js
   window.optionsSummaryRow = tk => {
     const r = SUMM && SUMM.tickers ? SUMM.tickers[String(tk || '').toUpperCase()] : null;
     return r ? { skew25: r.skew25 != null ? r.skew25 : null, termSlope: r.termSlope != null ? r.termSlope : null, atmIv30: r.atmIv30, dte30: r.dte30 } : null;
