@@ -58,7 +58,7 @@
       const fx = f.m === 'bank' || f.m === 'insurer'
         ? `${f.m} scorecard · equity/assets ${f.eqa != null ? (f.eqa * 100).toFixed(1) + '%' : '—'} · ROA ${f.roa != null ? (f.roa * 100).toFixed(2) + '%' : '—'} · assets $${f.assets != null ? f.assets.toLocaleString('en-US') + 'B' : '—'}`
         : f.rule ? `cash burn · runway ${f.runway != null ? f.runway + ' y' : '—'}`
-          : `business ${lab(BUS, f.b)} · financial ${lab(FIN, f.f)}${f.lev != null ? ` · net debt/EBITDA ${f.lev.toFixed(1)}×` : ''}${f.ffo != null ? ` · FFO/debt ${f.ffo.toFixed(0)}%` : ''}${f.focf != null ? ` · FOCF/debt ${f.focf.toFixed(0)}%` : ''}${f.cov != null ? ` · EBITDA/interest ${f.cov.toFixed(1)}×` : ''}${f.captive ? ' · captive finance arm excluded' : ''}${f.liq ? ' · thin liquidity' : ''}`;
+          : `business ${lab(BUS, f.b)} · financial ${lab(FIN, f.f)}${f.lev != null ? ` · net debt/EBITDA ${f.lev.toFixed(1)}×` : ''}${f.ffo != null ? ` · FFO/debt ${f.ffo.toFixed(0)}%` : ''}${f.focf != null ? ` · FOCF/debt ${f.focf.toFixed(0)}%` : ''}${f.per ? ` · <span title="The period the ratios are read over (z240): ${esc(f.ps || '')}">${esc(f.per)}</span>` : ''}${f.cov != null ? ` · EBITDA/interest ${f.cov.toFixed(1)}×` : ''}${f.captive ? ' · captive finance arm excluded' : ''}${f.liq ? ' · thin liquidity' : ''}`;
       body = `<div style="display:flex;flex-wrap:wrap;gap:6px;font-family:var(--mono);font-size:11px">
         ${pill('Fundamentals (S&P method)', p.fund, fx, 'fund')}
         ${pill('Distance to default', p.eq, p.eq ? `DD ${p.eq[1] != null ? p.eq[1].toFixed(1) : '—'} · equity vol ${p.eq[2] != null ? Math.round(p.eq[2] * 100) + '%' : '—'}${p.eq[3] ? ' (' + esc(p.eq[3]) + ')' : ''}` : 'not used (bank / insurer, or barely levered)', 'eq')}
