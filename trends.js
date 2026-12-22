@@ -230,7 +230,12 @@
     return out.length ? `<div style="${mono};font-size:11px;line-height:1.6;margin-top:10px;padding-top:8px;border-top:1px solid var(--rule)">${out.join('')}</div>` : '';
   }
 
-  function insideCard(doc) {
+  // z257 (SR-79, Duet's 12-22 site check): the movers and the markets board are the trends run's (doc.etTime); the
+  // headline above them is the live tape when that is newer - two S&P 500 levels on one page (7,306 at 14:33 ET against
+  // 7,312 at 14:03 ET). Each now says when it is from.
+  const asOfNote = (doc, now) => (now && now.source === 'tape' && doc && doc.etTime && doc.etTime !== now.asOf)
+    ? ` <span style="${small}">· as of ${esc(doc.etTime)} ET, the trends run - the headline is the ${esc(now.asOf || '')} ET tape</span>` : '';
+  function insideCard(doc, now) {
     const i = doc.internals;
     if (!i) return '';
     const row = x => `<tr>${td(tick(x.t), true)}${td(esc(x.sector || ''), true, 'color:var(--ink-faint);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap')}${td(`${(+x.w).toFixed(2)}%`)}${td(`<span style="color:${col(x.move)}">${pc(x.move)}</span>`)}${td(`<strong style="color:${col(x.bp)}">${bp(x.bp, 1)}</strong>`)}</tr>`;
@@ -245,7 +250,7 @@
     }).join('');
     const conc = i.concentration || {};
     const gap = num(i.cw) != null && num(i.ew) != null ? i.cw - i.ew : null;
-    return card('inside', `What is moving the S&amp;P 500 <span style="${small}">(each member's move × its index weight)</span>`,
+    return card('inside', `What is moving the S&amp;P 500 <span style="${small}">(each member's move × its index weight)</span>${asOfNote(doc, now)}`,
       `<div style="${mono};font-size:11px;line-height:1.6;margin-bottom:8px">${i.up} of ${i.priced} priced members rose, ${i.down} fell (${(+i.pctUp).toFixed(0)}% up) ·
         cap-weighted <strong style="color:${col(i.cw)}">${pc(i.cw)}</strong> vs equal-weighted <strong style="color:${col(i.ew)}">${pc(i.ew)}</strong>
         ${gap != null ? `- ${Math.abs(gap) >= 0.75 && Math.abs(i.cw) > Math.abs(i.ew) ? 'narrow: the biggest names did most of it' : Math.abs(gap) < 0.4 ? 'broad: the typical stock moved as much as the index' : 'mixed'}` : ''}.
@@ -269,7 +274,7 @@
       `<div style="${small};margin-top:6px">Each session's weight × move, added up (the day files in TRAPP2-ANALYTICS data/trends/daily).</div>`);
   }
 
-  function boardCard(doc) {
+  function boardCard(doc, now) {
     const runTxt = c => {
       const s = c.streak;
       if (!s) return c.runNote ? `<span title="${esc(c.runNote)}" style="color:var(--ink-faint)">gap</span>` : '—';   // z218
@@ -279,7 +284,7 @@
     const rowOf = c => !c ? '' : `<tr>${td(`<span title="${esc(c.sym)}">${esc(c.name)}</span>`, true, 'white-space:nowrap')}${td(fmt(c.close))}${td(`<span style="color:${col(c.chg)}">${pc(c.chg)}</span>${c.chgSessions ? ` <span title="over ${c.chgSessions} sessions - the history lacks the previous session" style="color:var(--neg)">⚠</span>` : ''}${c.final ? '' : ' <span style="color:var(--ink-faint)">·</span>'}`)}
       ${td(pc(c.gap))}${td(pc(c.fromOpen))}${td(runTxt(c))}${td(c.week ? `<span style="color:${col(c.week.chg)}">${pc(c.week.chg)}</span>` : '—')}${td(c.high52 ? pc(c.high52.dd, 1) : '—')}${td(((c.ma || {})['50'] || {}).pct != null ? pc(c.ma['50'].pct, 1) : '—')}${td(((c.ma || {})['200'] || {}).pct != null ? pc(c.ma['200'].pct, 1) : '—')}</tr>`;
     const grp = (title, obj) => `<tr><td colspan="10" style="text-align:left;${small};text-transform:uppercase;letter-spacing:.08em;padding-top:8px">${title}</td></tr>` + Object.values(obj || {}).map(rowOf).join('');
-    return card('board', 'Markets board', table(860, head, grp('Indices', doc.indices) + grp('Volatility', doc.vol) + grp('Sectors (SPDR ETFs)', doc.sectors) + grp('Rates, dollar, commodities, crypto, credit', doc.cross)),
+    return card('board', 'Markets board' + asOfNote(doc, now), table(860, head, grp('Indices', doc.indices) + grp('Volatility', doc.vol) + grp('Sectors (SPDR ETFs)', doc.sectors) + grp('Rates, dollar, commodities, crypto, credit', doc.cross)),
       `<div style="${small};margin-top:6px">Run = consecutive closes in one direction through the last completed session (▼ lower, ▲ higher). Today: the close against the prior close (· = provisional). Gap: the official open against the prior close. From open: today's move from the open.</div>`);
   }
 
@@ -336,7 +341,7 @@
       return;
     }
     const now = live(doc, S.tape) || {};
-    host.innerHTML = headline(doc, now) + notableCard(doc) + flowsCard(doc) + readCard(doc) + insideCard(doc) + runCard(doc) + boardCard(doc) + nextCard(doc) + historyCard()
+    host.innerHTML = headline(doc, now) + notableCard(doc) + flowsCard(doc) + readCard(doc) + insideCard(doc, now) + runCard(doc) + boardCard(doc, now) + nextCard(doc) + historyCard()
       + `<div style="${small};margin:4px 0 16px">Method: ${esc(Object.values(doc.method || {}).join(' · '))}. Built ${esc(String(doc.asOf || '').replace('T', ' ').slice(0, 16))} UTC (${esc(doc.build || '')}) · live tape ${S.tape ? esc(S.tape.etTime || '') + ' ET' : '—'} · <a href="#" data-tt-refresh="1" style="color:var(--ink-dim)">refresh</a></div>`;
   }
 

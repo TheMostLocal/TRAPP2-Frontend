@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z252';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z257';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z252';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z257';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -5479,7 +5479,7 @@ function normalizeStock(envelope) {
     ticker: ov.Symbol || ticker,
     name: pick(sheetName, polygon?.name, fcs?.name, ov.Name) || ticker,
     sector: pick(sheetSector, polygon?.sector, fcs?.sector, ov.Sector) || '—',
-    industry: pick(fcs?.industry, ov.Industry) || '—',
+    industry: pick(fcs?.industry, ov.Industry, polygon?.industry) || '—',
     country,
     currency: pick(polygon?.currency, fcs?.currency, ov.Currency) || 'USD',
     dataSource,
@@ -5489,7 +5489,7 @@ function normalizeStock(envelope) {
     fcsLogo: fcs?.logo || null,
     website: pick(polygon?.website, fcs?.website, ov.OfficialSite, ov.Website) || null,
     employees: polygon?.employees ?? fcs?.employees ?? avNum(ov.FullTimeEmployees) ?? null,
-    ipoDate: pick(polygon?.ipoDate, ov.IPODate) || null,
+    ipoDate: _earliestIso(polygon?.ipoDate, ov.IPODate),   // z257 (SR-78): the earliest - a later one is an exchange transfer
     exchange: pick(polygon?.exchange, fcs?.exchange, ov.Exchange) || null,
     isin: fcs?.isin || null,
     price: livePrice,
@@ -5719,6 +5719,26 @@ function formatHumanNumber(n) {
   if (abs >= 1e3) return sign + Math.round(abs).toLocaleString();
   if (abs % 1 === 0) return sign + abs.toString();
   return sign + abs.toFixed(2);
+}
+
+// z257 (SR-78): an "IPO date" after the ticker's first daily bar cannot be its IPO - it is the day it listed on its
+// CURRENT exchange (WMT moved from the NYSE to Nasdaq on 2025-12-09; Polygon's list_date and some profiles give that
+// day). Then the label says so and the first bar we hold is shown beside it.
+async function ipoDateView(ticker, ipoDate) {
+  const d = String(ipoDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  let h = null;
+  try { h = (typeof getHistoryForTicker === 'function') ? getHistoryForTicker(ticker) : null; } catch {}
+  if ((!h || h.length < 2) && typeof fetchGitHubHistory === 'function') { try { h = await fetchGitHubHistory(ticker); } catch {} }
+  let first = null;
+  if (Array.isArray(h) && h.length) { const x = h[0]; first = String(Array.isArray(x) ? x[0] : (x && x.date) || '').slice(0, 10); }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(first || '') && first < d) return { label: 'Listed here', value: d, note: `on its current exchange - trading since ${first} or earlier, so not its IPO` };
+  return { label: 'IPO Date', value: d, note: '' };
+}
+if (typeof window !== 'undefined') window.ipoDateView = ipoDateView;
+function _earliestIso(...ds) {
+  const ok = ds.map(x => String(x || '').slice(0, 10)).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x) && x > '1800');
+  return ok.length ? ok.sort()[0] : null;
 }
 
 // Parse a string like "1.5B", "250M", "15000", "-3.2K" into a number.
@@ -8857,7 +8877,10 @@ async function fetchPolygonOverview(ticker) {
       logo: logoUrl,                                  // direct URL — already includes auth
       marketCap: data.market_cap || null,
       sharesOutstanding: data.share_class_shares_outstanding || data.weighted_shares_outstanding || null,
-      sector: data.sic_description || null,           // SIC description is the closest analog to sector
+      // z257 (SR-78): the SIC description is an INDUSTRY line ("RETAIL-VARIETY STORES", "SERVICES-PREPACKAGED SOFTWARE"),
+      // not a sector - as "sector" it pushed Finnhub's sector-level label into industry (WMT read swapped)
+      sector: null,
+      industry: data.sic_description ? _sicTitle(data.sic_description) : null,
       sicCode: data.sic_code || null,
       employees: data.total_employees || null,
       exchange: data.primary_exchange || null,
@@ -8992,6 +9015,9 @@ const HARDCODED_SECTORS = {
   TSLL:  { sector: 'ETF', industry: 'Leveraged ETF', name: 'Direxion Daily TSLA Bull 2X' },
 };
 
+// z257 (SR-78): Polygon's SIC descriptions are upper-case industry lines ("RETAIL-VARIETY STORES")
+function _sicLike(s) { return typeof s === 'string' && s.length > 3 && s === s.toUpperCase() && /[A-Z]{3}/.test(s) && /^[A-Z0-9 ,&\-\/().']+$/.test(s); }
+function _sicTitle(s) { return String(s || '').toLowerCase().replace(/(^|[\s\-\/(&,])([a-z])/g, (m, a, c) => a + c.toUpperCase()); }
 async function enrichTicker(ticker, name) {
   // Cache enriched data persistently
   let cache = {};
@@ -9000,6 +9026,12 @@ async function enrichTicker(ticker, name) {
   // Only return cache if it actually has useful data — empty cached entries
   // shouldn't block re-enrichment from a now-better source
   if (cached && typeof cached === 'object' && (cached.sector || cached.description)) {
+    // z257 (SR-78): an entry cached before the fix holds Polygon's SIC line as its sector - move it to the industry
+    if (_sicLike(cached.sector)) {
+      const fix = Object.assign({}, cached, { sector: (cached.industry && !_sicLike(cached.industry)) ? cached.industry : null, industry: _sicTitle(cached.sector) });
+      try { cache[ticker] = fix; localStorage.setItem(DESC_CACHE_KEY, JSON.stringify(cache)); } catch {}
+      return fix;
+    }
     return cached;
   }
 
@@ -9010,6 +9042,7 @@ async function enrichTicker(ticker, name) {
     const po = await fetchPolygonOverview(ticker);
     if (po) {
       if (po.sector) result.sector = po.sector;
+      if (po.industry && !result.industry) result.industry = po.industry;   // z257 (SR-78): the SIC line is the industry
       if (po.name && (!result.name || result.name === ticker)) result.name = po.name;
       if (po.description) {
         result.description = po.description.match(/^[^.]+\./)?.[0]?.trim() || po.description.slice(0, 200);
@@ -14372,8 +14405,11 @@ function parseCommand(input) {
   let ticker = null, mnem = null;
   for (const t of filtered) {
     if (TERMINAL_FUNCTIONS[t]) mnem = t;
-    else if (/^[A-Z0-9.\-]{1,6}$/.test(t)) ticker = t;
+    else if (isValidTicker(t)) ticker = t;
   }
+  // z257 (SR-77, Duet's 12-22 site check): a ticker is any symbol the app takes (TICKER_REGEX: FX =X, futures =F,
+  // indices ^, crypto -USD, 7+ characters, OCC options). The 1-6 character test sent "AUDUSD=X GP" to "Need a ticker
+  // for GP" and turned ES=F, ^GSPC and BTC-USD away the same way.
   return { ticker, mnem, raw: input };
 }
 
@@ -14443,7 +14479,14 @@ async function fnDES(ticker) {
   let row = getStockbookRow(ticker);
   let enriched = null;
   try { enriched = await enrichTicker(ticker, row?.name); } catch {}
-  const merged = { ...(row || {}), ...(enriched || {}) };
+  // z257 (SR-78): the book's row wins and the enrichment only fills blanks (the rule enrichRow follows). Spread on top, a
+  // Polygon SIC line replaced the book's sector (WMT: sector "RETAIL-VARIETY STORES", industry "Retail" - swapped
+  // levels) and an enrichment null blanked a field the row had.
+  const merged = { ...(row || {}) };
+  for (const [k, v] of Object.entries(enriched || {})) {
+    if (v == null || v === '' || v === '—') continue;
+    if (merged[k] == null || merged[k] === '' || merged[k] === '—') merged[k] = v;
+  }
 
   // If we don't have anything, fetch fresh
   if (!merged.price || !merged.name) {
@@ -14458,7 +14501,12 @@ async function fnDES(ticker) {
   const ci = [];
   if (merged.ceo)        ci.push(`<div><div class="l">CEO</div><div class="v">${escapeHtml(merged.ceo)}</div></div>`);
   if (merged.exchange)   ci.push(`<div><div class="l">Exchange</div><div class="v">${escapeHtml(merged.exchange)}</div></div>`);
-  if (merged.ipoDate)    ci.push(`<div><div class="l">IPO Date</div><div class="v">${escapeHtml(String(merged.ipoDate).slice(0, 10))}</div></div>`);
+  if (merged.ipoDate) {
+    // z257 (SR-78): a date after the ticker's first daily bar is not its IPO - it is the listing on the CURRENT exchange
+    // (WMT moved from the NYSE to Nasdaq on 2025-12-09; Polygon's list_date gives that day)
+    const v = await ipoDateView(merged.ticker || ticker, merged.ipoDate);
+    if (v) ci.push(`<div><div class="l">${v.label}</div><div class="v"${v.note ? ` title="${escapeHtml(v.note)}"` : ''}>${escapeHtml(v.value)}${v.note ? ` <span style="color:var(--ink-faint);font-size:9px">${escapeHtml(v.note)}</span>` : ''}</div></div>`);
+  }
   if (merged.employees)  ci.push(`<div><div class="l">Employees</div><div class="v">${merged.employees.toLocaleString()}</div></div>`);
   if (merged.city || merged.stateLoc) {
     const loc = [merged.city, merged.stateLoc].filter(Boolean).join(', ');
@@ -14525,26 +14573,21 @@ async function fnDES(ticker) {
             <div><div class="l">Sector</div><div class="v">${merged.sector || '—'}${(typeof editedMarker === 'function' && merged.ticker) ? editedMarker(merged.ticker, 'sector') : ''}</div></div>
             <div><div class="l">Industry</div><div class="v">${merged.industry || '—'}${(typeof editedMarker === 'function' && merged.ticker) ? editedMarker(merged.ticker, 'industry') + editedMarker(merged.ticker, 'function') : ''}</div></div>
             <div><div class="l">Last Price</div><div class="v">${merged.price != null ? fmt$(merged.price) : '—'}</div></div>
-            <div><div class="l">Market Cap</div><div class="v">${merged.marketCap != null ? formatHumanNumber(merged.marketCap) : '—'}</div></div>
+            <div><div class="l">Market Cap</div><div class="v">${merged.marketCap != null ? fmt$(merged.marketCap) : '—'}</div></div>
             ${merged.fmpMarketCap && merged.fmpMarketCap !== merged.marketCap ?
-              `<div><div class="l">FMP Market Cap</div><div class="v" style="color:var(--data-amber)">${formatHumanNumber(merged.fmpMarketCap)}</div></div>` : ''}
+              `<div><div class="l">FMP Market Cap</div><div class="v" style="color:var(--data-amber)">${fmt$(merged.fmpMarketCap)}</div></div>` : ''}
             <div><div class="l">P/E</div><div class="v">${merged.pe != null ? merged.pe.toFixed(2) : '—'}</div></div>
             <div><div class="l">EPS</div><div class="v">${merged.eps != null ? fmt$(merged.eps) : '—'}</div></div>
             <div><div class="l">Beta</div><div class="v">${merged.beta != null ? merged.beta.toFixed(2) : '—'}</div></div>
             <div><div class="l">52W High</div><div class="v">${merged.high52 != null ? fmt$(merged.high52) : '—'}</div></div>
             <div><div class="l">52W Low</div><div class="v">${merged.low52 != null ? fmt$(merged.low52) : '—'}</div></div>
             <div><div class="l">Dividend Yield</div><div class="v">${(() => {
-              // The pipeline emits dividend yield as a PERCENT number (0.37 = 0.37%).
-              // Normalize to decimal first (÷100) so the ×100 below yields 0.37%, not 37%.
-          let dy = merged.dividendYield;
-          if (dy == null) return '—';
-          dy = +dy;
-          if (!isFinite(dy) || dy <= 0) return '—';
-          // Source is uniformly a percent number (AAPL 0.37→0.37%, KO 2.57→2.57%).
-          // So the displayed value IS the number itself with a % sign — no ×100.
-          // Guard against an already-decimal value (<0.001 = clearly a fraction).
-          const pct = dy < 0.001 ? dy * 100 : dy;
-          return pct.toFixed(2) + '%';
+              // z257 (SR-78): the book's dividendYield is a DECIMAL once normalizeRowFields has run (0.0081 = 0.81 %); DES
+              // read it as a percent number with a < 0.001 guard, so WMT's 0.0081 printed 0.01 % (KO's 0.0257 printed
+              // 0.03 %). The one reader every other view uses: _researchDivYield (decimal in, decimal out).
+          const y = (typeof _researchDivYield === 'function') ? _researchDivYield(merged) : null;
+          if (y == null || !isFinite(y) || y <= 0) return '—';
+          return (y * 100).toFixed(2) + '%';
         })()}</div></div>
             ${(() => {
               // Expense ratio (ETF/fund annual fee). Show it + its $ cost on the
@@ -20012,18 +20055,39 @@ function _tapeRow(ticker) {
 // then external cache, then the stockbook row's `changesPercentage` field (set
 // from yfinance fast_info). The third fallback is critical for indices/futures
 // where we don't keep daily history but the live quote does carry session %.
+// z257 (SR-76, Duet's 12-22 site check): the tape's % is the SESSION's move - the backend tape's price against its
+// prior close, the same tape that sets the price beside it. The daily history used to come first, and its last two
+// bars are YESTERDAY's move while a session runs (SPY read +0.56 % at 14:38 ET with the S&P 500 down 0.58 %); an index
+// with no cached history showed no % at all. History stands in only when the tape has no point - and while a session
+// runs only if its last bar is today's; nothing is better than the wrong day.
+function _histChangeNow(h) {
+  if (!h || h.length < 2) return null;
+  try {
+    const last = String(h[h.length - 1].date || '').slice(0, 10);
+    const ms = typeof marketSession === 'function' ? marketSession() : null;
+    if (ms && ms.isOpen && /^\d{4}-\d{2}-\d{2}$/.test(last) && typeof lastTradingDate === 'function' && last < lastTradingDate()) return null;
+  } catch {}
+  return priceChangeFromHistory(h, 1);
+}
 function _tapeChangePct(ticker) {
+  try {
+    const tp = typeof vTapePrice === 'function' ? vTapePrice(ticker) : null;
+    if (tp && tp.changePct != null && isFinite(tp.changePct)) return tp.changePct / 100;
+  } catch {}
   try {
     const cached = getSheetCacheObj();
     const sheetHistory = cached?.data?.priceHistory;
-    if (sheetHistory?.[ticker]?.length >= 2) return priceChangeFromHistory(sheetHistory[ticker], 1);
+    if (sheetHistory?.[ticker]?.length >= 2) { const v = _histChangeNow(sheetHistory[ticker]); if (v != null) return v; }
   } catch {}
   try {
     const extCache = loadPriceHistCache();
-    if (extCache[ticker]?.data?.length >= 2) return priceChangeFromHistory(extCache[ticker].data, 1);
+    if (extCache[ticker]?.data?.length >= 2) { const v = _histChangeNow(extCache[ticker].data); if (v != null) return v; }
   } catch {}
-  // Fallback: stockbook session % from yfinance fast_info
+  // Fallback: the stockbook's session % (yfinance fast_info at the book's last run) - not while a session runs: the
+  // book's run may be yesterday's
   try {
+    const ms = typeof marketSession === 'function' ? marketSession() : null;
+    if (ms && ms.isOpen) return null;
     const row = (state.stockbook?.rows || []).find(r => r.ticker === ticker);
     if (row?.changesPercentage != null) {
       // stockbook stores it as already-percentage (e.g. 1.23 = +1.23%)
@@ -41677,13 +41741,17 @@ async function loadBotPriceHistories() {
   const needFx = [...ccys].filter(c => !(c in _botFxHist));
   if (!tks.length && !needFx.length) return false;
   _botClosesLoading = true;
+  // z257 (SR-80): every close and FX series lands in the caches AT ONCE, after the last fetch. They were written one by
+  // one as each fetch resolved, so a render in between marked some names and held the rest at cost - the risk figures
+  // moved from render to render (best day 13.8 %, then 9.7 % a minute later).
+  const gotC = {}, gotF = {};
   try {
     await Promise.all(tks.map(async t => {
-      try { _botCloseCache[t] = (await window.VChart.fetchDaily(t)) || []; } catch { _botCloseCache[t] = []; }
+      try { gotC[t] = (await window.VChart.fetchDaily(t)) || []; } catch { gotC[t] = []; }
     }).concat(needFx.map(async c => {
-      try { _botFxHist[c] = (typeof fxHistoryUsdPer === 'function' ? await fxHistoryUsdPer(c) : null) || []; } catch { _botFxHist[c] = []; }
+      try { gotF[c] = (typeof fxHistoryUsdPer === 'function' ? await fxHistoryUsdPer(c) : null) || []; } catch { gotF[c] = []; }
     })));
-  } finally { _botClosesLoading = false; }
+  } finally { Object.assign(_botFxHist, gotF); Object.assign(_botCloseCache, gotC); _botClosesLoading = false; }
   try { if (document.getElementById('bets-body') && typeof renderBetsTab === 'function') renderBetsTab(); } catch {}
   return true;
 }
@@ -42304,6 +42372,11 @@ if (typeof window !== 'undefined') { window.renderBotEquityChart = renderBotEqui
 // computed from the daily equity series + the per-ticker position book.
 function botRiskMetrics(UV) {
   let series = (typeof _botDailySeries === 'function') ? _botDailySeries() : [];
+  // z257 (SR-80): the risk figures come only from the journal marked at each NYSE close. Until the closes load, the daily
+  // series is the runner's 30-minute tape, whose older points carry the pre-correction ledger (-17.3 % on 10-27, +20.7 %
+  // on 10-28, -12.8 % / +13.1 % on 09-28 / 09-29) - Duet's site check read best / worst day +32 % / -27 % off it.
+  const closesIn = Object.keys(_botCloseCache).length > 0;
+  if (!closesIn) series = [];
   const bot = botMarkToMarket();
   let acct = botTickerLedger(bot.bets || [], _botPriceOf);
   const startBank = (bot.capitalBase != null && isFinite(bot.capitalBase) && bot.capitalBase > 0) ? bot.capitalBase
@@ -42316,10 +42389,12 @@ function botRiskMetrics(UV) {
     acct = botTickerLedger([..._uv.conv.values()], t => { const x = _botPriceOf(t); return x != null && isFinite(x) ? x * _uv.uNow : null; }, true);
   }
 
-  const rets = [];
+  // z257 (SR-80): a day's return is net of that day's deposit / withdrawal / adjustment (the flow the series carries): the
+  // $3,429.07 adjustment on 2026-06-22 read as a +3.4 % trading day. Time-weighted: the drawdown runs on the same index.
+  const rets = [], twr = [1];
   for (let i = 1; i < series.length; i++) {
-    const a = series[i - 1].value, b = series[i].value;
-    if (a > 0 && isFinite(a) && isFinite(b)) rets.push((b - a) / a);
+    const a = series[i - 1].value, b = series[i].value, f = +series[i].flow || 0;
+    if (a > 0 && isFinite(a) && isFinite(b)) { const r = (b - f - a) / a; rets.push(r); twr.push(twr[twr.length - 1] * (1 + r)); }
   }
   const n = rets.length;
   const mean = n ? rets.reduce((x, y) => x + y, 0) / n : 0;
@@ -42332,19 +42407,22 @@ function botRiskMetrics(UV) {
   const ddev = dn.length ? Math.sqrt(dn.reduce((x, y) => x + y * y, 0) / dn.length) : 0;
   const sortino = (n >= 5 && ddev > 0) ? ((mean - rfDaily) / ddev) * Math.sqrt(252) : null;
   let peak = -Infinity, maxDD = 0;
-  for (const p of series) { if (p.value > peak) peak = p.value; const d = peak > 0 ? (p.value - peak) / peak : 0; if (d < maxDD) maxDD = d; }
+  for (const v of twr) { if (v > peak) peak = v; const d = peak > 0 ? (v - peak) / peak : 0; if (d < maxDD) maxDD = d; }
+  if (!n) maxDD = null;
   const bestDay = n ? Math.max(...rets) : null;
   const worstDay = n ? Math.min(...rets) : null;
 
-  const closed = acct.positions.filter(p => p.status === 'closed' && p.realized !== 0);
-  const wins = closed.filter(p => p.realized > 0), losses = closed.filter(p => p.realized < 0);
-  const grossWin = wins.reduce((x, p) => x + p.realized, 0);
-  const grossLoss = Math.abs(losses.reduce((x, p) => x + p.realized, 0));
+  // z257 (SR-80): profit factor and expectancy per TRADE - the Win Rate card's set (botSettledStats: exit + trims, in the
+  // unit when one is on; the Confidence card's rule in dollars). They were per TICKER from the average-cost ledger's
+  // closed positions, a third basis: 1.48 beside the Confidence card's 1.07.
+  const _ssR = _uv ? botSettledStats((_uv.perf && Array.isArray(_uv.perf.bets) && _uv.perf.bets.length) ? _uv.perf.bets : [..._uv.conv.values()], true)
+                   : botSettledStats(bot.bets || []);
+  const closed = _ssR.closed;
+  const grossWin = _ssR.grossWin, grossLoss = _ssR.grossLoss;
   const profitFactor = grossLoss > 0 ? grossWin / grossLoss : (grossWin > 0 ? Infinity : null);
-  const avgWin = wins.length ? grossWin / wins.length : 0;
-  const avgLoss = losses.length ? grossLoss / losses.length : 0;
-  const winRate = closed.length ? wins.length / closed.length : 0;
-  const expectancy = closed.length ? (winRate * avgWin - (1 - winRate) * avgLoss) : null;
+  const avgWin = _ssR.wins.length ? grossWin / _ssR.wins.length : 0;
+  const avgLoss = _ssR.losses.length ? grossLoss / _ssR.losses.length : 0;
+  const expectancy = closed.length ? closed.reduce((x, b) => x + _ssR.plOf(b), 0) / closed.length : null;
 
   const open = acct.openPositions;
   let grossExp = 0, longExp = 0, shortExp = 0; const posVals = [];
@@ -42375,8 +42453,8 @@ function botRiskMetrics(UV) {
       const br = [], sr = [];
       for (let i = 1; i < series.length; i++) {
         const s0 = sm.get(series[i - 1].date), s1 = sm.get(series[i].date);
-        const b0 = series[i - 1].value, b1 = series[i].value;
-        if (s0 > 0 && s1 > 0 && b0 > 0) { br.push((b1 - b0) / b0); sr.push((s1 - s0) / s0); }
+        const b0 = series[i - 1].value, b1 = series[i].value, f1 = +series[i].flow || 0;   // z257: net of the day's flow
+        if (s0 > 0 && s1 > 0 && b0 > 0) { br.push((b1 - f1 - b0) / b0); sr.push((s1 - s0) / s0); }
       }
       betaN = br.length;
       if (betaN >= 5) {
@@ -42412,7 +42490,13 @@ function botRiskMetrics(UV) {
   }
   const sectorBreakdown = Object.entries(_sx).map(([sector, mv]) => ({ sector, mv, pct: grossExp > 0 ? mv / grossExp * 100 : 0 })).sort((a, b) => b.mv - a.mv);
 
-  return { nDays: series.length, sharpe, sortino, annVol, maxDD, bestDay, worstDay, profitFactor,
+  // z257 (SR-80): what the daily series cannot price - names with no daily history file and every option (no option price
+  // history) count at cost until they close, so their P/L lands on the day it is realized
+  const _held = (bot.bets || []).filter(b => b && b.entryDate);
+  const noHist = [...new Set(_held.filter(b => !(b.instrument === 'option' || b.optionType)).map(b => String(b.ticker || '').toUpperCase())
+    .filter(t => t && closesIn && !(_botCloseCache[t] || []).length))];
+  const optCount = _held.filter(b => b.instrument === 'option' || b.optionType).length;
+  return { nDays: series.length, closesIn, noHist, optCount, sharpe, sortino, annVol: n ? annVol : null, maxDD, bestDay, worstDay, profitFactor,
     avgWin, avgLoss, expectancy, grossExp, netExp, longExp, shortExp, grossLev, cashPct,
     topConc, top5Conc, topTicker: posVals[0] ? posVals[0].ticker : null, closedCount: closed.length, totalValue,
     beta, alphaAnn, rsq, betaN, var95, cvar95, sectorBreakdown };
@@ -42473,7 +42557,7 @@ function _botRiskCard(UV) {
   const _uv = UV && UV.u && UV.conv ? UV : null;
   let r; try { r = botRiskMetrics(_uv); } catch { return ''; }
   const $0 = v => (_uv ? _uv.fmt(v) : '$' + v.toLocaleString(undefined, { maximumFractionDigits: 0 }));
-  const thin = r.nDays < 5;
+  const thin = r.closesIn && r.nDays < 5;
   const col = (v, good, bad) => v == null ? 'var(--ink-faint)' : v >= good ? 'var(--pos)' : v <= bad ? 'var(--neg)' : 'var(--ink)';
   const pct = (v, dp = 1) => v == null ? '\u2014' : (v * 100).toFixed(dp) + '%';
   const pf = r.profitFactor == null ? '\u2014' : (r.profitFactor === Infinity ? '\u221e' : r.profitFactor.toFixed(2));
@@ -42487,14 +42571,14 @@ function _botRiskCard(UV) {
   const cells = [
     cell('Sharpe', r.sharpe == null ? '\u2014' : r.sharpe.toFixed(2), col(r.sharpe, 1, 0), _uv ? `ann. · in ${_uv.short}, rf 0` : 'ann. · 4.4% rf'),
     cell('Sortino', r.sortino == null ? '\u2014' : r.sortino.toFixed(2), col(r.sortino, 1, 0), 'downside-adj'),
-    cell('Max Drawdown', pct(r.maxDD), r.maxDD <= -0.15 ? 'var(--neg)' : r.maxDD <= -0.05 ? 'var(--data-amber)' : 'var(--ink)', 'peak-to-trough'),
+    cell('Max Drawdown', pct(r.maxDD), r.maxDD == null ? 'var(--ink-faint)' : r.maxDD <= -0.15 ? 'var(--neg)' : r.maxDD <= -0.05 ? 'var(--data-amber)' : 'var(--ink)', 'peak-to-trough, net of deposits'),
     cell('Volatility', pct(r.annVol), 'var(--ink)', 'annualized'),
     cell('Profit Factor', pf, r.profitFactor == null ? 'var(--ink-faint)' : (r.profitFactor >= 1.5 ? 'var(--pos)' : r.profitFactor >= 1 ? 'var(--ink)' : 'var(--neg)'), 'gross win / loss'),
     cell('Expectancy', r.expectancy == null ? '\u2014' : _uv ? _uv.fmtS(r.expectancy) : (r.expectancy >= 0 ? '+' : '') + '$' + Math.abs(r.expectancy).toFixed(0), r.expectancy == null ? 'var(--ink-faint)' : (r.expectancy >= 0 ? 'var(--pos)' : 'var(--neg)'), 'per closed trade'),
     cell('Gross Exposure', $0(r.grossExp), 'var(--ink)', `${r.grossLev.toFixed(2)}\u00d7 · ${r.cashPct.toFixed(0)}% cash`),
     cell('Net Exposure', _uv ? _uv.fmtS(r.netExp) : (r.netExp >= 0 ? '+' : '\u2212') + '$' + Math.abs(r.netExp).toLocaleString(undefined, { maximumFractionDigits: 0 }), r.netExp >= 0 ? 'var(--pos)' : 'var(--neg)', _uv ? `L ${_uv.fmt(r.longExp)} / S ${_uv.fmt(r.shortExp)}` : `L $${(r.longExp / 1000).toFixed(0)}k / S $${(r.shortExp / 1000).toFixed(0)}k`),
     cell('Concentration', r.topConc ? r.topConc.toFixed(0) + '%' : '\u2014', r.topConc >= 40 ? 'var(--neg)' : r.topConc >= 25 ? 'var(--data-amber)' : 'var(--ink)', `${r.topTicker || ''} top · ${r.top5Conc.toFixed(0)}% top-5`),
-    cell('Best / Worst Day', pct(r.bestDay) + ' / ' + pct(r.worstDay), 'var(--ink)', 'daily returns'),
+    cell('Best / Worst Day', pct(r.bestDay) + ' / ' + pct(r.worstDay), 'var(--ink)', 'daily returns, net of deposits'),
     cell('Beta vs SPY', r.beta == null ? '\u2014' : r.beta.toFixed(2), r.beta == null ? 'var(--ink-faint)' : (r.beta > 1.2 ? 'var(--data-amber)' : 'var(--ink)'), r.rsq != null ? 'R\u00b2 ' + (r.rsq * 100).toFixed(0) + '% · ' + r.betaN + 'd' : 'market sensitivity'),
     cell('Alpha (ann)', r.alphaAnn == null ? '\u2014' : (r.alphaAnn >= 0 ? '+' : '') + (r.alphaAnn * 100).toFixed(1) + '%', r.alphaAnn == null ? 'var(--ink-faint)' : (r.alphaAnn >= 0 ? 'var(--pos)' : 'var(--neg)'), 'CAPM vs SPY'),
     cell('VaR 95% (1d)', pct(r.var95), r.var95 == null ? 'var(--ink-faint)' : 'var(--neg)', r.cvar95 != null ? 'CVaR ' + pct(r.cvar95) : 'historical'),
@@ -42509,8 +42593,9 @@ function _botRiskCard(UV) {
   }).join('');
   return `
     <div class="company-card" style="margin:0 0 18px">
-      <h4>Risk &amp; Performance <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">\u00b7 annualized from the daily equity series (${r.nDays} pts)${_uv ? ` \u00b7 in ${escapeHtml(_uv.label)}: each day's value at that day's price, SPY too` : ''}${thin ? ' \u00b7 thin history \u2014 risk ratios firm up over time' : ''}</span></h4>
+      <h4>Risk &amp; Performance <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">\u00b7 ${r.closesIn ? `annualized from the daily equity series (${r.nDays} pts), each day's return net of deposits (time-weighted)` : 'loading the daily closes \u2014 the series figures wait for them'}${_uv ? ` \u00b7 in ${escapeHtml(_uv.label)}: each day's value at that day's price, SPY too` : ''}${thin ? ' \u00b7 thin history \u2014 risk ratios firm up over time' : ''} \u00b7 profit factor and expectancy per closed trade (exit + trims)</span></h4>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:14px 12px">${cells}</div>
+      ${r.closesIn && ((r.noHist || []).length || r.optCount) ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:10px;line-height:1.5">At cost until they close (no daily price to mark them by): ${r.optCount ? `${r.optCount} option trade${r.optCount === 1 ? '' : 's'}` : ''}${r.optCount && (r.noHist || []).length ? ' \u00b7 ' : ''}${(r.noHist || []).length ? `${r.noHist.length} name${r.noHist.length === 1 ? '' : 's'} with no daily history file (${escapeHtml(r.noHist.slice(0, 8).join(', '))}${r.noHist.length > 8 ? ', \u2026' : ''})` : ''} \u2014 their P/L lands on the day it is realized.</div>` : ''}
       ${secBars ? `<div style="margin-top:16px;border-top:1px solid var(--rule);padding-top:12px"><div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase;margin-bottom:2px">Sector Exposure <span style="text-transform:none;letter-spacing:0">· % of gross</span></div>${secBars}</div>` : ''}
     </div>`;
 }
@@ -42882,7 +42967,7 @@ function renderBetsTab() {
         return `<div class="company-card" style="margin:0;border-left:3px solid ${col};min-width:0;overflow:hidden;container-type:inline-size" title="${escapeHtml(cf.label)}">
           <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">Confidence</div>
           <div class="bet-card-val" data-fit-max="15" style="font-family:var(--mono);font-size:15px;font-weight:700;color:${col};margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${mode}</div>
-          <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">×${cf.factor.toFixed(2)} sizing · ${cf.sampleSize} settled · PF ${cf.profitFactor}</div>
+          <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">×${cf.factor.toFixed(2)} sizing · ${cf.sampleSize} settled · PF ${cf.profitFactor}${_uvNote ? ' in USD' : ''}</div>
         </div>`;
       })()}
     </div>
