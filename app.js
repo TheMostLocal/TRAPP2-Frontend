@@ -13202,7 +13202,7 @@ function renderStockBook() {
               ${tdIf('name', `<td class="sb-name">${r.name || '—'}</td>`)}
               ${taxonomyCells}
               ${countryCell}
-              ${tdIf('description', `<td class="sb-desc" data-full="${r.description ? escapeHtml(r.description) : ''}">${r.description ? escapeHtml(r.description) : '<span style="color:var(--ink-faint)">—</span>'}</td>`)}
+              ${tdIf('description', (() => { const d = (r.description && !descriptionJunk(r.ticker, r.description, r.name)) ? r.description : '';   /* z278: not another thing's text */ return `<td class="sb-desc" data-full="${d ? escapeHtml(d) : ''}">${d ? escapeHtml(d) : '<span style="color:var(--ink-faint)">—</span>'}</td>`; })())}
               ${tdIf('status', `<td>${r.status ? `<span class="sb-status sb-status-${statusClass}">${escapeHtml(r.status)}</span>` : '—'}</td>`)}
               ${tdIf('price', priceCell)}
               ${tdIf('marketCap', mcapCell)}

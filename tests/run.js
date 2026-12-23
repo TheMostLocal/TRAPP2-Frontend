@@ -1416,6 +1416,7 @@ test('Z278 SR-81 - enrichTicker: an instrument gets its line; a cached descripti
   // the display paths read the same guard
   assert.ok(/!descriptionJunk\(s\.ticker, enriched\.description, s\.name\)/.test(a) && /const _okDesc = d => \(d && !descriptionJunk\(/.test(a));
   assert.ok(/\['fx', 'index', 'future'\]\.includes\(_instrumentKind\(s\.ticker\)\)/.test(a), 'the box: ^N225 is an index');
+  assert.ok(a.includes("const d = (r.description && !descriptionJunk(r.ticker, r.description, r.name)) ? r.description : '';"), 'the Stock Book column too');
   assert.ok(!/\.match\(\/\^\[\^\.\]\+\\\.\/\)/.test(a.slice(a.indexOf('async function enrichTicker('), a.indexOf('// Legacy single-string description fetch'))), "no first sentence cut at the first '.'");
   assert.ok(src('index.html').includes('app.js?v=20260615z278') && src('index.html').includes("var want = '20260615z278'") && a.includes("var APP_JS_BUILD = '20260615z278';"));
 });
