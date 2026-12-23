@@ -1208,6 +1208,47 @@ test('Z268 dead symbols - the symbol registry: a book\'s tickers.txt lines in Re
   assert.ok(ix.includes('<script src="datareview.js?v=20260615z268"></script>\n<script src="symbols.js?v=20260615z268"></script>'));
 });
 
+// ------------------------------------------------------------------------------------------------ z270 ---
+test('Z270 a notice when TRAPP2-1 can\'t be read (build order #23, resilience 3)', async () => {
+  const vm = require('vm');
+  const sess = { getItem: k => sess._[k] || null, setItem: (k, v) => { sess._[k] = v; }, _: {} };
+  const inserted = [];
+  const doc = { readyState: 'complete', hidden: false, getElementById: () => null,
+    createElement: () => { const o = { innerHTML: '' }; Object.defineProperty(o, 'firstElementChild', { get: () => ({ html: o.innerHTML }) }); return o; },
+    querySelector: sel => (sel === 'header' ? { insertAdjacentElement: (pos, el) => inserted.push([pos, el.html]) } : null) };
+  const sb = { console, setTimeout: () => 0, setInterval: () => 0, Date, JSON, Math, Array, Object, String, Number, isFinite, Promise,
+    document: doc, sessionStorage: sess };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(src('t21notice.js'), sb);
+  const N = sb.window.T21Notice;
+  assert.strictEqual(N.VER, 'z270');
+  const now = Date.parse('2026-12-23T16:00:00Z');                         // 11:00 ET, the market open
+  const open = { trading: true, phase: 'open' }, wknd = { trading: false, phase: 'closed' };
+  assert.strictEqual(N.assess({ runnerRead: true, runnerAt: '2026-12-23T15:52:00Z', session: open }, now).level, 'ok');
+  const s = N.assess({ runnerRead: true, runnerAt: '2026-12-23T14:00:00Z', session: open }, now);
+  assert.ok(s.level === 'stale' && s.ageMin === 120, JSON.stringify(s));
+  assert.ok(N.text(s).startsWith('TRAPP2-1 last published 2 h ago (Dec 23, 9:00 AM ET)'), N.text(s));
+  assert.strictEqual(N.assess({ runnerRead: true, runnerAt: '2026-12-23T14:00:00Z', session: wknd }, now).level, 'ok', 'off-session: 26 hours');
+  assert.strictEqual(N.assess({ runnerRead: true, runnerAt: '2026-12-21T14:00:00Z', session: wknd }, now).level, 'stale');
+  const d = N.assess({ runnerRead: false, tape: { ok: false, error: 'HTTP 404' }, session: open }, now);
+  assert.strictEqual(d.level, 'down');
+  assert.ok(N.text(d).startsWith("TRAPP2-1 can't be read right now") && N.text(d).includes("FX takes the ECB's fixing"));
+  assert.strictEqual(N.assess({ runnerRead: false, tape: { ok: true, ageMin: 3 }, session: open }, now).level, 'ok', 'the tape is fresh');
+  assert.strictEqual(N.assess({ runnerRead: false, ratesRead: false, session: open }, now).level, 'down');
+  assert.ok(N.assess({}, now).unknown && N.assess({}, now).level === 'ok', 'nothing known: nothing said');
+  // render + hide
+  sb.window.__t21Mirror = { status: async () => ({ updatedAt: new Date(Date.now() - 3 * 3600000).toISOString() }) };
+  sb.marketSession = () => ({ kind: 'regular', phase: 'open' });
+  vm.runInContext('marketSession = window.marketSession', sb);
+  const a = await N.check();
+  assert.strictEqual(a.level, 'stale');
+  assert.ok(inserted.length === 1 && inserted[0][0] === 'afterend' && inserted[0][1].includes('⚠ TRAPP2-1') && inserted[0][1].includes('T21Notice.hide()'));
+  N.hide();
+  assert.ok(Object.values(sess._)[0].startsWith('stale|'), 'hidden for this state only');
+  assert.ok(src('index.html').includes('<script src="t21notice.js?v=20260615z270"></script>'));
+});
+
 const only = process.argv[2];
 let ok = 0, fail = 0;
 (async () => {                                // z243: a test may return a promise - it is awaited
