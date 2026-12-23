@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z268';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z278';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -6544,19 +6544,22 @@ function renderSummary(s) {
       ? ` <a href="#" onclick="event.preventDefault(); document.getElementById('ticker').value='${_rel.underlying}'; document.getElementById('fetch-btn').click();" style="color:var(--amber);text-decoration:underline;font-weight:700">→ Go to ${_rel.underlying}</a>`
       : '';
     _descEl.innerHTML = `<strong style="color:#e0b04c">⚡ DERIVATIVE</strong> — this is a trading vehicle, not a company. It ${relWord}${_rel.underlying ? ' ' + _rel.underlying : ' its underlying'}${_rel.multiplier != null ? ` at ${_rel.multiplier > 0 ? '+' : ''}${_rel.multiplier}x daily` : ''}.${jumpBtn}`;
-  } else if (['fx', 'index', 'future'].includes(_instClass)) {
-    if (_instClass === 'fx') {
+  } else if (['fx', 'index', 'future'].includes(_instrumentKind(s.ticker))) {   // z278: by the symbol - ^N225 is an index, not FX
+    const _k = _instrumentKind(s.ticker);
+    if (_k === 'fx') {
       const pair = (typeof fxPairCountries === 'function') ? fxPairCountries(s.ticker) : '';
       _descEl.textContent = pair && pair !== '—'
         ? `Foreign exchange rate: ${pair}. Price is the exchange rate (units of quote currency per unit of base), not a USD share price.`
         : 'Foreign exchange rate. Price shown is the exchange rate, not a USD share price.';
-    } else if (_instClass === 'index') {
+    } else if (_k === 'index') {
       _descEl.textContent = 'Market index. Value shown is the index level, not a share price.';
     } else {
-      _descEl.textContent = s.description && !/airline|airways|founded|incorporated|headquarter/i.test(s.description) ? s.description : 'Futures contract.';
+      // z278 (SR-81): Rocco Siffredi's biography passed the old airline / founded test on SI=F
+      _descEl.textContent = s.description && !/airline|airways|founded|incorporated|headquarter/i.test(s.description) && !descriptionJunk(s.ticker, s.description, s.name)
+        ? s.description : (instrumentDescription(s.ticker, s.name) || 'Futures contract.');
     }
   } else {
-    _descEl.textContent = s.description || '';
+    _descEl.textContent = (s.description && !descriptionJunk(s.ticker, s.description, s.name)) ? s.description : (instrumentDescription(s.ticker, s.name) || '');   // z278
   }
 
   // ── REGIME CONTEXT for this ticker ──
@@ -6649,10 +6652,10 @@ function renderSummary(s) {
       let changed = false;
       if (!s.sector && enriched.sector)         { s.sector = enriched.sector; changed = true; }
       if (!s.industry && enriched.industry)     { s.industry = enriched.industry; changed = true; }
-      if (!s.description && enriched.description) {
+      if (!s.description && enriched.description && !descriptionJunk(s.ticker, enriched.description, s.name)) {   // z278
         s.description = enriched.description;
         const dEl = document.getElementById('s-description');
-        if (dEl) dEl.textContent = enriched.description;
+        if (dEl && !['fx', 'index'].includes(_instrumentKind(s.ticker))) dEl.textContent = enriched.description;
         changed = true;
       }
       if (!s.polygonLogo && !s.fcsLogo && enriched.logo) {
@@ -8940,53 +8943,142 @@ async function fetchPolygonOverview(ticker) {
 }
 
 
-// to avoid disambiguation pages like "B (letter)" when searching for Barrick.
-async function fetchWikipediaSummary(ticker, name) {
-  // Build search candidates that bias toward COMPANY pages
-  const candidates = [];
-  if (name && name.length > 1) {
-    // Strip common suffixes for better match
-    const cleanName = name.replace(/,?\s+(inc\.?|corp\.?|corporation|company|co\.?|ltd\.?|limited|plc|holdings?|group)$/i, '').trim();
-    candidates.push(cleanName + ' (company)');
-    candidates.push(cleanName + ' Inc');
-    candidates.push(cleanName);
+// z278 (SR-81): THE DESCRIPTION BOX'S WIKIPEDIA TEXT IS USED ONLY WHEN IT IS THIS COMPANY. Before z278, when no name
+// gave a page the TICKER was searched and the first title taken, unchecked: 'SI=F' -> Rocco Siffredi (an Italian
+// pornographic actor), '7203.T' -> 720th Special Tactics Group (a US Air Force unit) - seen by the daily site check 12-23
+// (STATUS §1r entry 64) and reproduced on Wikipedia's search the same day. Now:
+//   * a future, an FX pair, a crypto coin, an index or an option is not searched: it gets a line saying what it is
+//     (instrumentDescription)
+//   * a company is searched by its NAME only (no name, no search), and a page counts when its title or its lead name
+//     is the company's name (companyProfileCheck, z261 - same name, a shorter form, never another country's company)
+//     and its short description isn't a person, a military unit, a place or a work
+//   * the first sentence is cut at a real sentence end - 'Apple Inc. designs …' was cut to 'Apple Inc.' (every source)
+//   * a description cached before z278 that doesn't name the company is dropped and looked up again (enrichTicker);
+//     one already in a book row or the device's cache is not shown where it is plainly another thing (descriptionJunk)
+function _instrumentKind(ticker) {
+  const t = String(ticker || '').trim().toUpperCase();
+  if (!t) return null;
+  if (t.startsWith('^') || t === 'DX-Y.NYB' || t.includes('-STRD') || (typeof _isCnIndexCode === 'function' && _isCnIndexCode(t))) return 'index';
+  if (t.endsWith('=F') || t.endsWith('!')) return 'future';
+  if (t.endsWith('=X')) return 'fx';
+  if (t.endsWith('-USD') || t.endsWith('-USDT')) return 'crypto';
+  if (/^[A-Z]+\d{6}[CP]\d{8}$/.test(t)) return 'option';
+  return null;
+}
+if (typeof window !== 'undefined') window._instrumentKind = _instrumentKind;
+function instrumentDescription(ticker, name) {
+  const t = String(ticker || '').trim().toUpperCase();
+  const kind = _instrumentKind(t);
+  if (!kind) return null;
+  const own = (name && String(name).trim() && String(name).trim().toUpperCase() !== t) ? String(name).trim() : '';
+  const shown = (typeof displayNameForRow === 'function') ? String(displayNameForRow({ ticker: t }) || '') : '';
+  if (kind === 'future') {
+    const nm = shown || own || t;
+    return `${/future/i.test(nm) ? nm : nm + ' futures'} - an exchange-traded futures contract (the front month), not a company.`;
   }
-  // Only use ticker as a LAST resort and only if it's >2 letters
-  // Single/double letter tickers (B, GE, T) hit alphabet disambig pages.
-  if (ticker && ticker.length >= 3) candidates.push(ticker);
+  if (kind === 'crypto') return `${shown || own || t} - a cryptocurrency priced in US dollars, not a company.`;
+  if (kind === 'fx') return `${own || shown || t} - a currency exchange rate, not a company.`;
+  if (kind === 'index') return `${own || (shown && !shown.startsWith('^') ? shown : '') || t} - a market index, not a company.`;
+  return `${shown || own || t} - an options contract, not a company.`;
+}
+if (typeof window !== 'undefined') window.instrumentDescription = instrumentDescription;
+function _firstSentence(text, max = 320) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  const re = /[.!?](?=\s+["“'(]?[A-Z0-9])/g;
+  let m;
+  while ((m = re.exec(s))) {
+    const before = s.slice(Math.max(0, m.index - 14), m.index);
+    if (/(?:^|[\s(])(?:Inc|Corp|Co|Cos|Ltd|Plc|Bros|Mr|Mrs|Ms|Dr|St|Jr|Sr|No|Nos|vs|approx|Intl|Mfg|[A-Z])$/.test(before)) continue;   // 'Apple Inc.', 'Colette M.'
+    if (/(?:U\.S|U\.K|S\.A|N\.V|L\.P|A\.G|e\.g|i\.e)$/.test(before)) continue;                                                 // 'U.S. Bancorp'
+    return s.slice(0, m.index + 1);
+  }
+  return s.length > max ? s.slice(0, max).replace(/\s+\S*$/, '') + '…' : s;
+}
+// a page's short description (Wikidata's) that is not a company: a person, a military unit, a place, a work, a name
+const _WIKI_NOT_CO = /\b(?:born|died|actor|actress|singer|songwriter|rapper|musician|composer|footballer|athlete|runner|cyclist|boxer|wrestler|politician|judge|journalist|author|writer|poet|painter|comedian|pornographic|youtuber|businessman|businesswoman|entrepreneur|military unit|military|squadron|battalion|regiment|brigade|air force unit|army unit|naval unit|chemical element|species|genus|surname|given name|fictional|disambiguation|human settlement|capital of|court case|lawsuit|legal case|skyscraper|stadium|arena|office building|building in)\b|\b(?:city|town|village|county|municipality|commune|river|lake|mountain|island) (?:in|of)\b|\b(?:film|album|song|novel|video game|television series|episode) (?:by|directed|written|from)\b|\b\d{4} (?:film|album|song|novel|video game)\b/i;
+// the same in a description's first sentence, for text already on the device (no short description to read there)
+const _WIKI_NOT_CO_TEXT = /\b(?:pornographic|actor|actress|singer|songwriter|rapper|footballer|politician|military unit|special operations|air force|marine corps|squadron|battalion|regiment|brigade)\b|\(born\b|\bborn (?:on |in )?\d/i;
+function _descNamesCompany(desc, name) {
+  if (typeof _coCore !== 'function') return true;
+  const core = _coCore(name).split(' ').filter(w => w.length >= 3 || /\d/.test(w));
+  if (!core.length) return false;
+  const d = ' ' + _coPlain(desc).replace(/\s+/g, ' ') + ' ';
+  return d.includes(' ' + core[0] + ' ') || d.replace(/\s+/g, '').includes(core.join(''));
+}
+// Is this Wikipedia page summary ({type, title, description, extract}) the company in row ({name, country, website, industry})?
+function wikiPageIsCompany(j, row) {
+  if (!j || typeof j !== 'object') return { ok: false, why: 'no page' };
+  if (j.type && j.type !== 'standard') return { ok: false, why: `a ${j.type} page` };
+  const desc = String(j.description || '');
+  if (desc && _WIKI_NOT_CO.test(desc)) return { ok: false, why: `it describes '${desc}'` };
+  const ex = String(j.extract || '');
+  if (!desc && _WIKI_NOT_CO_TEXT.test(_firstSentence(ex))) return { ok: false, why: 'its first sentence is about a person or a military unit' };
+  const lead = ((ex.match(/^(.{2,90}?)(?:\s*,|\s+\(|\s+(?:is|was|are|were)\b)/) || [])[1] || '').trim();
+  const sq = x => _coCore(x).replace(/\s+/g, '');
+  const sqSame = nm => !!(row && row.name && nm && sq(row.name) && sq(row.name) === sq(nm));              // 'Exxon Mobil' = 'ExxonMobil'
+  const final = c => c && (c.noRow || (!c.ok && !String(c.why).startsWith('another name')));            // no name / an institution / another country
+  // a page named longer than the company is something named after it ('Exxon Mobil Corp. v. Allapattah Services',
+  // 'Toyota Motor North America'): z261's shorter form counts only when the PAGE has the shorter name ('Toyota')
+  const chk = nm => {
+    const c = companyProfileCheck(row, { name: nm, description: desc });
+    if (c.ok && c.why === 'same name (shorter form)' && _coCore(nm).length > _coCore(row && row.name).length) return { ok: false, why: `another name ('${nm}' for '${row.name}')` };
+    return c;
+  };
+  const tc = j.title ? chk(j.title) : null;
+  if (final(tc)) return tc;
+  const lc = lead && lead !== j.title ? chk(lead) : null;
+  const titleOk = !!(tc && (tc.ok || sqSame(j.title))), leadOk = !!(lc && (lc.ok || sqSame(lead)));
+  if (titleOk && !(tc.ok && tc.why === 'same name (shorter form)')) return { ok: true, why: tc.ok ? tc.why : 'same name' };
+  if (titleOk) {   // the title is a shorter form ('Toyota'): the page's own lead name decides ('Toyota Motor Corporation' - not Toyota Industries)
+    if (!lc || leadOk) return { ok: true, why: tc.why };
+    return { ok: false, why: `its lead name is '${lead}'` };
+  }
+  if (leadOk) return { ok: true, why: (lc.ok ? lc.why : 'same name') + ' (its lead name)' };
+  if (final(lc)) return lc;
+  return tc || lc || { ok: false, why: 'no name to check' };
+}
+if (typeof window !== 'undefined') window.wikiPageIsCompany = wikiPageIsCompany;
+// Text that is plainly not this symbol's description: for an instrument, text that says nothing of what it is; for a
+// company, a first sentence about a person or a military unit that doesn't name the company
+function descriptionJunk(ticker, desc, name) {
+  if (!desc) return false;
+  if (_instrumentKind(ticker)) return _WIKI_NOT_CO_TEXT.test(desc) || !/\b(?:futures?|contracts?|currenc\w*|exchange rate|crypto\w*|coin|token|blockchain|index|indices|options?|commodit\w*)\b/i.test(desc);
+  return _WIKI_NOT_CO_TEXT.test(_firstSentence(desc)) && !_descNamesCompany(desc, name);
+}
+if (typeof window !== 'undefined') window.descriptionJunk = descriptionJunk;
 
+async function fetchWikipediaSummary(ticker, name, ctx = {}) {
+  if (_instrumentKind(ticker)) return null;                                    // not a company: instrumentDescription
+  const nm = String(name || '').trim();
+  if (!nm || nm.toUpperCase() === String(ticker || '').trim().toUpperCase() || !_coCore(nm)) return null;   // no name, no search
+  const row = { name: nm, country: ctx.country || null, website: ctx.website || null, industry: ctx.industry || null };
+  // Build search candidates that bias toward COMPANY pages (never the ticker: 'SI=F' found 'Rocco Siffredi')
+  const cleanName = nm.replace(/,?\s+(inc\.?|corp\.?|corporation|company|co\.?|ltd\.?|limited|plc|holdings?|group)$/i, '').trim();
+  const candidates = [...new Set([cleanName + ' (company)', cleanName + ' Inc', cleanName])];
+  const tried = new Set();
+  let reads = 0;
   for (const candidate of candidates) {
     try {
-      // Step 1: search to get the best matching page title
+      // Step 1: search - the titles, the likeliest company page first
       const searchUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(candidate)}&limit=3&namespace=0&format=json&origin=*`;
       const sr = await fetch(searchUrl);
       if (!sr.ok) continue;
-      const searchResult = await sr.json();
-      // searchResult is [query, [titles], [descs], [urls]]
-      const titles = searchResult[1] || [];
-      if (titles.length === 0) continue;
-
-      // Find the best match — prefer titles that look like company pages
-      let bestTitle = titles.find(t => /\(company\)|\(corporation\)|Inc|Corp/i.test(t))
-        || titles.find(t => candidate.toLowerCase().split(/\s+/).every(w => w.length < 3 || t.toLowerCase().includes(w)))
-        || titles[0];
-
-      // Step 2: fetch the summary for that title
-      const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(bestTitle.replace(/ /g, '_'))}`;
-      const r = await fetch(summaryUrl);
-      if (!r.ok) continue;
-      const j = await r.json();
-      if (j.type === 'disambiguation') continue;
-      const extract = j.extract || '';
-      if (!extract || extract.length < 30) continue;
-
-      // Filter out obvious non-company pages (e.g., "B is a letter")
-      if (/^[A-Z]\s+(is|was|may refer to)/i.test(extract)) continue;
-      if (/letter of the/i.test(extract.slice(0, 80))) continue;
-      if (/disambiguation/i.test(j.description || '')) continue;
-
-      // First sentence
-      return (extract.match(/^[^.]+\./)?.[0] || extract.slice(0, 200)).trim();
+      const titles = ((await sr.json()) || [])[1] || [];
+      const order = [titles.find(t => /\(company\)|\(corporation\)|Inc|Corp/i.test(t)),
+        titles.find(t => candidate.toLowerCase().split(/\s+/).every(w => w.length < 3 || t.toLowerCase().includes(w))), ...titles];
+      for (const title of [...new Set(order.filter(Boolean))]) {
+        if (tried.has(title) || reads >= 6) continue;            // at most six pages read per lookup
+        tried.add(title); reads++;
+        // Step 2: its summary - used only when it is this company
+        const r = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`);
+        if (!r.ok) continue;
+        const j = await r.json();
+        const extract = j.extract || '';
+        if (!extract || extract.length < 30) continue;
+        if (!wikiPageIsCompany(j, row).ok) continue;
+        return _firstSentence(extract);
+      }
     } catch {}
   }
   return null;
@@ -9066,7 +9158,18 @@ async function enrichTicker(ticker, name) {
   // Cache enriched data persistently
   let cache = {};
   try { cache = JSON.parse(localStorage.getItem(DESC_CACHE_KEY) || '{}'); } catch {}
-  const cached = cache[ticker];
+  const kind = _instrumentKind(ticker);                                          // z278
+  let cached = cache[ticker];
+  // z278 (SR-81): an entry cached before z278 may hold a Wikipedia page of something else (SI=F: Rocco Siffredi; 7203.T:
+  // a US Air Force unit) or a first sentence cut at 'Inc.': an instrument gets its own line; a description that doesn't
+  // name the company, or is shorter than a sentence, is dropped and looked up again
+  if (cached && typeof cached === 'object' && !cached.descV) {
+    if (kind) cached = Object.assign({}, cached, { description: instrumentDescription(ticker, cached.name || name), descV: 278 });
+    else if (cached.description && (!_descNamesCompany(cached.description, cached.name || name) || String(cached.description).length < 40)) cached = null;
+    else cached = Object.assign({}, cached, { descV: 278 });
+    if (cached) cache[ticker] = cached; else delete cache[ticker];
+    try { localStorage.setItem(DESC_CACHE_KEY, JSON.stringify(cache)); } catch {}
+  }
   // Only return cache if it actually has useful data — empty cached entries
   // shouldn't block re-enrichment from a now-better source
   if (cached && typeof cached === 'object' && (cached.sector || cached.description)) {
@@ -9079,7 +9182,7 @@ async function enrichTicker(ticker, name) {
     return cached;
   }
 
-  let result = { sector: null, industry: null, description: null, name: name || null, logo: null };
+  let result = { sector: null, industry: null, description: null, name: name || null, logo: null, descV: 278 };
 
   // 1. Polygon.io ticker overview — comprehensive, returns logo URL + SIC sector
   try {
@@ -9088,9 +9191,7 @@ async function enrichTicker(ticker, name) {
       if (po.sector) result.sector = po.sector;
       if (po.industry && !result.industry) result.industry = po.industry;   // z257 (SR-78): the SIC line is the industry
       if (po.name && (!result.name || result.name === ticker)) result.name = po.name;
-      if (po.description) {
-        result.description = po.description.match(/^[^.]+\./)?.[0]?.trim() || po.description.slice(0, 200);
-      }
+      if (po.description) result.description = _firstSentence(po.description);   // z278: not cut at 'Inc.'
       if (po.logo) result.logo = po.logo;
       if (po.website) result.website = po.website;
     }
@@ -9115,9 +9216,7 @@ async function enrichTicker(ticker, name) {
       if (!result.industry) result.industry = fcs.industry;
       if (fcs.name && (!result.name || result.name === ticker)) result.name = fcs.name;
       if (!result.logo && fcs.logo) result.logo = fcs.logo;
-      if (!result.description && fcs.description) {
-        result.description = fcs.description.match(/^[^.]+\./)?.[0]?.trim() || fcs.description.slice(0, 200);
-      }
+      if (!result.description && fcs.description) result.description = _firstSentence(fcs.description);
     }
   } catch {}
 
@@ -9129,16 +9228,18 @@ async function enrichTicker(ticker, name) {
       if (!result.sector && ov.Sector) result.sector = ov.Sector;
       if (!result.industry && ov.Industry) result.industry = ov.Industry;
       if (!result.name && ov.Name) result.name = ov.Name;
-      if (!result.description && ov.Description) {
-        result.description = ov.Description.match(/^[^.]+\./)?.[0]?.trim() || ov.Description.slice(0, 200);
-      }
+      if (!result.description && ov.Description) result.description = _firstSentence(ov.Description);
     } catch {}
   }
 
-  // 3. Wikipedia smart-search for description (uses NAME, not ticker letter)
+  // z278: an instrument's description is what it is - never a source's text (Wikipedia gave SI=F a biography)
+  if (kind) result.description = instrumentDescription(ticker, result.name || name);
+
+  // 3. Wikipedia smart-search for description - the company's NAME only, a page used only when it is this company (z278)
   if (!result.description) {
     try {
-      const desc = await fetchWikipediaSummary(ticker, result.name);
+      const bookRow = (typeof getStockbookRow === 'function') ? getStockbookRow(ticker) : null;
+      const desc = await fetchWikipediaSummary(ticker, result.name, { country: bookRow?.country, website: result.website || bookRow?.website, industry: result.industry || bookRow?.industry });
       if (desc) result.description = desc;
     } catch {}
   }
@@ -13101,7 +13202,7 @@ function renderStockBook() {
               ${tdIf('name', `<td class="sb-name">${r.name || '—'}</td>`)}
               ${taxonomyCells}
               ${countryCell}
-              ${tdIf('description', `<td class="sb-desc" data-full="${r.description ? escapeHtml(r.description) : ''}">${r.description ? escapeHtml(r.description) : '<span style="color:var(--ink-faint)">—</span>'}</td>`)}
+              ${tdIf('description', (() => { const d = (r.description && !descriptionJunk(r.ticker, r.description, r.name)) ? r.description : '';   /* z278: not another thing's text */ return `<td class="sb-desc" data-full="${d ? escapeHtml(d) : ''}">${d ? escapeHtml(d) : '<span style="color:var(--ink-faint)">—</span>'}</td>`; })())}
               ${tdIf('status', `<td>${r.status ? `<span class="sb-status sb-status-${statusClass}">${escapeHtml(r.status)}</span>` : '—'}</td>`)}
               ${tdIf('price', priceCell)}
               ${tdIf('marketCap', mcapCell)}
@@ -14574,7 +14675,10 @@ async function fnDES(ticker) {
     return `<a href="${cleanUrl}" target="_blank" rel="noopener" style="color:var(--amber);font-family:var(--mono);font-size:11px">${escapeHtml(display)}</a>`;
   })() : '';
 
-  const fullDesc = merged.fullDescription || merged.description || 'No description available. Run the FMPDATA Apps Script in your sheet to populate company details.';
+  // z278 (SR-81): text that is plainly another thing (a person, a military unit; an instrument's non-description) isn't shown
+  const _okDesc = d => (d && !descriptionJunk(merged.ticker || ticker, d, merged.name)) ? d : null;
+  const fullDesc = _okDesc(merged.fullDescription) || _okDesc(merged.description) || instrumentDescription(merged.ticker || ticker, merged.name)
+    || 'No description available. Run the FMPDATA Apps Script in your sheet to populate company details.';
   // z268: the symbol's history on top (TRAPP2-ANALYTICS data/symbols/registry.json, symbols.js) - a symbol that changed
   // hands (PARA, GOLD, LAZR), changed (BK -> BNY) or stopped (ROKU) says so before any figure is read as that company's
   let symNote = '';
