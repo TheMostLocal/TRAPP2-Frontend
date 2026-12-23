@@ -25,7 +25,7 @@
   'use strict';
   if (typeof window === 'undefined' || window.DataReview) return;
 
-  const VER = 'z265';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person')
+  const VER = 'z266';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person'); z266: a manual value vs the SEC's (kind 'manual')
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const SCHEMA = 'valuatio-review-feed/v1';
   const QKEY = () => (typeof REVIEW_QUEUE_KEY !== 'undefined' ? REVIEW_QUEUE_KEY : 'valuatio.reviewQueue.v1');
@@ -148,6 +148,10 @@
       // z265: one company's two people who could be one ('J. E. Davis' / 'James E. Davis' at DGX) - asked, not guessed
       body = `<div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin:4px 0">${esc(q.names[0])} <span style="color:var(--ink-faint)">·</span> ${esc(q.names[1])}${q.why ? ` <span style="color:var(--ink-faint);font-size:9.5px">(${esc(q.why)})</span>` : ''}</div>`;
       actions.push(btn('Same person', `DataReview.person('${id}','same')`, 'pos'), btn('Different people', `DataReview.person('${id}','different')`, 'ghost'));
+    } else if (q.kind === 'manual' && q.values && num(q.values.manual) != null && q.fixKey && q.ticker) {
+      // z266 (§1r entry 45): a value you entered differs from the SEC filing - the page keeps yours until you decide
+      body = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin:4px 0">yours ${esc(fmtV(q.values.manual))} · SEC ${esc(fmtV(q.values.sec))}${num(q.values.yahoo) != null ? ' · Yahoo ' + esc(fmtV(q.values.yahoo)) : ''}</div>`;
+      actions.push(btn('Keep mine', `DataReview.done('${id}')`, 'pos'), btn("Use the SEC's", `DataReview.useSec('${id}')`, 'ghost'));
     } else if (q.kind === 'disagree' && q.values && num(q.values.yahoo) != null) {
       body = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin:4px 0">SEC ${esc(fmtV(q.values.sec))} · Yahoo ${esc(fmtV(q.values.yahoo))}</div>`;
       actions.push(btn('Keep the SEC figure', `DataReview.done('${id}')`, 'pos'), btn("Use Yahoo's", `DataReview.useYahoo('${id}')`, 'ghost'));
@@ -283,6 +287,13 @@
     flash(`Yahoo's figure used on ${cards.length} card${cards.length === 1 ? '' : 's'}`);
   }
   function done(id) { decide(id); }
+  function useSec(id) {                         // z266: your value leaves the page (the SEC's shows); the audit keeps it in its history
+    const q = find(id);
+    if (!q || !q.fixKey || !q.ticker || !window.FinMerge) return;
+    window.FinMerge.clearFix(q.ticker, q.fixKey);
+    decide(id);
+    flash(`${q.ticker}: the SEC's figure is used - your value stays in the history (data/fin/manual_values.json)`);
+  }
   function person(id, ans) {                    // z265: the answer rides in XTRAPP beside the decision - reviewResolved[id + '#same' | '#different']
     if (ans !== 'same' && ans !== 'different') return;
     try {
@@ -368,7 +379,7 @@
     setTimeout(() => sync(false), 6000);                       // after the app's own first loads
     setInterval(() => { if (!document.hidden) sync(false); }, 15 * 60000);
   }
-  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person,
+  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, useSec,
     filter: k => { st.filter = k; st.limit = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
     more: () => { st.limit += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); }, state: st };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

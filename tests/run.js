@@ -1100,7 +1100,7 @@ test('Z265 one person or two - the SEC leadership asks in Review (12-22: DGX lis
   vm.createContext(sb);
   vm.runInContext(src('datareview.js'), sb);
   const D = sb.window.DataReview;
-  assert.strictEqual(D.VER, 'z265');
+  assert.ok(/^z26[5-9]$/.test(D.VER), D.VER);
   const q = JSON.parse(store['valuatio.reviewQueue.v1'])[0];
   const html = D.card(q);
   assert.ok(html.includes("DataReview.person('person:DGX:davis+davis-james','same')") && html.includes('>Same person<') && html.includes('>Different people<'), 'two answers');
@@ -1113,7 +1113,33 @@ test('Z265 one person or two - the SEC leadership asks in Review (12-22: DGX lis
   assert.ok(resolved['person:DGX:davis+davis-james#same'] && dismissed[0] === 'person:DGX:davis+davis-james', 'the answer beside the decision (XTRAPP)');
   D.person('person:DGX:x+y', 'maybe');
   assert.strictEqual(dismissed.length, 1, 'only same / different');
-  assert.ok(src('index.html').includes('datareview.js?v=20260615z265'));
+  assert.ok(/datareview\.js\?v=20260615z26[5-9]/.test(src('index.html')));
+});
+
+// ------------------------------------------------------------------------------------------------ z266 ---
+test('Z266 a value you entered vs the SEC filing - Review: keep mine, or use the SEC\'s (§1r entry 45)', () => {
+  const vm = require('vm');
+  const q = { id: 'fin:AVGO:manual:abc123def456', type: 'dataCheck', feed: true, source: 'Financials audit', area: 'Financials', kind: 'manual',
+    sev: 'watch', ticker: 'AVGO', fixKey: 'balance|2026-11-01|totalStockholdersEquity', label: 'AVGO: your shareholders\' equity …',
+    values: { manual: 112488000000, sec: 110000000000, yahoo: null } };
+  const store = { 'valuatio.reviewQueue.v1': JSON.stringify([q]) }, cleared = [], dismissed = [];
+  const sb = { console, setTimeout: () => 0, setInterval: () => 0, Date, JSON, Math, Array, Set, Map, Object, String, Number, isFinite, parseFloat,
+    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } },
+    document: { readyState: 'complete', getElementById: () => null, querySelector: () => null, hidden: false },
+    loadReviewResolved: () => ({}), saveReviewResolved: () => {}, reviewDismiss: id => dismissed.push(id), flashStatus: () => {} };
+  sb.window = sb;
+  sb.FinMerge = { clearFix: (t, k) => cleared.push([t, k]) };
+  vm.createContext(sb);
+  vm.runInContext(src('datareview.js'), sb);
+  const D = sb.window.DataReview;
+  assert.strictEqual(D.VER, 'z266');
+  const html = D.card(q);
+  assert.ok(html.includes('yours 112.49B · SEC 110.00B') && html.includes('>Keep mine<') && html.includes(">Use the SEC's<"), html);
+  assert.ok(html.includes("DataReview.done('fin:AVGO:manual:abc123def456')") && !html.includes('✓ Reviewed'));
+  D.useSec(q.id);
+  assert.deepStrictEqual(cleared, [['AVGO', 'balance|2026-11-01|totalStockholdersEquity']]);
+  assert.deepStrictEqual(dismissed, [q.id]);
+  assert.ok(src('index.html').includes('datareview.js?v=20260615z266'));
 });
 
 const only = process.argv[2];
