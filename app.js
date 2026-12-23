@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z263';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z268';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -14575,8 +14575,12 @@ async function fnDES(ticker) {
   })() : '';
 
   const fullDesc = merged.fullDescription || merged.description || 'No description available. Run the FMPDATA Apps Script in your sheet to populate company details.';
+  // z268: the symbol's history on top (TRAPP2-ANALYTICS data/symbols/registry.json, symbols.js) - a symbol that changed
+  // hands (PARA, GOLD, LAZR), changed (BK -> BNY) or stopped (ROKU) says so before any figure is read as that company's
+  let symNote = '';
+  try { if (window.Symbols && typeof window.Symbols.note === 'function') symNote = await window.Symbols.note(merged.ticker || ticker); } catch {}
 
-  setFnOverlayBody(`
+  setFnOverlayBody(`${symNote}
     <div class="fn-section">
       <div style="display:flex;align-items:flex-start;gap:18px;margin-bottom:14px">
         ${logoHtml}
