@@ -1282,6 +1282,144 @@ test('Z270 a notice when TRAPP2-1 can\'t be read (build order #23, resilience 3)
   assert.ok(src('index.html').includes('<script src="t21notice.js?v=20260615z270"></script>'));
 });
 
+
+// ------------------------------------------------------------------------------------------------ z278 ---
+// SR-81 (daily site check 12-23, STATUS §1r entry 64): the description box showed Wikipedia pages of something else.
+// The search results and page summaries below are Wikipedia's own answers, read 12-23 (trimmed to the fields used).
+const WIKI_Z278 = {
+  search: {
+    'SI=F': ['SI=F', ['Rocco Siffredi', 'Sifan Hassan', 'Labi Siffre']],
+    '7203.T': ['7203.T', ['720th Special Tactics Group', '720th Bombardment Squadron', '720th Military Police Battalion']],
+    'TOYOTA MOTOR (company)': ['TOYOTA MOTOR (company)', ['Toyota Motor Company']],
+  },
+  page: {
+    Toyota_Motor_Company: { type: 'standard', title: 'Toyota', description: 'Japanese automotive manufacturer',
+      extract: 'Toyota Motor Corporation , commonly known as simply Toyota, is a Japanese multinational automotive manufacturer headquartered in Toyota City, Aichi, Japan. Founded in 1937 by Kiichiro Toyoda, Toyota is the largest automobile manufacturer in the world, producing about 10 million vehicles per year.' },
+    '720th_Special_Tactics_Group': { type: 'standard', title: '720th Special Tactics Group', description: 'Military unit',
+      extract: 'The 720th Special Tactics Group is one of the special operations ground components of the 24th Special Operations Wing, assigned to Air Force Special Operations Command (AFSOC) of the United States Air Force. The group is headquartered at Hurlburt Field, Florida.' },
+    Rocco_Siffredi: { type: 'standard', title: 'Rocco Siffredi', description: 'Italian pornographic actor (born 1964)',
+      extract: 'Rocco Antonio Tano, known professionally as Rocco Siffredi, is an Italian pornographic actor, director, and producer. He has starred in more than 1,300 pornographic films since 1986.' },
+  },
+};
+function wikiZ278Kit() {
+  const a = src('app.js');
+  const i = a.indexOf('// z261: A WIKIDATA PROFILE IS USED ONLY WHEN IT IS THIS COMPANY.');
+  const j = a.indexOf("if (typeof window !== 'undefined') window.companyProfileCheck = companyProfileCheck;");
+  const asked = [];
+  const fetch = async url => {
+    asked.push(url);
+    const q = (url.match(/[?&]search=([^&]+)/) || [])[1];
+    if (q != null) { const r = WIKI_Z278.search[decodeURIComponent(q)]; return { ok: true, json: async () => r || [decodeURIComponent(q), []] }; }
+    const t = decodeURIComponent(url.split('/page/summary/')[1] || '');
+    const pg = WIKI_Z278.page[t];
+    return pg ? { ok: true, json: async () => JSON.parse(JSON.stringify(pg)) } : { ok: false, status: 404 };
+  };
+  const names = ['_instrumentKind', 'instrumentDescription', '_firstSentence', '_descNamesCompany', 'wikiPageIsCompany', 'descriptionJunk',
+    'fetchWikipediaSummary', 'displayNameForRow', 'classifyAsset', '_isCnIndexCode'];
+  const consts = a.slice(a.indexOf('const _WIKI_NOT_CO = '), a.indexOf('function _descNamesCompany('));
+  const etfRx = (a.match(/const KNOWN_ETF_PATTERN = [^\n]+\n/) || [''])[0], usIdx = (a.match(/const US_INDEX_PATTERN = [^\n]+\n/) || [''])[0];
+  const kit = load(names, { pre: a.slice(i, j) + consts + etfRx + usIdx, globals: { fetch, window: undefined } });
+  kit.asked = asked;
+  return kit;
+}
+
+test('Z278 SR-81 - the description box: an instrument is not searched, a company by its name only, a page used only when it is the company', async () => {
+  const K = wikiZ278Kit();
+  // the symbols the check saw: no search at all - SI=F's first hit was a biography, 7203.T's a US Air Force unit
+  assert.strictEqual(await K.fetchWikipediaSummary('SI=F', 'Silver Mar 27'), null);
+  assert.strictEqual(await K.fetchWikipediaSummary('7203.T', null), null, 'no name: no search (the ticker found the 720th Special Tactics Group)');
+  assert.strictEqual(await K.fetchWikipediaSummary('7203.T', '7203.T'), null);
+  assert.strictEqual(K.asked.length, 0, K.asked);
+  // by its name: Toyota, checked against the book row (same name, shorter form; Japanese = Japan)
+  const toy = await K.fetchWikipediaSummary('7203.T', 'TOYOTA MOTOR CORP', { country: 'Japan' });
+  assert.strictEqual(toy, 'Toyota Motor Corporation , commonly known as simply Toyota, is a Japanese multinational automotive manufacturer headquartered in Toyota City, Aichi, Japan.');
+  assert.ok(K.asked.every(u => !/search=(SI%3DF|7203\.T)/.test(u)), 'the ticker is never searched');
+  // the page check on the real summaries
+  const P = WIKI_Z278.page;
+  assert.deepStrictEqual(K.wikiPageIsCompany(P.Toyota_Motor_Company, { name: 'TOYOTA MOTOR CORP', country: 'Japan' }), { ok: true, why: 'same name (shorter form)' });
+  assert.strictEqual(K.wikiPageIsCompany(P.Toyota_Motor_Company, { name: 'Toyota Industries Corp', country: 'Japan' }).ok, false, 'another Toyota');
+  assert.strictEqual(K.wikiPageIsCompany(P.Toyota_Motor_Company, { name: 'Toyota Motor Corp', country: 'United States' }).ok, false, 'another country');
+  assert.strictEqual(K.wikiPageIsCompany(P['720th_Special_Tactics_Group'], { name: 'TOYOTA MOTOR CORP' }).why, "it describes 'Military unit'");
+  assert.strictEqual(K.wikiPageIsCompany(P.Rocco_Siffredi, { name: 'Rocco Siffredi Holdings' }).ok, false, 'a person, whatever the name');
+  assert.strictEqual(K.wikiPageIsCompany({ type: 'disambiguation', title: 'Apollo' }, { name: 'Apollo' }).ok, false);
+  // Wikipedia 12-23: 'Exxon Mobil (company)' finds 'Exxon Oil Company', a redirect to this page
+  const xom = { type: 'standard', title: 'ExxonMobil', description: 'American multinational oil and gas company',
+    extract: 'ExxonMobil Holdings Corporation is an American multinational oil and gas corporation headquartered in Spring, Texas, a suburb of Houston. Founded as the largest direct successor of John D. Rockefeller\'s Standard Oil, the company was formed in 1999.' };
+  assert.deepStrictEqual(K.wikiPageIsCompany(xom, { name: 'Exxon Mobil Corporation', country: 'United States' }), { ok: true, why: 'same name' }, "'Exxon Mobil' = 'ExxonMobil'");
+  assert.strictEqual(K._firstSentence(xom.extract), 'ExxonMobil Holdings Corporation is an American multinational oil and gas corporation headquartered in Spring, Texas, a suburb of Houston.');
+  assert.strictEqual(K.wikiPageIsCompany({ type: 'standard', title: 'Exxon Mobil Corp. v. Allapattah Services, Inc.', description: '2005 United States Supreme Court case',
+    extract: 'Exxon Mobil Corp. v. Allapattah Services, Inc., 545 U.S. 546 (2005), was a United States Supreme Court case.' }, { name: 'Exxon Mobil Corporation' }).ok, false, 'a court case');
+  assert.strictEqual(K.wikiPageIsCompany({ type: 'standard', title: 'Exxon Mobil Corp. v. Allapattah Services, Inc.', description: '',
+    extract: 'Exxon Mobil Corp. v. Allapattah Services, Inc., 545 U.S. 546 (2005), was a case.' }, { name: 'Exxon Mobil Corporation' }).ok, false, 'a page named after it, by its name alone');
+  assert.strictEqual(K.wikiPageIsCompany({ type: 'standard', title: 'Toyota Motor North America', description: 'American subsidiary of Toyota',
+    extract: 'Toyota Motor North America, Inc. is the North American subsidiary of Toyota.' }, { name: 'TOYOTA MOTOR CORP', country: 'Japan' }).ok, false, 'a subsidiary');
+  assert.deepStrictEqual(K.wikiPageIsCompany({ type: 'standard', title: 'Birkenstock', description: 'German shoe manufacturer',
+    extract: 'Birkenstock is a German shoe manufacturer.' }, { name: 'Birkenstock Holding plc', country: 'United Kingdom' }), { ok: true, why: 'same name' }, 'a holding: z261\'s offshore rule');
+  assert.strictEqual(K.wikiPageIsCompany(P.Toyota_Motor_Company, null).ok, false, 'no name to check against: not used');
+  // what an instrument says instead
+  assert.strictEqual(K.instrumentDescription('SI=F', 'Silver Mar 27'), 'Silver futures - an exchange-traded futures contract (the front month), not a company.');
+  assert.strictEqual(K.instrumentDescription('ES=F'), 'S&P 500 Future - an exchange-traded futures contract (the front month), not a company.');
+  assert.strictEqual(K.instrumentDescription('BTC-USD', 'Bitcoin USD'), 'Bitcoin - a cryptocurrency priced in US dollars, not a company.');
+  assert.strictEqual(K.instrumentDescription('EURUSD=X', 'EUR/USD'), 'EUR/USD - a currency exchange rate, not a company.');
+  assert.strictEqual(K.instrumentDescription('^N225', 'Nikkei 225'), 'Nikkei 225 - a market index, not a company.');
+  assert.strictEqual(K._instrumentKind('^N225'), 'index', 'an index (classifyAsset files it under FX for the global-markets tab)');
+  assert.strictEqual(K._instrumentKind('DX-Y.NYB'), 'index');
+  for (const t of ['7203.T', 'AAPL', 'BRK-B', 'MOEX.ME', 'SPAX.PVT']) assert.strictEqual(K.instrumentDescription(t), null, t);
+  // first sentences: not cut at 'Inc.', 'U.S.' or an initial
+  assert.strictEqual(K._firstSentence('Apple Inc. is an American multinational technology company headquartered in Cupertino, California. It designs phones.'),
+    'Apple Inc. is an American multinational technology company headquartered in Cupertino, California.');
+  assert.strictEqual(K._firstSentence('U.S. Bancorp is an American bank holding company. It is based in Minneapolis.'), 'U.S. Bancorp is an American bank holding company.');
+  assert.strictEqual(K._firstSentence('Colette M. Kress is the CFO. She joined in 2013.'), 'Colette M. Kress is the CFO.');
+  // text already on a device or in a book row: not shown where it is plainly another thing
+  assert.ok(K.descriptionJunk('SI=F', P.Rocco_Siffredi.extract, 'Silver Mar 27'));
+  assert.ok(!K.descriptionJunk('SI=F', K.instrumentDescription('SI=F'), 'Silver'));
+  assert.ok(K.descriptionJunk('7203.T', P['720th_Special_Tactics_Group'].extract, 'TOYOTA MOTOR CORP'));
+  assert.ok(!K.descriptionJunk('7203.T', toy, 'TOYOTA MOTOR CORP'));
+  assert.ok(!K.descriptionJunk('SPY', 'The investment seeks to provide investment results that correspond to the S&P 500 index.', 'SPDR S&P 500 ETF Trust'), 'a fund\'s text');
+  assert.ok(!K.descriptionJunk('BTC-USD', 'Bitcoin (BTC) is a cryptocurrency launched in 2010.', 'Bitcoin USD'));
+});
+
+test('Z278 SR-81 - enrichTicker: an instrument gets its line; a cached description that is another thing is dropped and looked up again', async () => {
+  const K = wikiZ278Kit();
+  const a = src('app.js');
+  const store = {};
+  const localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+  store['valuatio.desc.cache.v1'] = JSON.stringify({
+    'SI=F': { sector: 'Commodities', description: WIKI_Z278.page.Rocco_Siffredi.extract, name: 'Silver Mar 27' },
+    '7203.T': { sector: 'Consumer Cyclical', description: 'The 720th Special Tactics Group is one of the special operations ground components of the 24th Special Operations Wing, assigned to Air Force Special Operations Command (AFSOC) of the United States Air Force.', name: 'TOYOTA MOTOR CORP' },
+    AAPL: { sector: 'Technology', description: 'Apple Inc.', name: 'Apple Inc.' },
+    MSFT: { sector: 'Technology', description: 'Microsoft Corporation develops and supports software, services, devices and solutions worldwide.', name: 'Microsoft Corporation' },
+  });
+  const { enrichTicker } = load(['enrichTicker', '_sicLike', '_sicTitle'], { pre: `
+    const DESC_CACHE_KEY = 'valuatio.desc.cache.v1';
+    const HARDCODED_SECTORS = {};
+    const fetchPolygonOverview = async () => null, fetchFinnhubProfile = async () => null, fetchFcsProfile = async () => null;
+    const getApiKey = () => null, fetchAlphaVantageOverview = async () => ({});
+    const getStockbookRow = t => t === '7203.T' ? { ticker: t, name: 'TOYOTA MOTOR CORP', country: 'Japan' } : null;`,
+    globals: { localStorage, _instrumentKind: K._instrumentKind, instrumentDescription: K.instrumentDescription, _firstSentence: K._firstSentence,
+      _descNamesCompany: K._descNamesCompany, fetchWikipediaSummary: K.fetchWikipediaSummary } });
+  const si = await enrichTicker('SI=F', 'Silver Mar 27');
+  assert.strictEqual(si.description, 'Silver futures - an exchange-traded futures contract (the front month), not a company.');
+  assert.strictEqual(si.sector, 'Commodities', 'the rest of the entry kept');
+  assert.strictEqual(K.asked.length, 0, 'no lookup for an instrument');
+  const toy = await enrichTicker('7203.T', 'TOYOTA MOTOR CORP');
+  assert.ok(toy.description.startsWith('Toyota Motor Corporation , commonly known as simply Toyota, is a Japanese'), toy.description);
+  assert.strictEqual(toy.descV, 278);
+  assert.ok(K.asked.some(u => u.includes('search=TOYOTA%20MOTOR%20(company)')) || K.asked.some(u => u.includes('TOYOTA%20MOTOR%20%28company%29')), K.asked);
+  const n = K.asked.length;
+  assert.strictEqual((await enrichTicker('MSFT', 'Microsoft Corporation')).description.slice(0, 21), 'Microsoft Corporation', 'a description naming the company stays');
+  assert.strictEqual(K.asked.length, n, 'and is not looked up again');
+  const ap = await enrichTicker('AAPL', 'Apple Inc.');
+  assert.notStrictEqual(ap.description, 'Apple Inc.', "a sentence cut at 'Inc.' is looked up again");
+  const saved = JSON.parse(store['valuatio.desc.cache.v1']);
+  assert.ok(saved['SI=F'].descV === 278 && saved['7203.T'].descV === 278 && saved.MSFT.descV === 278);
+  // the display paths read the same guard
+  assert.ok(/!descriptionJunk\(s\.ticker, enriched\.description, s\.name\)/.test(a) && /const _okDesc = d => \(d && !descriptionJunk\(/.test(a));
+  assert.ok(/\['fx', 'index', 'future'\]\.includes\(_instrumentKind\(s\.ticker\)\)/.test(a), 'the box: ^N225 is an index');
+  assert.ok(!/\.match\(\/\^\[\^\.\]\+\\\.\/\)/.test(a.slice(a.indexOf('async function enrichTicker('), a.indexOf('// Legacy single-string description fetch'))), "no first sentence cut at the first '.'");
+  assert.ok(src('index.html').includes('app.js?v=20260615z278') && src('index.html').includes("var want = '20260615z278'") && a.includes("var APP_JS_BUILD = '20260615z278';"));
+});
+
 const only = process.argv[2];
 let ok = 0, fail = 0;
 (async () => {                                // z243: a test may return a promise - it is awaited
