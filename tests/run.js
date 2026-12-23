@@ -1101,7 +1101,7 @@ test('Z265 one person or two - the SEC leadership asks in Review (12-22: DGX lis
   vm.createContext(sb);
   vm.runInContext(src('datareview.js'), sb);
   const D = sb.window.DataReview;
-  assert.ok(/^z26[5-9]$/.test(D.VER), D.VER);
+  assert.ok(/^z2[6-9]\d$/.test(D.VER) && D.VER >= 'z265', D.VER);              // z276: any later build
   const q = JSON.parse(store['valuatio.reviewQueue.v1'])[0];
   const html = D.card(q);
   assert.ok(html.includes("DataReview.person('person:DGX:davis+davis-james','same')") && html.includes('>Same person<') && html.includes('>Different people<'), 'two answers');
@@ -1114,7 +1114,7 @@ test('Z265 one person or two - the SEC leadership asks in Review (12-22: DGX lis
   assert.ok(resolved['person:DGX:davis+davis-james#same'] && dismissed[0] === 'person:DGX:davis+davis-james', 'the answer beside the decision (XTRAPP)');
   D.person('person:DGX:x+y', 'maybe');
   assert.strictEqual(dismissed.length, 1, 'only same / different');
-  assert.ok(/datareview\.js\?v=20260615z26[5-9]/.test(src('index.html')));
+  assert.ok(/datareview\.js\?v=20260615z2[6-9]\d/.test(src('index.html')));
 });
 
 // ------------------------------------------------------------------------------------------------ z266 ---
@@ -1133,14 +1133,14 @@ test('Z266 a value you entered vs the SEC filing - Review: keep mine, or use the
   vm.createContext(sb);
   vm.runInContext(src('datareview.js'), sb);
   const D = sb.window.DataReview;
-  assert.ok(/^z26[6-9]$/.test(D.VER), D.VER);
+  assert.ok(/^z2[6-9]\d$/.test(D.VER) && D.VER >= 'z266', D.VER);              // z276: any later build
   const html = D.card(q);
   assert.ok(html.includes('yours 112.49B · SEC 110.00B') && html.includes('>Keep mine<') && html.includes(">Use the SEC's<"), html);
   assert.ok(html.includes("DataReview.done('fin:AVGO:manual:abc123def456')") && !html.includes('✓ Reviewed'));
   D.useSec(q.id);
   assert.deepStrictEqual(cleared, [['AVGO', 'balance|2026-11-01|totalStockholdersEquity']]);
   assert.deepStrictEqual(dismissed, [q.id]);
-  assert.ok(/datareview\.js\?v=20260615z26[6-9]/.test(src('index.html')));
+  assert.ok(/datareview\.js\?v=20260615z2[6-9]\d/.test(src('index.html')));
 });
 
 // ------------------------------------------------------------------------------------------------ z268 ---
@@ -1189,7 +1189,7 @@ test('Z268 dead symbols - the symbol registry: a book\'s tickers.txt lines in Re
   vm.createContext(sb2);
   vm.runInContext(src('datareview.js'), sb2);
   const D = sb2.window.DataReview;
-  assert.strictEqual(D.VER, 'z268');
+  assert.ok(D.VER >= 'z268', D.VER);                                            // z276: any later build
   const html = D.card(q);
   assert.ok(html.includes('line 161 · <b>BK</b>') && html.includes('→ change the line to BNY') && html.includes('>source</a>'), html);
   assert.ok(html.includes("DataReview.copyList('symbols:TRAPP2-2:0123456789ab')") && html.includes('>Copy the list<') && html.includes('✓ Reviewed'));
@@ -1205,7 +1205,40 @@ test('Z268 dead symbols - the symbol registry: a book\'s tickers.txt lines in Re
   const des = extract('fnDES');
   assert.ok(des.includes('symNote = await window.Symbols.note(merged.ticker || ticker)') && des.includes('setFnOverlayBody(`${symNote}'), 'DES shows the history on top');
   const ix = src('index.html');
-  assert.ok(ix.includes('<script src="datareview.js?v=20260615z268"></script>\n<script src="symbols.js?v=20260615z268"></script>'));
+  assert.ok(/<script src="datareview\.js\?v=20260615z2\d\d"><\/script>\n<script src="symbols\.js\?v=20260615z268"><\/script>/.test(ix));   // z276: datareview's ?v= moves on
+});
+
+// ------------------------------------------------------------------------------------------------ z276 ---
+test('Z276 Review asks whether a 13D/13G individual is management - Yes / No, answered once', () => {
+  const vm = require('vm');
+  const store = {}, dismissed = [], saved = [];
+  let resolvedMap = {};
+  const q = { id: 'holder:TSLA:elon-musk', type: 'dataCheck', source: 'SEC filings', area: 'Leadership', kind: 'holder', sev: 'watch',
+              ticker: 'TSLA', name: 'Elon R. Musk', pct: 18.147, label: 'TSLA: is Elon R. Musk management? (13G 2026-06-16, 18.1% of the shares)',
+              detail: 'Yes - management: the management score counts the stake as ownership held.' };
+  store['valuatio.reviewQueue.v1'] = JSON.stringify([q]);
+  const sb2 = { console, setTimeout: () => 0, setInterval: () => 0, clearTimeout, Promise, JSON, Math, Date, Number, String, Array, Object, RegExp, Set, Map,
+    isFinite, parseFloat, localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } },
+    document: { readyState: 'complete', getElementById: () => null, querySelector: () => null, hidden: false },
+    loadReviewResolved: () => resolvedMap, saveReviewResolved: m => { resolvedMap = m; saved.push(Object.keys(m)); },
+    reviewDismiss: id => dismissed.push(id), flashStatus: () => {} };
+  sb2.window = sb2;
+  vm.createContext(sb2);
+  vm.runInContext(src('datareview.js'), sb2);
+  const D = sb2.window.DataReview;
+  assert.strictEqual(D.VER, 'z276');
+  const html = D.card(q);
+  assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','yes')") && html.includes('>Yes - management<'), html);
+  assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','no')") && html.includes('>No - outside holder<'));
+  assert.ok(html.includes('Elon R. Musk') && html.includes('18.1% of TSLA'), html);
+  assert.ok(!html.includes('✓ Reviewed'), 'a question needs its answer, not reviewed');
+  D.holder(q.id, 'maybe');
+  assert.deepStrictEqual(dismissed, [], 'only yes / no');
+  D.holder(q.id, 'yes');
+  assert.ok(resolvedMap['holder:TSLA:elon-musk#yes'], 'the answer rides beside the decision');
+  assert.deepStrictEqual(dismissed, [q.id]);
+  const ix = src('index.html');
+  assert.ok(ix.includes('<script src="datareview.js?v=20260615z276"></script>'));
 });
 
 // ------------------------------------------------------------------------------------------------ z270 ---

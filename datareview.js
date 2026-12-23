@@ -25,7 +25,7 @@
   'use strict';
   if (typeof window === 'undefined' || window.DataReview) return;
 
-  const VER = 'z268';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person'); z266: a manual value vs the SEC's (kind 'manual'); z268: a book's tickers.txt lines to change (kind 'symbols')
+  const VER = 'z276';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person'); z266: a manual value vs the SEC's (kind 'manual'); z268: a book's tickers.txt lines to change (kind 'symbols'); z276: 'is this 5 %+ holder management?' (kind 'holder')
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const SCHEMA = 'valuatio-review-feed/v1';
   const QKEY = () => (typeof REVIEW_QUEUE_KEY !== 'undefined' ? REVIEW_QUEUE_KEY : 'valuatio.reviewQueue.v1');
@@ -106,6 +106,7 @@
   }
 
   // ---------------------------------------------------------------- what a bulk fill can take ----
+  const ASKED = new Set(['person', 'holder']);  // z276: questions that need their answer, never a bare '✓ Reviewed'
   const areaOf = q => q.source === 'Market Wrap' ? 'wrap' : q.source === 'Financials audit' ? 'fin' : q.source === 'SEC filings' ? 'sec'
     : q.source === 'Bot ledger audit' ? 'bot' : q.source === 'Symbol registry' ? 'sym' : 'local';   // z265: + People, Bot ledger; z268: + Lists
   const sugIdx = q => (q && q.kind === 'missing' ? (q.fields || []) : []).reduce((a, f, i) => (f && f.suggested && num(f.suggested.value) != null ? a.concat(i) : a), []);
@@ -148,6 +149,10 @@
       // z265: one company's two people who could be one ('J. E. Davis' / 'James E. Davis' at DGX) - asked, not guessed
       body = `<div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin:4px 0">${esc(q.names[0])} <span style="color:var(--ink-faint)">·</span> ${esc(q.names[1])}${q.why ? ` <span style="color:var(--ink-faint);font-size:9.5px">(${esc(q.why)})</span>` : ''}</div>`;
       actions.push(btn('Same person', `DataReview.person('${id}','same')`, 'pos'), btn('Different people', `DataReview.person('${id}','different')`, 'ghost'));
+    } else if (q.kind === 'holder' && q.name) {
+      // z276: an individual's 13D / 13G stake no officer / director on file matches - asked, not guessed (Yes counts it as ownership held)
+      body = `<div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin:4px 0">${esc(q.name)}${num(q.pct) != null ? ` <span style="color:var(--ink-faint)">·</span> ${esc(num(q.pct).toFixed(1))}% of ${esc(q.ticker || '')}` : ''}</div>`;
+      actions.push(btn('Yes - management', `DataReview.holder('${id}','yes')`, 'pos'), btn('No - outside holder', `DataReview.holder('${id}','no')`, 'ghost'));
     } else if (q.kind === 'manual' && q.values && num(q.values.manual) != null && q.fixKey && q.ticker) {
       // z266 (§1r entry 45): a value you entered differs from the SEC filing - the page keeps yours until you decide
       body = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin:4px 0">yours ${esc(fmtV(q.values.manual))} · SEC ${esc(fmtV(q.values.sec))}${num(q.values.yahoo) != null ? ' · Yahoo ' + esc(fmtV(q.values.yahoo)) : ''}</div>`;
@@ -162,7 +167,7 @@
     }
     if (fin) actions.push(btn('Open financials', `DataReview.open('${id}')`, 'ghost'));
     if (q.source === 'Market Wrap') actions.push(btn('Open in Market Wrap', `DataReview.wrap()`, 'ghost'));
-    if (q.kind !== 'person' && !actions.some(a => a.includes('DataReview.done'))) actions.push(btn('✓ Reviewed', `DataReview.done('${id}')`, q.kind === 'missing' ? 'ghost' : 'pos'));
+    if (!ASKED.has(q.kind) && !actions.some(a => a.includes('DataReview.done'))) actions.push(btn('✓ Reviewed', `DataReview.done('${id}')`, q.kind === 'missing' ? 'ghost' : 'pos'));
     return `<div class="company-card drv-card" style="border-left:3px solid ${s.color};margin:0 0 10px" data-rev="${esc(q.id)}">
       ${header(q)}
       <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(q.label || 'Data check')}</div>
@@ -191,7 +196,7 @@
     const shown = list.filter(q => st.filter === 'all' || areaOf(q) === st.filter);
     const page = shown.slice(0, st.limit);
     const bulk = bulkCounts(shown);
-    const nDone = shown.filter(q => q.kind !== 'person').length;          // z265: a question needs its answer, not 'reviewed'
+    const nDone = shown.filter(q => !ASKED.has(q.kind)).length;           // z265 / z276: a question needs its answer, not 'reviewed'
     const chip = (k, label) => `<button class="seg-btn ${st.filter === k ? 'active' : ''}" style="font-size:9.5px" onclick="DataReview.filter('${k}')">${label} · ${n[k]}</button>`;
     const f = st.feed;
     const meta = f ? `feed built ${esc(new Date(f.generatedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))} ET · ${f.counts && f.counts.reviewed ? f.counts.reviewed + ' already reviewed' : ''}` : esc(st.err || 'reading the feed…');
@@ -322,6 +327,18 @@
     decide(id);
     flash(`${q.ticker}: the SEC's figure is used - your value stays in the history (data/fin/manual_values.json)`);
   }
+  function holder(id, ans) {                    // z276: reviewResolved[id + '#yes' | '#no'] beside the decision - pipeline/people_review.py records it
+    if (ans !== 'yes' && ans !== 'no') return;
+    try {
+      if (typeof loadReviewResolved === 'function' && typeof saveReviewResolved === 'function') {
+        const m = loadReviewResolved();
+        m[`${id}#${ans}`] = new Date().toISOString();
+        saveReviewResolved(m);
+      }
+    } catch (e) {}
+    decide(id);
+    flash(ans === 'yes' ? 'Management - the stake counts as ownership held at the next SEC run (07:05 / 18:10 ET)' : 'An outside holder - never counted, not asked again');
+  }
   function person(id, ans) {                    // z265: the answer rides in XTRAPP beside the decision - reviewResolved[id + '#same' | '#different']
     if (ans !== 'same' && ans !== 'different') return;
     try {
@@ -336,7 +353,7 @@
   }
   async function doneShown() {
     const res = resolved();
-    const ids = rawQ().filter(q => q && q.type === 'dataCheck' && q.kind !== 'person' && !res[q.id] && (st.filter === 'all' || areaOf(q) === st.filter)).map(q => q.id);
+    const ids = rawQ().filter(q => q && q.type === 'dataCheck' && !ASKED.has(q.kind) && !res[q.id] && (st.filter === 'all' || areaOf(q) === st.filter)).map(q => q.id);
     if (!ids.length) return;
     const ok = typeof appConfirm === 'function' ? await appConfirm(`Mark these ${ids.length} data checks reviewed? They leave Review on every device and stay down until the problem changes.`) : true;
     if (!ok) return;
@@ -407,7 +424,7 @@
     setTimeout(() => sync(false), 6000);                       // after the app's own first loads
     setInterval(() => { if (!document.hidden) sync(false); }, 15 * 60000);
   }
-  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, useSec, copyList, listText,
+  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, holder, useSec, copyList, listText,
     filter: k => { st.filter = k; st.limit = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
     more: () => { st.limit += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); }, state: st };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
