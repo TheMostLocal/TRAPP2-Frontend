@@ -25,7 +25,7 @@
   'use strict';
   if (typeof window === 'undefined' || window.DataReview) return;
 
-  const VER = 'z225';
+  const VER = 'z265';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person')
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const SCHEMA = 'valuatio-review-feed/v1';
   const QKEY = () => (typeof REVIEW_QUEUE_KEY !== 'undefined' ? REVIEW_QUEUE_KEY : 'valuatio.reviewQueue.v1');
@@ -106,7 +106,8 @@
   }
 
   // ---------------------------------------------------------------- what a bulk fill can take ----
-  const areaOf = q => q.source === 'Market Wrap' ? 'wrap' : q.source === 'Financials audit' ? 'fin' : 'local';
+  const areaOf = q => q.source === 'Market Wrap' ? 'wrap' : q.source === 'Financials audit' ? 'fin' : q.source === 'SEC filings' ? 'sec'
+    : q.source === 'Bot ledger audit' ? 'bot' : 'local';                 // z265: + People (SEC filings), Bot ledger - not 'This browser'
   const sugIdx = q => (q && q.kind === 'missing' ? (q.fields || []) : []).reduce((a, f, i) => (f && f.suggested && num(f.suggested.value) != null ? a.concat(i) : a), []);
   const yahooOk = q => !!(q && q.kind === 'disagree' && q.values && num(q.values.yahoo) != null && q.stmt && q.period && q.field && q.ticker);
   const bulkCounts = list => (list || []).reduce((n, q) => ({ sug: n.sug + sugIdx(q).length, yahoo: n.yahoo + (yahooOk(q) ? 1 : 0) }), { sug: 0, yahoo: 0 });
@@ -143,13 +144,17 @@
       actions.push(btn('Save values', `DataReview.save('${id}')`, 'pos'));
       const nSug = sugIdx(q).length;
       if (nSug > 1) actions.push(btn(`Use all ${nSug} suggested`, `DataReview.suggestedAll('${id}')`, 'ghost'));
+    } else if (q.kind === 'person' && Array.isArray(q.names) && q.names.length === 2) {
+      // z265: one company's two people who could be one ('J. E. Davis' / 'James E. Davis' at DGX) - asked, not guessed
+      body = `<div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin:4px 0">${esc(q.names[0])} <span style="color:var(--ink-faint)">·</span> ${esc(q.names[1])}${q.why ? ` <span style="color:var(--ink-faint);font-size:9.5px">(${esc(q.why)})</span>` : ''}</div>`;
+      actions.push(btn('Same person', `DataReview.person('${id}','same')`, 'pos'), btn('Different people', `DataReview.person('${id}','different')`, 'ghost'));
     } else if (q.kind === 'disagree' && q.values && num(q.values.yahoo) != null) {
       body = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin:4px 0">SEC ${esc(fmtV(q.values.sec))} · Yahoo ${esc(fmtV(q.values.yahoo))}</div>`;
       actions.push(btn('Keep the SEC figure', `DataReview.done('${id}')`, 'pos'), btn("Use Yahoo's", `DataReview.useYahoo('${id}')`, 'ghost'));
     }
     if (fin) actions.push(btn('Open financials', `DataReview.open('${id}')`, 'ghost'));
     if (q.source === 'Market Wrap') actions.push(btn('Open in Market Wrap', `DataReview.wrap()`, 'ghost'));
-    if (!actions.some(a => a.includes('DataReview.done'))) actions.push(btn('✓ Reviewed', `DataReview.done('${id}')`, q.kind === 'missing' ? 'ghost' : 'pos'));
+    if (q.kind !== 'person' && !actions.some(a => a.includes('DataReview.done'))) actions.push(btn('✓ Reviewed', `DataReview.done('${id}')`, q.kind === 'missing' ? 'ghost' : 'pos'));
     return `<div class="company-card drv-card" style="border-left:3px solid ${s.color};margin:0 0 10px" data-rev="${esc(q.id)}">
       ${header(q)}
       <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(q.label || 'Data check')}</div>
@@ -162,11 +167,12 @@
   function section(items) {
     if (!st.feed && !st.busy && Date.now() - st.at > 60000) { st.at = Date.now(); sync(false); }
     const list = (items || []).slice().sort((a, b) => (ORDER[a.sev] ?? 9) - (ORDER[b.sev] ?? 9) || (b.mcap || 0) - (a.mcap || 0));
-    const n = { all: list.length, fin: 0, wrap: 0, local: 0 }, sev = {};
+    const n = { all: list.length, fin: 0, wrap: 0, sec: 0, bot: 0, local: 0 }, sev = {};
     list.forEach(q => { n[areaOf(q)]++; sev[q.sev] = (sev[q.sev] || 0) + 1; });
     const shown = list.filter(q => st.filter === 'all' || areaOf(q) === st.filter);
     const page = shown.slice(0, st.limit);
     const bulk = bulkCounts(shown);
+    const nDone = shown.filter(q => q.kind !== 'person').length;          // z265: a question needs its answer, not 'reviewed'
     const chip = (k, label) => `<button class="seg-btn ${st.filter === k ? 'active' : ''}" style="font-size:9.5px" onclick="DataReview.filter('${k}')">${label} · ${n[k]}</button>`;
     const f = st.feed;
     const meta = f ? `feed built ${esc(new Date(f.generatedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))} ET · ${f.counts && f.counts.reviewed ? f.counts.reviewed + ' already reviewed' : ''}` : esc(st.err || 'reading the feed…');
@@ -177,11 +183,11 @@
           ${btn('↻ Re-read', 'DataReview.sync(true)', 'ghost')}
           ${bulk.sug ? btn(`Use all suggested · ${bulk.sug}`, 'DataReview.suggestedShown()', 'ghost') : ''}
           ${bulk.yahoo ? btn(`Use all Yahoo · ${bulk.yahoo}`, 'DataReview.useYahooShown()', 'ghost') : ''}
-          ${shown.length ? btn(`✓ Mark these ${shown.length} reviewed`, 'DataReview.doneShown()', 'ghost') : ''}
+          ${nDone ? btn(`✓ Mark these ${nDone} reviewed`, 'DataReview.doneShown()', 'ghost') : ''}
         </span>
       </div>
       <div class="gt-section-sub">What the Market Wrap and the financial statements audit found that a person should look at - missing figures, statements behind the latest 10-Q / 10-K, sources that disagree, inputs past their schedule. Enter a value from the filing or mark it not applicable: it rides in XTRAPP and every page and pipeline uses it. ${meta}</div>
-      ${list.length ? `<div class="seg-control" style="margin:0 0 10px;flex-wrap:wrap">${chip('all', 'All')}${chip('fin', 'Financials')}${chip('wrap', 'Market Wrap')}${n.local ? chip('local', 'This browser') : ''}</div>` : `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">No open data checks${f ? '' : ' yet'}.</div></div>`}
+      ${list.length ? `<div class="seg-control" style="margin:0 0 10px;flex-wrap:wrap">${chip('all', 'All')}${chip('fin', 'Financials')}${chip('wrap', 'Market Wrap')}${n.sec ? chip('sec', 'People') : ''}${n.bot ? chip('bot', 'Bot ledger') : ''}${n.local ? chip('local', 'This browser') : ''}</div>` : `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">No open data checks${f ? '' : ' yet'}.</div></div>`}
       ${page.map(card).join('')}
       ${shown.length > page.length ? `<div style="text-align:center">${btn(`Show ${Math.min(20, shown.length - page.length)} more of ${shown.length - page.length}`, 'DataReview.more()', 'ghost')}</div>` : ''}
     </div>`;
@@ -277,9 +283,21 @@
     flash(`Yahoo's figure used on ${cards.length} card${cards.length === 1 ? '' : 's'}`);
   }
   function done(id) { decide(id); }
+  function person(id, ans) {                    // z265: the answer rides in XTRAPP beside the decision - reviewResolved[id + '#same' | '#different']
+    if (ans !== 'same' && ans !== 'different') return;
+    try {
+      if (typeof loadReviewResolved === 'function' && typeof saveReviewResolved === 'function') {
+        const m = loadReviewResolved();
+        m[`${id}#${ans}`] = new Date().toISOString();
+        saveReviewResolved(m);
+      }
+    } catch (e) {}
+    decide(id);                                 // -> reviewResolved[id], XTRAPP pushed within seconds
+    flash(ans === 'same' ? 'Same person - merged in the SEC leadership at the next SEC run (07:05 / 18:10 ET)' : 'Different people - kept apart, not asked again');
+  }
   async function doneShown() {
     const res = resolved();
-    const ids = rawQ().filter(q => q && q.type === 'dataCheck' && !res[q.id] && (st.filter === 'all' || areaOf(q) === st.filter)).map(q => q.id);
+    const ids = rawQ().filter(q => q && q.type === 'dataCheck' && q.kind !== 'person' && !res[q.id] && (st.filter === 'all' || areaOf(q) === st.filter)).map(q => q.id);
     if (!ids.length) return;
     const ok = typeof appConfirm === 'function' ? await appConfirm(`Mark these ${ids.length} data checks reviewed? They leave Review on every device and stay down until the problem changes.`) : true;
     if (!ok) return;
@@ -350,7 +368,7 @@
     setTimeout(() => sync(false), 6000);                       // after the app's own first loads
     setInterval(() => { if (!document.hidden) sync(false); }, 15 * 60000);
   }
-  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap,
+  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person,
     filter: k => { st.filter = k; st.limit = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
     more: () => { st.limit += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); }, state: st };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
