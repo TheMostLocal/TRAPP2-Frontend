@@ -1079,7 +1079,8 @@ test('Z263 the careers come only with a profile that is the company (12-22: BA s
   assert.ok(c && c.people.length === 1 && right.seen[0].endsWith('/leadership/by_ticker/IBM.json'));
   const ceo = extract('fnCEO');
   assert.ok(ceo.includes('state.company?._factsRejected?.[String(ticker).toUpperCase()]') && ceo.includes("is another entity - <strong>"), 'the CEO function says why');
-  assert.ok(src('index.html').includes('app.js?v=20260615z263') && src('app.js').includes("var APP_JS_BUILD = '20260615z263';"));
+  const bv = (src('app.js').match(/var APP_JS_BUILD = '(20260615z\d+)';/) || [])[1];   // z268: any later build
+  assert.ok(bv && bv >= '20260615z263' && src('index.html').includes(`app.js?v=${bv}`) && src('index.html').includes(`var want = '${bv}'`), bv);
 });
 
 // ------------------------------------------------------------------------------------------------ z265 ---
@@ -1132,14 +1133,79 @@ test('Z266 a value you entered vs the SEC filing - Review: keep mine, or use the
   vm.createContext(sb);
   vm.runInContext(src('datareview.js'), sb);
   const D = sb.window.DataReview;
-  assert.strictEqual(D.VER, 'z266');
+  assert.ok(/^z26[6-9]$/.test(D.VER), D.VER);
   const html = D.card(q);
   assert.ok(html.includes('yours 112.49B · SEC 110.00B') && html.includes('>Keep mine<') && html.includes(">Use the SEC's<"), html);
   assert.ok(html.includes("DataReview.done('fin:AVGO:manual:abc123def456')") && !html.includes('✓ Reviewed'));
   D.useSec(q.id);
   assert.deepStrictEqual(cleared, [['AVGO', 'balance|2026-11-01|totalStockholdersEquity']]);
   assert.deepStrictEqual(dismissed, [q.id]);
-  assert.ok(src('index.html').includes('datareview.js?v=20260615z266'));
+  assert.ok(/datareview\.js\?v=20260615z26[6-9]/.test(src('index.html')));
+});
+
+// ------------------------------------------------------------------------------------------------ z268 ---
+test('Z268 dead symbols - the symbol registry: a book\'s tickers.txt lines in Review (Lists) and a symbol\'s history on DES', () => {
+  const vm = require('vm');
+  const reg = { schema: 'valuatio-symbols/v1', asOf: '2026-12-23T23:12:00Z', symbols: {
+    PARA: { events: [
+      { symbol: 'PARA', type: 'merged', date: '2025-08-07', text: 'Paramount Global merged into Paramount, a Skydance Corporation (PSKY) on 2025-08-07', source: 'https://www.nasdaqtrader.com/x', checked: '2026-12-23' },
+      { symbol: 'PARA', type: 'reassigned', date: '2026-08-07', text: 'PARA is Banzai International, Inc. since 2026-08-07 (it was BNZI)', source: 'https://finviz.com/x', checked: '2026-12-23' },
+      { symbol: 'PARA', type: 'company-renamed', date: '2026-10-27', text: 'Banzai International, Inc. renamed itself Parabolic Technologies, Inc. on 2026-10-27 (the symbol stayed PARA)', source: null, checked: null }],
+      now: 'x', nowType: 'company-renamed', sameCompanySince: '2026-08-07' },
+    BK: { events: [{ symbol: 'BK', type: 'renamed', date: '2026-05-21', text: 'BNY trades as BNY since 2026-05-21', source: 'https://www.bny.com/x', checked: '2026-12-23' }],
+      now: 'The Bank of New York Mellon Corporation (BNY) trades as BNY since 2026-05-21 (NYSE)', nowType: 'renamed', gone: true },
+    BNY: { formerly: [{ symbol: 'BK', on: '2026-05-21', text: 'BNY was BK until 2026-05-21 (The Bank of New York Mellon Corporation (BNY))', source: 'https://www.bny.com/x', checked: '2026-12-23' }] },
+    'BRK-B': { events: [{ symbol: 'BRK-B', type: 'otc', date: '2026-12-20', text: 'x <b>bold</b>', source: 'javascript:alert(1)', detected: '2026-12-21' }], now: 'x', gone: true } } };
+  const sb = { console, window: {}, fetch: async () => ({ ok: true, json: async () => reg }), Date, JSON, Math, String, Number, Array, Object, Promise };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(src('symbols.js'), sb);
+  const S = sb.window.Symbols;
+  assert.strictEqual(S.VER, 'z268');
+  S._set(reg);
+  assert.strictEqual(S.key(' brk.b '), 'BRK-B');
+  assert.strictEqual(JSON.stringify(S.lines('PARA').map(x => x.date)), JSON.stringify(['2026-10-27', '2026-08-07', '2025-08-07']), 'newest first');
+  const para = S.html('para');
+  assert.ok(para.includes('Symbol history · PARA') && para.includes("data kept under PARA before 2026-08-07 is another company's"), para);
+  assert.ok(para.includes('href="https://finviz.com/x"') && para.includes('(it was BNZI)'));
+  const bk = S.html('BK');
+  assert.ok(bk.includes('BK no longer prices the company it named') && bk.includes('trades as BNY since 2026-05-21'));
+  assert.ok(S.html('BNY').includes('BNY was BK until 2026-05-21'));
+  const brk = S.html('BRK.B');
+  assert.ok(brk.includes('x &lt;b&gt;bold&lt;/b&gt;') && !brk.includes('javascript:') && brk.includes("(seen in the SEC's ticker map)"), 'escaped; only https sources link');
+  assert.strictEqual(S.html('AAPL'), '');
+  // Review: one card per book
+  const q = { id: 'symbols:TRAPP2-2:0123456789ab', type: 'dataCheck', feed: true, source: 'Symbol registry', area: 'Lists', kind: 'symbols', sev: 'watch',
+    book: 'TRAPP2-2', asOf: '2026-12-23T23:12:00Z', label: "TRAPP2-2's tickers.txt: 2 lines to change - 1 renamed, 1 acquired", detail: 'd',
+    lines: [{ line: 161, listed: 'BK', symbol: 'BK', status: 'renamed', why: 'BNY trades as BNY since 2026-05-21', suggest: 'change the line to BNY', source: 'https://www.bny.com/x', checked: '2026-12-23' },
+            { line: 220, listed: 'ROKU', symbol: 'ROKU', status: 'acquired', why: 'Roku, Inc. was acquired by Fox Corporation (FOXA) on 2026-11-06', suggest: 'remove the line (Fox Corporation trades as FOXA)' }] };
+  const store = { 'valuatio.reviewQueue.v1': JSON.stringify([q, { id: 'wrap:x:2026-12-23', type: 'dataCheck', feed: true, source: 'Market Wrap', kind: 'wrap', sev: 'error', label: 'x' }]) };
+  const dismissed = [];
+  const sb2 = { console, setTimeout: () => 0, setInterval: () => 0, Date, JSON, Math, Array, Set, Map, Object, String, Number, isFinite, parseFloat,
+    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } },
+    document: { readyState: 'complete', getElementById: () => null, querySelector: () => null, hidden: false },
+    loadReviewResolved: () => ({}), saveReviewResolved: () => {}, reviewDismiss: id => dismissed.push(id), flashStatus: () => {} };
+  sb2.window = sb2;
+  vm.createContext(sb2);
+  vm.runInContext(src('datareview.js'), sb2);
+  const D = sb2.window.DataReview;
+  assert.strictEqual(D.VER, 'z268');
+  const html = D.card(q);
+  assert.ok(html.includes('line 161 · <b>BK</b>') && html.includes('→ change the line to BNY') && html.includes('>source</a>'), html);
+  assert.ok(html.includes("DataReview.copyList('symbols:TRAPP2-2:0123456789ab')") && html.includes('>Copy the list<') && html.includes('✓ Reviewed'));
+  assert.ok(html.includes('>acquired</span>') || html.includes(' acquired</span>'));
+  const sec = D.section(JSON.parse(store['valuatio.reviewQueue.v1']));
+  assert.ok(sec.includes('Lists · 1') && !sec.includes('This browser'), 'a Lists chip');
+  const txt = D.copyList(q.id);
+  assert.ok(txt.startsWith('TRAPP2-2 data/tickers.txt - 2 lines (Valuatio symbol registry, 2026-12-23)'), txt);
+  assert.ok(txt.includes('line 161: BK - change the line to BNY. BNY trades as BNY since 2026-05-21 [https://www.bny.com/x]'), txt);
+  D.done(q.id);
+  assert.deepStrictEqual(dismissed, [q.id]);
+  // the description page reads it, and index.html loads it
+  const des = extract('fnDES');
+  assert.ok(des.includes('symNote = await window.Symbols.note(merged.ticker || ticker)') && des.includes('setFnOverlayBody(`${symNote}'), 'DES shows the history on top');
+  const ix = src('index.html');
+  assert.ok(ix.includes('<script src="datareview.js?v=20260615z268"></script>\n<script src="symbols.js?v=20260615z268"></script>'));
 });
 
 const only = process.argv[2];

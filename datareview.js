@@ -25,7 +25,7 @@
   'use strict';
   if (typeof window === 'undefined' || window.DataReview) return;
 
-  const VER = 'z266';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person'); z266: a manual value vs the SEC's (kind 'manual')
+  const VER = 'z268';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person'); z266: a manual value vs the SEC's (kind 'manual'); z268: a book's tickers.txt lines to change (kind 'symbols')
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const SCHEMA = 'valuatio-review-feed/v1';
   const QKEY = () => (typeof REVIEW_QUEUE_KEY !== 'undefined' ? REVIEW_QUEUE_KEY : 'valuatio.reviewQueue.v1');
@@ -107,7 +107,7 @@
 
   // ---------------------------------------------------------------- what a bulk fill can take ----
   const areaOf = q => q.source === 'Market Wrap' ? 'wrap' : q.source === 'Financials audit' ? 'fin' : q.source === 'SEC filings' ? 'sec'
-    : q.source === 'Bot ledger audit' ? 'bot' : 'local';                 // z265: + People (SEC filings), Bot ledger - not 'This browser'
+    : q.source === 'Bot ledger audit' ? 'bot' : q.source === 'Symbol registry' ? 'sym' : 'local';   // z265: + People, Bot ledger; z268: + Lists
   const sugIdx = q => (q && q.kind === 'missing' ? (q.fields || []) : []).reduce((a, f, i) => (f && f.suggested && num(f.suggested.value) != null ? a.concat(i) : a), []);
   const yahooOk = q => !!(q && q.kind === 'disagree' && q.values && num(q.values.yahoo) != null && q.stmt && q.period && q.field && q.ticker);
   const bulkCounts = list => (list || []).reduce((n, q) => ({ sug: n.sug + sugIdx(q).length, yahoo: n.yahoo + (yahooOk(q) ? 1 : 0) }), { sug: 0, yahoo: 0 });
@@ -152,6 +152,10 @@
       // z266 (§1r entry 45): a value you entered differs from the SEC filing - the page keeps yours until you decide
       body = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin:4px 0">yours ${esc(fmtV(q.values.manual))} · SEC ${esc(fmtV(q.values.sec))}${num(q.values.yahoo) != null ? ' · Yahoo ' + esc(fmtV(q.values.yahoo)) : ''}</div>`;
       actions.push(btn('Keep mine', `DataReview.done('${id}')`, 'pos'), btn("Use the SEC's", `DataReview.useSec('${id}')`, 'ghost'));
+    } else if (q.kind === 'symbols' && Array.isArray(q.lines) && q.lines.length) {
+      // z268: one book's tickers.txt lines no book prices (or whose symbol now means another company) - why, the source, the line to write
+      body = `<div style="margin:4px 0">${q.lines.map(symLine).join('')}</div>`;
+      actions.push(btn('Copy the list', `DataReview.copyList('${id}')`, 'ghost'));
     } else if (q.kind === 'disagree' && q.values && num(q.values.yahoo) != null) {
       body = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin:4px 0">SEC ${esc(fmtV(q.values.sec))} · Yahoo ${esc(fmtV(q.values.yahoo))}</div>`;
       actions.push(btn('Keep the SEC figure', `DataReview.done('${id}')`, 'pos'), btn("Use Yahoo's", `DataReview.useYahoo('${id}')`, 'ghost'));
@@ -168,10 +172,21 @@
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${actions.join('')}</div>
     </div>`;
   }
+  const SYM_TAG = { renamed: 'renamed', merged: 'merged', acquired: 'acquired', delisted: 'delisted', reassigned: 'another company',
+    form: 'form', elsewhere: 'elsewhere', expired: 'expired', 'data-miss': 'no price', unknown: 'no record' };
+  function symLine(x) {                         // z268: line 161 · BK - renamed: why … → change the line to BNY
+    const bad = x.status === 'reassigned';
+    const src = x.source && /^https:\/\//.test(x.source) ? ` <a href="${esc(x.source)}" target="_blank" rel="noopener" style="color:var(--amber)">source</a>` : '';
+    return `<div style="padding:5px 0;border-top:1px dashed var(--rule);font-family:var(--mono);font-size:10px;line-height:1.5;overflow-wrap:anywhere">
+        <span style="color:var(--ink)">line ${esc(x.line)} · <b>${esc(x.listed || x.symbol)}</b></span>
+        <span style="color:${bad ? 'var(--amber)' : 'var(--ink-faint)'};text-transform:uppercase;font-size:8.5px;letter-spacing:.05em"> ${esc(SYM_TAG[x.status] || x.status)}</span>
+        <div style="color:var(--ink-faint)">${esc(x.why)}${src}</div>
+        <div style="color:var(--ink-dim)">→ ${esc(x.suggest)}</div></div>`;
+  }
   function section(items) {
     if (!st.feed && !st.busy && Date.now() - st.at > 60000) { st.at = Date.now(); sync(false); }
     const list = (items || []).slice().sort((a, b) => (ORDER[a.sev] ?? 9) - (ORDER[b.sev] ?? 9) || (b.mcap || 0) - (a.mcap || 0));
-    const n = { all: list.length, fin: 0, wrap: 0, sec: 0, bot: 0, local: 0 }, sev = {};
+    const n = { all: list.length, fin: 0, wrap: 0, sec: 0, bot: 0, sym: 0, local: 0 }, sev = {};
     list.forEach(q => { n[areaOf(q)]++; sev[q.sev] = (sev[q.sev] || 0) + 1; });
     const shown = list.filter(q => st.filter === 'all' || areaOf(q) === st.filter);
     const page = shown.slice(0, st.limit);
@@ -191,7 +206,7 @@
         </span>
       </div>
       <div class="gt-section-sub">What the Market Wrap and the financial statements audit found that a person should look at - missing figures, statements behind the latest 10-Q / 10-K, sources that disagree, inputs past their schedule. Enter a value from the filing or mark it not applicable: it rides in XTRAPP and every page and pipeline uses it. ${meta}</div>
-      ${list.length ? `<div class="seg-control" style="margin:0 0 10px;flex-wrap:wrap">${chip('all', 'All')}${chip('fin', 'Financials')}${chip('wrap', 'Market Wrap')}${n.sec ? chip('sec', 'People') : ''}${n.bot ? chip('bot', 'Bot ledger') : ''}${n.local ? chip('local', 'This browser') : ''}</div>` : `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">No open data checks${f ? '' : ' yet'}.</div></div>`}
+      ${list.length ? `<div class="seg-control" style="margin:0 0 10px;flex-wrap:wrap">${chip('all', 'All')}${chip('fin', 'Financials')}${chip('wrap', 'Market Wrap')}${n.sec ? chip('sec', 'People') : ''}${n.bot ? chip('bot', 'Bot ledger') : ''}${n.sym ? chip('sym', 'Lists') : ''}${n.local ? chip('local', 'This browser') : ''}</div>` : `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">No open data checks${f ? '' : ' yet'}.</div></div>`}
       ${page.map(card).join('')}
       ${shown.length > page.length ? `<div style="text-align:center">${btn(`Show ${Math.min(20, shown.length - page.length)} more of ${shown.length - page.length}`, 'DataReview.more()', 'ghost')}</div>` : ''}
     </div>`;
@@ -287,6 +302,19 @@
     flash(`Yahoo's figure used on ${cards.length} card${cards.length === 1 ? '' : 's'}`);
   }
   function done(id) { decide(id); }
+  function listText(q) {                        // z268: the card as plain text - what to change in data/tickers.txt
+    return [`${q.book || ''} data/tickers.txt - ${q.lines.length} line${q.lines.length === 1 ? '' : 's'} (Valuatio symbol registry, ${String(q.asOf || '').slice(0, 10)})`]
+      .concat(q.lines.map(x => `line ${x.line}: ${x.listed || x.symbol} - ${x.suggest}. ${x.why}${x.source ? ' [' + x.source + ']' : ''}`)).join('\n');
+  }
+  function copyList(id) {
+    const q = find(id);
+    if (!q || !Array.isArray(q.lines)) return '';
+    const txt = listText(q);
+    try {
+      if (navigator && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() => flash(`${q.book}: ${q.lines.length} lines copied`), () => flash('Copy failed - the browser refused the clipboard', 'error'));
+    } catch (e) {}
+    return txt;
+  }
   function useSec(id) {                         // z266: your value leaves the page (the SEC's shows); the audit keeps it in its history
     const q = find(id);
     if (!q || !q.fixKey || !q.ticker || !window.FinMerge) return;
@@ -379,7 +407,7 @@
     setTimeout(() => sync(false), 6000);                       // after the app's own first loads
     setInterval(() => { if (!document.hidden) sync(false); }, 15 * 60000);
   }
-  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, useSec,
+  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, useSec, copyList, listText,
     filter: k => { st.filter = k; st.limit = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
     more: () => { st.limit += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); }, state: st };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
