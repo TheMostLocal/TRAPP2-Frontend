@@ -1082,6 +1082,40 @@ test('Z263 the careers come only with a profile that is the company (12-22: BA s
   assert.ok(src('index.html').includes('app.js?v=20260615z263') && src('app.js').includes("var APP_JS_BUILD = '20260615z263';"));
 });
 
+// ------------------------------------------------------------------------------------------------ z265 ---
+test('Z265 one person or two - the SEC leadership asks in Review (12-22: DGX listed J. E. Davis and James E. Davis as two CEOs)', () => {
+  const vm = require('vm');
+  const store = { 'valuatio.reviewQueue.v1': JSON.stringify([
+    { id: 'person:DGX:davis+davis-james', type: 'dataCheck', feed: true, source: 'SEC filings', area: 'Leadership', kind: 'person', sev: 'divergence',
+      ticker: 'DGX', label: "DGX: one person or two? 'J. E. Davis' and 'James E. Davis'", detail: 'Form 4 / 10-Q', names: ['J. E. Davis', 'James E. Davis'], why: 'an initial' },
+    { id: 'wrap:x:2026-12-23', type: 'dataCheck', feed: true, source: 'Market Wrap', area: 'Inputs', kind: 'wrap', sev: 'error', label: 'x' },
+    { id: 'ledger:1:stop', type: 'dataCheck', feed: true, source: 'Bot ledger audit', area: 'Bot', kind: 'ledger', sev: 'error', label: 'y' }]) };
+  const resolved = {}, dismissed = [];
+  const sb = { console, setTimeout: () => 0, setInterval: () => 0, Date, JSON, Math, Array, Set, Map, Object, String, Number, isFinite, parseFloat,
+    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } },
+    document: { readyState: 'complete', getElementById: () => null, querySelector: () => null, hidden: false },
+    loadReviewResolved: () => Object.assign({}, resolved), saveReviewResolved: m => { Object.assign(resolved, m); },
+    reviewDismiss: id => { dismissed.push(id); resolved[id] = '2026-12-23T12:00:00Z'; }, flashStatus: () => {} };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(src('datareview.js'), sb);
+  const D = sb.window.DataReview;
+  assert.strictEqual(D.VER, 'z265');
+  const q = JSON.parse(store['valuatio.reviewQueue.v1'])[0];
+  const html = D.card(q);
+  assert.ok(html.includes("DataReview.person('person:DGX:davis+davis-james','same')") && html.includes('>Same person<') && html.includes('>Different people<'), 'two answers');
+  assert.ok(!html.includes('✓ Reviewed'), 'no bare "reviewed" on a question');
+  assert.ok(html.includes('J. E. Davis') && html.includes('(an initial)'));
+  const sec = D.section(JSON.parse(store['valuatio.reviewQueue.v1']));
+  assert.ok(sec.includes('People · 1') && sec.includes('Bot ledger · 1') && !sec.includes('This browser'), 'People / Bot ledger chips, not "This browser"');
+  assert.ok(sec.includes('✓ Mark these 2 reviewed'), 'the bulk button leaves the question out');
+  D.person('person:DGX:davis+davis-james', 'same');
+  assert.ok(resolved['person:DGX:davis+davis-james#same'] && dismissed[0] === 'person:DGX:davis+davis-james', 'the answer beside the decision (XTRAPP)');
+  D.person('person:DGX:x+y', 'maybe');
+  assert.strictEqual(dismissed.length, 1, 'only same / different');
+  assert.ok(src('index.html').includes('datareview.js?v=20260615z265'));
+});
+
 const only = process.argv[2];
 let ok = 0, fail = 0;
 (async () => {                                // z243: a test may return a promise - it is awaited
