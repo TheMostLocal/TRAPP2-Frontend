@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z282';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z287';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -22091,12 +22091,23 @@ async function showEtfHoldings(ticker) {
 
   let holdings = null;
   let source = '';
+  let whyNot = null;
+
+  // PRIORITY 0 (z287): the fund's newest SEC Form N-PORT - every holding's weight as the fund filed it, its period and
+  // the filing (TRAPP2-ANALYTICS data/funds via funds.js); mapped to the books' tickers. No key, every visitor.
+  try {
+    if (window.FundsLook) {
+      const np = await window.FundsLook.holdings(ticker);
+      if (np && np.rows && np.rows.length) { holdings = np.rows; source = window.FundsLook.sourceHtml(np.meta); }
+      else if (window.FundsLook.whyNot) whyNot = await window.FundsLook.whyNot(ticker);
+    }
+  } catch {}
 
   // PRIORITY 1: TRAPP2-pipeline issuer-direct holdings (committed nightly to data/etf_holdings/)
   // These are downloaded from iShares/SSGA/Vanguard's own CSV endpoints — most accurate and current.
   // If you have a TRAPP2 GitHub source registered, we try fetching the JSON file first.
   try {
-    const trapp2 = await fetchTrapp2EtfHoldings(ticker);
+    const trapp2 = holdings ? null : await fetchTrapp2EtfHoldings(ticker);
     if (trapp2 && trapp2.length > 0) {
       holdings = trapp2;
       source = 'TRAPP2 issuer-direct';
@@ -22147,7 +22158,7 @@ async function showEtfHoldings(ticker) {
           ${ticker} — Holdings data not available
         </div>
         <div style="color:var(--ink-dim);font-family:var(--mono);font-size:11px;line-height:1.7;text-align:center;margin-bottom:24px">
-          ${getFmpKey() ? 'FMP returned no data — this ticker may not be an ETF, or the issuer doesn\'t publish daily holdings to FMP.' : 'Add an <strong style="color:var(--amber)">FMP API key</strong> in Data Sources for live holdings on any ETF (250 free calls/day).'}
+          ${whyNot ? `SEC Form N-PORT: ${escapeHtml(whyNot)}.` : 'No SEC Form N-PORT on file for this ticker yet - registered funds are read with every SEC run (40 filings a run); commodity pools, grantor trusts and ETNs file none.'}
         </div>
 
         <div style="border-top:1px solid var(--rule);padding-top:18px;margin-bottom:14px">

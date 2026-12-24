@@ -21,6 +21,8 @@
    universe is a money edge with confidence 'filing'; the money panel lists those stakes.
    z199: CUSIPs from the same filings (data/sec/cusips.json) let the app's 13F holders section match by CUSIP instead
    of by name.
+   z287: the company card adds 'Held by the books' funds (SEC N-PORT)' - each fund's weight in it, how much of the company
+   they hold together, exposure through swaps (funds.js, TRAPP2-ANALYTICS data/funds/held).
    z200: Macro Data → "Supply Chains & Business Web" - the Supply Chains page gains four Business Web views (Companies,
    Money links, Ownership, Loops & circularity): sortable, filterable tables; ▸ opens a company's full Business Web in
    place; config chains marked `rev` replace the app's copy (dead tickers fixed in data, not in app.js).
@@ -316,7 +318,7 @@
     return parts.join('');
   }
 
-  function companyCardHtml(t, n, money, chainsDoc, ipo, secDoc, inline) {
+  function companyCardHtml(t, n, money, chainsDoc, ipo, secDoc, inline, held) {
     const edges = ((money && money.edges) || []).filter(e => e.from === t || e.to === t);
     const chainName = id => ((chainsDoc && chainsDoc.chains) || []).find(c => c.id === id)?.name || id;
     const parts = [];
@@ -339,6 +341,7 @@
     if (n && n.rating && n.rating.r) bits.push(`Model credit rating: ${esc(n.rating.r)}`);
     if (n && n.chains && n.chains.length) bits.push(`In ${n.chains.length} chain${n.chains.length === 1 ? '' : 's'}: ${n.chains.slice(0, 8).map(r => `${esc(chainName(r[0]))} <span style="color:var(--ink-faint)">(${esc(r[1])}stream · ${esc(r[2] || '')})</span>`).join(' · ')}${n.chains.length > 8 ? ' …' : ''}`);
     if (bits.length) parts.push(`<div style="${mono};font-size:10px;color:var(--ink-dim);margin-top:6px;line-height:1.6">${bits.join('<br>')}</div>`);
+    if (held && window.FundsLook) { const fh = window.FundsLook.heldHtml(t, held); if (fh) parts.push(fh); }   // z287: SEC N-PORT
     const info = ipo && ipo.ipos && ipo.ipos[t];
     const ev = ((ipo && ipo.events) || []).filter(e => e.ticker === t);
     if (info || ev.length) {
@@ -368,14 +371,15 @@
     if (anchor.dataset.bwDone === t) return;
     cardBusy = true;
     try {
-      const [nodes, money, chainsDoc, ipo, secDoc] = await Promise.all([get('nodes'), get('money'), get('chains'), get('ipo'), getSec(t), loadCusips()]);
+      const [nodes, money, chainsDoc, ipo, secDoc, , held] = await Promise.all([get('nodes'), get('money'), get('chains'), get('ipo'), getSec(t), loadCusips(),
+        window.FundsLook ? window.FundsLook.heldBy(t).catch(() => null) : null]);                    // z287: the books' funds holding it
       const a2 = document.getElementById('company-13f-holders');
       if (!a2) return;
       let now = null;
       try { now = state.stock && state.stock.ticker ? String(state.stock.ticker).toUpperCase() : null; } catch (e) {}
       if (now !== t) return;                                   // the user moved on while it loaded
       const n = nodes && nodes.nodes ? nodes.nodes[t] : null;
-      const html = companyCardHtml(t, n, money, chainsDoc, ipo, secDoc);
+      const html = companyCardHtml(t, n, money, chainsDoc, ipo, secDoc, false, held);
       const cur = document.getElementById('company-business-web');
       if (cur) cur.remove();
       a2.dataset.bwDone = t;

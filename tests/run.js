@@ -1500,7 +1500,8 @@ test('Z282 SR-84 - SPLC: the curated chains the ticker is in, then same-sector p
   await fnSPLC('ZZZZ');
   assert.ok(body.includes("ZZZZ isn't in any of the " + SUPPLY_CHAINS.length + ' curated supply chains yet.') && body.includes('ZZZZ has no Stock Book row'));
   const a = src('app.js');
-  assert.ok(src('index.html').includes('app.js?v=20260615z282') && src('index.html').includes("var want = '20260615z282'") && a.includes("var APP_JS_BUILD = '20260615z282';"));
+  const bld = (a.match(/var APP_JS_BUILD = '20260615(z\d+)';/) || [])[1] || '';                 // z282 or later (z287 bumped it)
+  assert.ok(bld >= 'z282' && src('index.html').includes(`app.js?v=20260615${bld}`) && src('index.html').includes(`var want = '20260615${bld}'`));
 });
 
 test('z285 the management card names the proxy it read; board reasons show with the rest', () => {
@@ -1582,6 +1583,70 @@ test('z286 the management score from Supabase first, the GitHub shard as the fal
   const n = await sb2.window.SecFilings.mgmtOf('IMMX');
   assert.ok(n.src === 'GitHub' && !asked.slice(before).some(u => u.startsWith('https://sb.example')), 'no project: GitHub only');
   assert.ok(src('index.html').includes('secfilings.js?v=20260615z286'));
+});
+
+test('z287 ETF look-through: the holdings viewer reads the SEC N-PORT first; the company card lists the books\' funds', async () => {
+  const vm = require('vm');
+  const fund = { ticker: 'BRZU', name: 'Direxion Daily MSCI Brazil Bull 2X Shares', cik: 1424958, acc: '0001424958-24-000077', filed: '2024-09-27',
+    period: '2024-07-31', url: 'https://www.sec.gov/Archives/edgar/data/1424958/000142495824000077/primary_doc.xml',
+    index: 'https://www.sec.gov/Archives/edgar/data/1424958/000142495824000077/0001424958-24-000077-index.htm', netAssets: 105318836,
+    n: 8, nMapped: 1, mappedPct: 47.49, mix: [['STIV', 'cash / short-term vehicle', 67.9, 3]],
+    deriv: { n: 4, notional: 159455812, pctOfNet: 151.4, refs: [['EWZ', 'EWZ', 'swapDeriv', 151.4, 0, 4]] },
+    rows: [['EWZ', 'ISHARES MSCI SPAIN CAPPED ET', '464286400', 47.4903, 50016242, 1801089, 'NS', 'EC', 'US', null, 'RF'],
+           ['', 'GOLDMAN FINANCIAL', 'S9999349', 39.0429, 41119565, 41119564.89, 'PA', 'STIV', 'US', null, 'RF'],
+           ['', 'ISHARES MSCI BRAZIL CAPPED ETF SWAP', 'EWZJP', -13.9408, -14682325, 1, 'NC', 'DE', 'US', 136431927, 'OTHER'],
+           ['', 'US Treasury Bill 0% 2024-09-12', '912797GN1', 2.5, 2630000, 2650000, 'PA', 'DBT', 'US', null, 'UST'],
+           ['', 'Petrobras <b>', 'BRPETRACNPR6', 1.2, 1263000, 200000, 'NS', 'EC', 'BR', null, 'CORP']], rest: { n: 3, pct: 0.4 } };
+  const held = { asOf: 'x', by: { NVDA: { funds: [['QQQ', 9.1, 30e9, 160000000, '2026-09-30'], ['VTI', 6.3554, 146e9, 729853903, '2026-06-30']],
+    sharesHeld: 889853903, pctOfCompany: 3.662, swaps: [['NVDL', 200, 0, 'swapDeriv']] } } };
+  const index = { none: { GLD: 'no N-PORT under its CIK - not a registered fund (a commodity pool, grantor trust or ETN files 10-K / 10-Q)' } };
+  const asked = [];
+  const fetch = async u => {
+    asked.push(u);
+    if (u.includes('/data/funds/BRZU.json')) return { ok: true, json: async () => fund };
+    if (u.includes('/data/funds/held/n.json')) return { ok: true, json: async () => held };
+    if (u.includes('/data/funds/index.json')) return { ok: true, json: async () => index };
+    return { ok: false, json: async () => null };
+  };
+  const sb = { console, window: {}, fetch, Date, JSON, Math, String, Number, Array, Object, Promise, isFinite, Set, encodeURIComponent };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(src('funds.js'), sb);
+  const F = sb.window.FundsLook;
+  assert.strictEqual(F.VER, 'z287');
+  const h = await F.holdings('brzu');
+  assert.ok(h && h.rows.length === 5 && h.meta.acc === '0001424958-24-000077');
+  const [ewz, mmf, swap, bill, petr] = h.rows;
+  assert.deepStrictEqual([ewz.asset, ewz.weight, ewz.sharesNumber, ewz.assetClass], ['EWZ', 47.4903, 1801089, 'Fund']);
+  assert.deepStrictEqual([mmf.asset, mmf.assetClass, mmf.sharesNumber], ['', 'Cash', null]);
+  assert.ok(swap.assetClass === 'Derivative' && swap.subsector === 'notional $136.4M (129.5% of net assets)', swap.subsector);
+  assert.ok(bill.assetClass === 'Government Bond' && petr.assetClass === 'Equity' && petr.subsector === 'BR');
+  const s = F.sourceHtml(h.meta);
+  assert.ok(s.includes('SEC Form N-PORT · as of 2024-07-31 · filed 2024-09-27') && s.includes('href="https://www.sec.gov/Archives/edgar/data/1424958/000142495824000077/0001424958-24-000077-index.htm"'), s);
+  assert.ok(s.includes('8 holdings, 1 in the books (47.5% of net assets)') && s.includes('3 small holdings not listed'), s);
+  assert.ok(s.includes('Derivatives: 4 · notional $159.5M = 151.4% of net assets (EWZ long 151.4%)'), s);
+  assert.strictEqual(await F.holdings('SPY'), null);
+  assert.ok((await F.whyNot('gld')).startsWith('no N-PORT under its CIK'));
+  const e = await F.heldBy('nvda');
+  const hh = F.heldHtml('NVDA', e);
+  assert.ok(hh.includes("Held by the books' funds (SEC N-PORT):") && hh.indexOf('QQQ 9.10%') < hh.indexOf('VTI 6.36%'), hh);
+  assert.ok(hh.includes('Together they hold 3.66% of its shares (889,853,903 shares)') && hh.includes('Through swaps: NVDL long 200% of its net assets'), hh);
+  assert.ok(hh.includes('as filed for 2026-06-30 to 2026-09-30'), hh);
+  assert.strictEqual(F.heldHtml('X', null), '');
+  // the company card puts it in; the viewer takes N-PORT first (no FMP key asked, no 'add an API key')
+  const sb2 = { console, document: { addEventListener() {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+    fetch, Date, JSON, Math, String, Number, Array, Object, Promise, isFinite, Set, Map, setTimeout: () => 0, clearTimeout() {},
+    setInterval: () => 0, clearInterval() {}, addEventListener() {}, FundsLook: F };
+  sb2.window = sb2;
+  vm.createContext(sb2);
+  vm.runInContext(src('businessweb.js'), sb2);
+  const card = sb2.window.BusinessWeb.companyCardHtml('NVDA', { idx: { SPY: 5.41 } }, { edges: [] }, { chains: [] }, null, null, false, e);
+  assert.ok(card.includes('Index weight: SPY 5.41%') && card.includes('data-funds-held="NVDA"'), card.slice(0, 400));
+  const a = src('app.js');
+  const viewer = a.slice(a.indexOf('async function showEtfHoldings('), a.indexOf('\n}\n', a.indexOf('async function showEtfHoldings(')));
+  assert.ok(viewer.indexOf('window.FundsLook.holdings(ticker)') > 0 && viewer.indexOf('window.FundsLook.holdings(ticker)') < viewer.indexOf('fetchTrapp2EtfHoldings(ticker)'));
+  assert.ok(!viewer.includes('Add an <strong') && viewer.includes('SEC Form N-PORT: ${escapeHtml(whyNot)}'));
+  assert.ok(src('index.html').includes('funds.js?v=20260615z287') && src('index.html').includes('businessweb.js?v=20260615z287'));
 });
 
 const only = process.argv[2];
