@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z287';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z288';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -6656,6 +6656,7 @@ function renderSummary(s) {
         s.description = enriched.description;
         const dEl = document.getElementById('s-description');
         if (dEl && !['fx', 'index'].includes(_instrumentKind(s.ticker))) dEl.textContent = enriched.description;
+        if (dEl && enriched.descSrc) dEl.title = 'From ' + enriched.descSrc;   // z288: the 10-K's Item 1 says where it is from
         changed = true;
       }
       if (!s.polygonLogo && !s.fcsLogo && enriched.logo) {
@@ -9154,6 +9155,27 @@ const HARDCODED_SECTORS = {
 // z257 (SR-78): Polygon's SIC descriptions are upper-case industry lines ("RETAIL-VARIETY STORES")
 function _sicLike(s) { return typeof s === 'string' && s.length > 3 && s === s.toUpperCase() && /[A-Z]{3}/.test(s) && /^[A-Z0-9 ,&\-\/().']+$/.test(s); }
 function _sicTitle(s) { return String(s || '').toLowerCase().replace(/(^|[\s\-\/(&,])([a-z])/g, (m, a, c) => a + c.toUpperCase()); }
+// z288: the company's own words first - the opening of Item 1 of its newest 10-K, read by the SEC run (TRAPP2-ANALYTICS
+// data/web/about/<shard>.json, ~50 KB a shard, cached 30 min). Not for an instrument. The books' row still wins (the sheet
+// is authoritative); this comes before Polygon / FCS / Alpha Vantage / Wikipedia in the description chain.
+const _ABOUT10K = {};
+async function fetch10kAbout(ticker) {
+  if (_instrumentKind(ticker)) return null;
+  const t = String(ticker || '').trim().toUpperCase();
+  if (!t) return null;
+  const c = t.charAt(0).toLowerCase(), sh = /^[a-z0-9]$/.test(c) ? c : '_';
+  let hit = _ABOUT10K[sh];
+  if (!hit || Date.now() - hit.at > 30 * 60000) {
+    let v = null;
+    try { const r = await fetch(`${GH_RAW}/TRAPP2-ANALYTICS/main/data/web/about/${sh}.json?_=${Math.floor(Date.now() / 1800000)}`, { cache: 'no-cache' }); if (r.ok) v = await r.json(); } catch {}
+    hit = _ABOUT10K[sh] = { at: Date.now(), v };
+  }
+  const a = hit.v && hit.v.about && hit.v.about[t];
+  if (!a || !a.p || String(a.p).length < 40) return null;
+  return { text: String(a.p), src: `its 10-K, Item 1${a.f ? ` (filed ${a.f})` : ''}`, url: a.u || null };
+}
+if (typeof window !== 'undefined') window.fetch10kAbout = fetch10kAbout;
+
 async function enrichTicker(ticker, name) {
   // Cache enriched data persistently
   let cache = {};
@@ -9170,6 +9192,13 @@ async function enrichTicker(ticker, name) {
     if (cached) cache[ticker] = cached; else delete cache[ticker];
     try { localStorage.setItem(DESC_CACHE_KEY, JSON.stringify(cache)); } catch {}
   }
+  // z288: an entry cached before z288 takes the 10-K's Item 1 when the SEC run has read it (only that file is fetched)
+  if (cached && typeof cached === 'object' && (cached.descV || 0) < 288) {
+    const k = await fetch10kAbout(ticker).catch(() => null);
+    cached = Object.assign({}, cached, k ? { description: k.text, descSrc: k.src, descUrl: k.url } : {}, { descV: 288 });
+    cache[ticker] = cached;
+    try { localStorage.setItem(DESC_CACHE_KEY, JSON.stringify(cache)); } catch {}
+  }
   // Only return cache if it actually has useful data — empty cached entries
   // shouldn't block re-enrichment from a now-better source
   if (cached && typeof cached === 'object' && (cached.sector || cached.description)) {
@@ -9182,7 +9211,13 @@ async function enrichTicker(ticker, name) {
     return cached;
   }
 
-  let result = { sector: null, industry: null, description: null, name: name || null, logo: null, descV: 278 };
+  let result = { sector: null, industry: null, description: null, name: name || null, logo: null, descV: 288 };
+
+  // 0. z288: the company's own words - its newest 10-K's Item 1 (TRAPP2-ANALYTICS data/web/about)
+  try {
+    const k = await fetch10kAbout(ticker);
+    if (k) { result.description = k.text; result.descSrc = k.src; result.descUrl = k.url; }
+  } catch {}
 
   // 1. Polygon.io ticker overview — comprehensive, returns logo URL + SIC sector
   try {
@@ -9191,7 +9226,7 @@ async function enrichTicker(ticker, name) {
       if (po.sector) result.sector = po.sector;
       if (po.industry && !result.industry) result.industry = po.industry;   // z257 (SR-78): the SIC line is the industry
       if (po.name && (!result.name || result.name === ticker)) result.name = po.name;
-      if (po.description) result.description = _firstSentence(po.description);   // z278: not cut at 'Inc.'
+      if (po.description && !result.description) result.description = _firstSentence(po.description);   // z278: not cut at 'Inc.'; z288: the 10-K first
       if (po.logo) result.logo = po.logo;
       if (po.website) result.website = po.website;
     }
