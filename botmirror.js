@@ -130,6 +130,18 @@
     if (!d || !Array.isArray(d.trades)) throw new Error('journal has no trades');
     return d;
   }
+  // z291: the Trading Floor (build #10, §1o) - TRAPP2-BOT data/floor/floor.json, written with the journal: the nine with
+  // their books (VAL = the runner's journal; the eight wait on their mandates) and the floor overall (the books added up)
+  async function fetchFloor() {
+    try {
+      const r = await fetch(`${RAW()}/TRAPP2-BOT/main/data/floor/floor.json?_v=${Math.floor(Date.now() / 300000)}`, { cache: 'no-store' });
+      if (!r.ok) return null;
+      const d = await r.json();
+      if (!d || !Array.isArray(d.members)) return null;
+      return { asOf: d.asOf || null, floor: d.floor || null, bankroll: d.bankroll,
+               members: d.members.map(m => ({ id: m.id, role: m.role || '', trading: !!m.trading, status: m.status || '', score: m.score || null })) };
+    } catch (e) { return null; }
+  }
   function mirrorFrom(J) {
     if (typeof window.loadBotState !== 'function' || typeof window.saveBotState !== 'function') return null;
     const bot = window.loadBotState() || {};
@@ -167,6 +179,10 @@
     S.busy = true; badge();
     let info = null;
     try { info = mirrorFrom(await fetchJournal()); S.err = null; } catch (e) { S.err = e.message; }
+    if (info) {                                                      // z291: the floor file rides along (never fails the sync)
+      const f = await fetchFloor();
+      if (f) { info.floor = f; put(SYNC, info); }
+    }
     S.busy = false;
     try { if (info && betsVisible() && typeof window.renderBetsTab === 'function') window.renderBetsTab(); } catch (e) {}
     badge();
@@ -300,12 +316,27 @@
           + ' <span style="color:var(--ink-faint)">· context only: nothing in the bot decides on it</span></span>';
       }
     } catch (e) {}
+    // z291: TRADING FLOOR - the nine with their books, and the floor overall (the 10th: every book added up)
+    let floorLn = '';
+    try {
+      const F = info && info.floor;
+      if (F && Array.isArray(F.members) && F.members.length) {
+        const sg = v => `${(+v || 0) >= 0 ? '+' : '−'}${$(Math.abs(+v || 0)).replace(/^[−-]/, '')}`;
+        const book = sc => sc ? `${sc.trades} trades · ${sc.open} open${sc.winRate == null ? '' : ` · ${Math.round(sc.winRate * 100)}% won`} · realized <span style="color:${(+sc.realizedPnl || 0) >= 0 ? 'var(--pos)' : 'var(--neg)'}">${sg(sc.realizedPnl)}</span>` : 'no trades yet';
+        const on = F.members.filter(m => m.trading), off = F.members.filter(m => !m.trading);
+        floorLn = `<span style="flex-basis:100%;color:var(--ink-dim)" data-floor="1"><span style="color:var(--amber);font-weight:700">TRADING FLOOR</span> `
+          + on.map(m => `<strong>${esc(m.id)}</strong> <span style="color:var(--ink-faint)">${esc(m.role)}</span> ${book(m.score)}`).join(' · ')
+          + (off.length ? ` · <span style="color:var(--ink-faint)" title="${esc(off.map(m => `${m.id} (${m.role})`).join(', '))}">${off.map(m => esc(m.id)).join(' · ')}: not trading - mandates not set (ROSTER.md)</span>` : '')
+          + (F.floor ? ` · <strong>THE FLOOR</strong> <span style="color:var(--ink-faint)">(every book added up)</span> ${book(F.floor)}` : '')
+          + '</span>';
+      }
+    } catch (e) {}
     const line = S.busy ? 'syncing with the runner…' : S.err ? `sync failed: ${esc(S.err)} — showing the last synced copy`
       : info ? `runner journal ${esc(when(info.journalAt))} · ${info.trades} trades (${info.open} open) · bankroll ${$(info.bankroll)} (capital + realized, positions at cost) · synced ${ago(info.at)}${S.src === 'supabase' ? ' · live (Supabase)' : S.src === 'github' ? ' · via GitHub' : ''}`
       : 'not synced yet';
     el.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-family:var(--mono);font-size:10.5px;padding:7px 12px;border:1px solid var(--rule);border-left:3px solid ${col};border-radius:4px;margin:8px 0;background:var(--bg-elev)">
       <span style="color:${col};font-weight:700">ONE BOOK · RUNNER</span><span style="color:var(--ink-dim)">${esc(s.text)}</span>
-      <span style="flex-basis:100%;color:var(--ink-dim)">${line}</span>${bridge}${riskLn}${trendLn}${webLn}${(() => { const N = window.Numeraire; return N && N.active && N.active() ? `<span style="flex-basis:100%;color:var(--amber)">UNITS ${esc(N.label())}: this strip is the runner's dollar journal - it reconciles to the cent in USD, and the bot sizes, risks and learns in dollars; everything below it is in ${esc(N.label())}, each trade on its own day</span>` : ''; })()}
+      <span style="flex-basis:100%;color:var(--ink-dim)">${line}</span>${bridge}${riskLn}${trendLn}${webLn}${floorLn}${(() => { const N = window.Numeraire; return N && N.active && N.active() ? `<span style="flex-basis:100%;color:var(--amber)">UNITS ${esc(N.label())}: this strip is the runner's dollar journal - it reconciles to the cent in USD, and the bot sizes, risks and learns in dollars; everything below it is in ${esc(N.label())}, each trade on its own day</span>` : ''; })()}
       <span style="color:var(--ink-faint)">The bot is autonomous: only the GitHub runner trades, and only while the NYSE is open — new entries once per session after 10:00 ET, exits every pass. Every device shows the same journal.</span>
       <span style="margin-left:auto;display:flex;gap:6px">${btn('Refresh', "BotMirror.sync('button')")}</span></div>`;
     strip();
@@ -361,5 +392,5 @@
   setInterval(() => { if (ON() && betsVisible()) sync('timer'); }, 120000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && ON() && betsVisible()) sync('resume'); });
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('.tab-btn[data-tab="bets"]')) setTimeout(() => sync('tab'), 300); }, true);
-  window.BotMirror = { sync, session, mirrorFrom, holidays, earlyCloses, strip, on: ON };
+  window.BotMirror = { sync, session, mirrorFrom, holidays, earlyCloses, strip, on: ON, fetchFloor };
 })();

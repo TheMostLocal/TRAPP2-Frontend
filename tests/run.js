@@ -1822,7 +1822,53 @@ test('z290 the bot records the Business Web on each trade (context only); the Be
   // the Companies view's column
   const b = src('businessweb.js');
   assert.ok(b.includes("th('companies', 'etf', 'Books\\' ETFs'") && b.includes("etf: n.etf && n.etf.pct != null ? +n.etf.pct : null") && b.includes('colspan="17"'));
-  assert.ok(src('index.html').includes('botmirror.js?v=20260615z290') && src('index.html').includes('businessweb.js?v=20260615z290'));
+  assert.ok(+((src('index.html').match(/botmirror\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 290 && src('index.html').includes('businessweb.js?v=20260615z290'));   // z291 bumped botmirror.js
+});
+
+test('z291 the Trading Floor on the Bets strip: the nine with their books, the floor overall (every book added up)', async () => {
+  const vm = require('vm');
+  const store = {};
+  const el = { id: 'botmirror-badge', innerHTML: '', remove() {} };
+  const body = { insertBefore() {} };
+  const FLOOR = { asOf: '2026-12-24T15:00:00Z', build: 'z291', bankroll: 106966.14,
+    floor: { trades: 152, open: 38, closed: 114, won: 45, lost: 64, winRate: 0.413, realizedPnl: 2449.11, openAtCost: 75843.78 },
+    members: [{ id: 'VAL', role: 'Rising Star', trading: true, status: 'trading', score: { trades: 152, open: 38, closed: 114, won: 45, lost: 64, winRate: 0.413, realizedPnl: 2449.11 } }]
+      .concat(['VANCE', 'VITO', 'VAN', 'VEX', 'VIO', 'VON', 'VIK', 'VERA'].map(id => ({ id, role: id === 'VERA' ? 'Risk Manager' : 'x', trading: false, status: 'not trading - mandate not set (TRAPP2-FIRM ROSTER.md)', score: null }))) };
+  const asked = [];
+  const sb = { console, Date, JSON, Math, String, Number, Array, Object, Promise, isFinite, Set, Map, Intl,
+    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } },
+    document: { getElementById: id => (id === 'bets-body' ? body : id === 'botmirror-badge' ? el : null), createElement: () => el,
+                querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, hidden: false },
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+    fetch: async u => { asked.push(u); return u.includes('/TRAPP2-BOT/main/data/floor/floor.json') ? { ok: true, json: async () => FLOOR }
+      : u.includes('/TRAPP2-BOT/main/data/bot_training_data.json') ? { ok: true, json: async () => ({ generatedAt: '2026-12-24T15:00:00Z', bankroll: 106966.14, trades: [{ id: 'T1', status: 'open' }] }) }
+      : { ok: false, json: async () => null }; } };
+  sb.window = sb;
+  sb.loadBotState = () => ({ bets: [] });
+  sb.saveBotState = () => {};
+  vm.createContext(sb);
+  vm.runInContext(src('botmirror.js').replace("window.BotMirror = { sync,", "window.BotMirror = { badge, sync,"), sb);
+  const f = await sb.BotMirror.fetchFloor();
+  assert.deepStrictEqual([f.members.length, f.members[0].id, f.members[0].trading, f.floor.trades], [9, 'VAL', true, 152]);
+  const info = await sb.BotMirror.sync('test');
+  assert.ok(info && info.floor && info.floor.members.length === 9, JSON.stringify(info));
+  assert.ok(JSON.parse(store['valuatio.bot.mirror.v1']).floor.floor.realizedPnl === 2449.11);   // kept with the sync
+  sb.BotMirror.badge();
+  const h = el.innerHTML;
+  assert.ok(h.includes('data-floor="1"') && h.includes('TRADING FLOOR</span> <strong>VAL</strong> <span style="color:var(--ink-faint)">Rising Star</span> 152 trades · 38 open · 41% won · realized'), h.slice(h.indexOf('data-floor'), h.indexOf('data-floor') + 600));
+  assert.ok(h.includes('VANCE · VITO · VAN · VEX · VIO · VON · VIK · VERA: not trading - mandates not set (ROSTER.md)'));
+  assert.ok(h.includes('<strong>THE FLOOR</strong> <span style="color:var(--ink-faint)">(every book added up)</span> 152 trades'));
+  // no floor file yet: the sync still works, no line
+  const sb2 = Object.assign({}, sb, { fetch: async u => (u.includes('floor.json') ? { ok: false, json: async () => null } : sb.fetch(u)) });
+  sb2.window = sb2;
+  for (const k of Object.keys(store)) delete store[k];
+  vm.createContext(sb2);
+  vm.runInContext(src('botmirror.js').replace("window.BotMirror = { sync,", "window.BotMirror = { badge, sync,"), sb2);
+  const info2 = await sb2.BotMirror.sync('test');
+  assert.ok(info2 && !info2.floor);
+  sb2.BotMirror.badge();
+  assert.ok(!el.innerHTML.includes('data-floor'));
+  assert.ok(src('index.html').includes('botmirror.js?v=20260615z291'));
 });
 
 const only = process.argv[2];
