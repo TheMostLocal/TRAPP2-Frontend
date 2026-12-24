@@ -1556,7 +1556,7 @@ test('z286 the management score from Supabase first, the GitHub shard as the fal
   vm.createContext(sb);
   vm.runInContext(src('secfilings.js'), sb);
   const S = sb.window.SecFilings;
-  assert.strictEqual(S.VER, 'z286');
+  assert.ok(+S.VER.slice(1) >= 286, S.VER);                                       // z289 bumped it
   const m = await S.mgmtOf('immx');
   assert.ok(m.src === 'Supabase' && m.score === 56 && m.window.proxy.read && !asked.some(u => u.includes('raw.githubusercontent')), JSON.stringify(m));
   const h = S.mgmtHtml('IMMX', m);
@@ -1583,7 +1583,7 @@ test('z286 the management score from Supabase first, the GitHub shard as the fal
   vm.runInContext(src('secfilings.js'), sb2);
   const n = await sb2.window.SecFilings.mgmtOf('IMMX');
   assert.ok(n.src === 'GitHub' && !asked.slice(before).some(u => u.startsWith('https://sb.example')), 'no project: GitHub only');
-  assert.ok(src('index.html').includes('secfilings.js?v=20260615z286'));
+  assert.ok(+((src('index.html').match(/secfilings\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 286);   // z289 bumped it
 });
 
 test('z287 ETF look-through: the holdings viewer reads the SEC N-PORT first; the company card lists the books\' funds', async () => {
@@ -1736,7 +1736,48 @@ test('z288 the company card lists the customers its 10-K names; the description 
   assert.ok(saved.CLX.descV === 288 && saved.CLX.description === n.profile10k && saved.KO.descV === 288 && saved.PG.descSrc);
   const fresh = await enrichTicker('ZZ', 'Zed');
   assert.strictEqual(fresh.description, 'Polygon text about ZZ.');                        // no 10-K: the chain as before
-  assert.ok(src('index.html').includes('app.js?v=20260615z288') && src('index.html').includes("var want = '20260615z288'") && src('index.html').includes('businessweb.js?v=20260615z288'));
+  assert.ok(src('index.html').includes('app.js?v=20260615z288') && src('index.html').includes("var want = '20260615z288'") && +((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 288);   // z289 bumped businessweb.js
+});
+
+test('z289 segments: parts under their parent on the filings card; revenue by place on the company card and in the Companies view', async () => {
+  const vm = require('vm');
+  const sb = { console, document: { addEventListener() {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+    fetch: async () => ({ ok: false, json: async () => null }), Date, JSON, Math, String, Number, Array, Object, Promise, isFinite, Set, Map,
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, addEventListener() {}, localStorage: { getItem: () => null, setItem() {} } };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(src('secfilings.js'), sb);
+  const S = sb.window.SecFilings;
+  assert.strictEqual(S.VER, 'z289');
+  // Apple's FY2026 10-K as the z289 reader gives it (TRAPP2-ANALYTICS tests/fixtures/xbrl): labels as filed, parts under Products
+  const R = (label, b, share, extra) => Object.assign({ label, value: b * 1e9, share }, extra || {});
+  const d = { cik: 320193, periodic: { form: '10-K', formFiled: '10-K', fy: '2026', fp: 'FY', period: '2026-09-26', filed: '2026-10-31', url: 'https://x', quarter: { revenue: 478.834e9 },
+    split: { product: [R('Products', 355.53, 74.25, { parts: 4 }), R('iPhone', 254.1, 53.07, { in: 'Products' }), R('Services', 123.3, 25.75),
+                       R('Mac', 37.93, 7.92, { in: 'Products' }), R('Wearables, Home and Accessories', 35.58, 7.43, { in: 'Products' }), R('iPad', 27.93, 5.83, { in: 'Products' })],
+             segment: [R('Total sales and revenues from reportable segments', 22.56, 109.08, { parts: 2, total: true }), R('Power & Energy', 8.78, 42.47, { in: 'Total sales and revenues from reportable segments' }),
+                       R('Construction Industries', 7.98, 38.6, { in: 'Total sales and revenues from reportable segments' }), R('All Other Segment', 0.07, 0.35)],
+             region: [R('Other countries', 228.71, 47.76), R('U.S.', 167.75, 35.03), R('China', 82.38, 17.2)] } } };
+  const h = S._periodicHtml(d);
+  const prod = h.slice(h.indexOf('data-split="product"'), h.indexOf('</div>', h.indexOf('data-split="product"')));
+  assert.ok(prod.indexOf('Products') < prod.indexOf('(iPhone') && prod.indexOf('iPad') < prod.indexOf('Services'), prod);   // the parts inside Products, then Services
+  assert.ok(prod.includes('Wearables, Home and Accessories') && !/· iPhone/.test(prod.split('(')[0]), prod);
+  const seg = h.slice(h.indexOf('data-split="segment"'), h.indexOf('</div>', h.indexOf('data-split="segment"')));
+  assert.ok(/<span style="[^"]*">Total sales and revenues from reportable segments/.test(seg) && seg.includes('(Power &amp; Energy') && seg.includes('All Other Segment'), seg);
+  const old = S._periodicHtml({ periodic: { period: '2026-06-30', form: '10-Q', split: { region: [R('US', 10, 50), R('CN', 5, 25)] } } });   // a pre-z289 read: as before
+  assert.ok(old.includes('US ') && old.includes('CN '));
+  // the Business Web: the company card's line and the Companies view
+  vm.runInContext(src('businessweb.js'), sb);
+  const BW = sb.window.BusinessWeb;
+  const n = { name: 'Apple Inc.', geo: { other: 47.8, us: 35.0, china: 17.2 }, geoOf: ['10-K', '2026-09-26', 'region'] };
+  const g = BW.geoHtml(n);
+  assert.ok(g.includes('Revenue by place: U.S. <strong>35%</strong> · China <strong>17.2%</strong> · elsewhere <strong>47.8%</strong>') && g.includes('its 10-K, the year to 2026-09-26'), g);
+  assert.ok(BW.geoHtml({ geo: { europe: 24.6, china: 18.9, other: 50.1 }, geoOf: ['10-Q', '2026-06-30', 'segment'] }).includes('the quarter to 2026-06-30, from its geographic segments'));
+  assert.strictEqual(BW.geoHtml({}), '');
+  const card = BW.companyCardHtml('AAPL', n, { edges: [] }, { chains: [] }, null, null, false, null);
+  assert.ok(card.includes('data-geo="1"'), card.slice(0, 300));
+  const b = src('businessweb.js');
+  assert.ok(b.includes("['china', 'Revenue from China (10-Q / 10-K)', r => r.china > 0]") && b.includes("th('companies', 'china', 'China %'") && b.includes('colspan="16"'));
+  assert.ok(+((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 289 && src('index.html').includes('secfilings.js?v=20260615z289'));
 });
 
 const only = process.argv[2];

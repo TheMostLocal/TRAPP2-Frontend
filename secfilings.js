@@ -153,7 +153,15 @@
     if (!p || !p.period) return H('LATEST 10-Q / 10-K · READ') + `<div style="${ROW};${DIM}">not read yet</div>`;
     const q = p.quarter || {}, b = p.balance || {};
     const len = /10-K/i.test(p.formFiled || p.form || '') ? 'year' : 'quarter';
-    const split = Object.entries(p.split || {}).map(([k, rows]) => `<div style="${ROW}"><span style="${DIM}">by ${esc(k)}:</span> ${rows.slice(0, 6).map(r => `${esc(r.label)} ${money(r.value)}${r.yoy != null ? ' ' + pc(r.yoy) : ''}${r.share != null ? ` <span style="${DIM}">${r.share.toFixed(0)}%</span>` : ''}`).join(' · ')}</div>`).join('');
+    // z289: the filing's own labels; parts sit under their parent (Products: iPhone · Mac · …), 'Total …' rows dimmed
+    const one = r => `${esc(r.label)} ${money(r.value)}${r.yoy != null ? ' ' + pc(r.yoy) : ''}${r.share != null ? ` <span style="${DIM}">${r.share.toFixed(0)}%</span>` : ''}`;
+    const split = Object.entries(p.split || {}).map(([k, rows]) => {
+      const top = rows.filter(r => !r.in);
+      const parts = r => rows.filter(x => x.in === r.label);
+      return `<div style="${ROW}" data-split="${esc(k)}"><span style="${DIM}">by ${esc(k)}:</span> ${top.slice(0, 6).map(r => r.total
+        ? `<span style="${DIM}">${one(r)}</span>${r.parts ? ` <span style="${DIM}">(${parts(r).map(one).join(' · ')})</span>` : ''}`
+        : one(r) + (r.parts ? ` <span style="${DIM}">(${parts(r).map(one).join(' · ')})</span>` : '')).join(' · ')}</div>`;
+    }).join('');
     const conc = (p.concentration || []).length ? `<div style="${ROW}"><span style="${DIM}">customer concentration:</span> ${(p.concentration || []).slice(0, 6).map(c => `${esc(c.customer || 'customer')} ${c.pct}% <span style="${DIM}">of ${esc(/receiv/i.test(c.of) ? 'receivables' : /revenue/i.test(c.of) ? 'revenue' : c.of)}</span>`).join(' · ')}</div>` : '';
     const plans = (p.plans || []).length ? `<div style="${ROW}"><span style="${DIM}">trading plans (Item 5):</span> ${p.plans.map(x => `${esc(x.name)} <span style="${DIM}">${esc(x.title || '')}</span> ${esc(x.action)} ${esc(x.adopted || x.terminated || '')}${x.shares ? ` · ${num(x.shares)} sh` : ''}${x.expires ? ` <span style="${DIM}">to ${esc(x.expires)}</span>` : ''}`).join(' · ')}</div>` : '';
     const txt = Object.entries(p.text || {}).map(([k, v]) => `<details style="${ROW}"><summary style="cursor:pointer">${esc(k.replace(/([A-Z])/g, ' $1').toLowerCase())}</summary><div style="${DIM};margin-top:3px">${esc(v)}</div></details>`).join('');
@@ -217,5 +225,5 @@
     }));
   }
 
-  window.SecFilings = { cardHtml, mountLeaders, doc, mgmtOf, mgmtHtml, VER: 'z286', _leadersHtml: leadersHtml, _sbRow: sbRow };
+  window.SecFilings = { cardHtml, mountLeaders, doc, mgmtOf, mgmtHtml, VER: 'z289', _leadersHtml: leadersHtml, _sbRow: sbRow, _periodicHtml: periodicHtml };
 })();
