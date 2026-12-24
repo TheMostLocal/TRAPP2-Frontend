@@ -23,6 +23,10 @@
    of by name.
    z287: the company card adds 'Held by the books' funds (SEC N-PORT)' - each fund's weight in it, how much of the company
    they hold together, exposure through swaps (funds.js, TRAPP2-ANALYTICS data/funds/held).
+   z288: the company card adds WHO BUYS FROM IT, from its own 10-K - each customer the 10-K names (as filed; a ticker
+   when the name is one company's exactly), its share of revenue (or of receivables / purchases), groups of unnamed
+   customers ('our ten largest customers: 38%'), the other 10-Ks that name it as a customer or a supplier, and Item 1's
+   opening (what the company says it is). The 'supplies' money links from those filings show the filed share and ≈ $.
    z200: Macro Data → "Supply Chains & Business Web" - the Supply Chains page gains four Business Web views (Companies,
    Money links, Ownership, Loops & circularity): sortable, filterable tables; ▸ opens a company's full Business Web in
    place; config chains marked `rev` replace the app's copy (dead tickers fixed in data, not in app.js).
@@ -89,7 +93,9 @@
   const backTxt = c => [c.committedBackUSD ? usd(c.committedBackUSD) : null, c.committedBackGW ? `${c.committedBackGW} GW` : null].filter(Boolean).join(' / ') || '—';
   function edgeAmount(e) {
     const bits = [];
-    if (e.amountUSD) bits.push(usd(e.amountUSD));
+    if (e.amountUSD) bits.push((e.amountNote ? '≈' : '') + usd(e.amountUSD));          // z288: ≈ share × revenue
+    if (e.pctOfRevenue != null) bits.push(`${e.pctOfRevenue}% of the seller's revenue`);   // z288: as filed in its 10-K
+    if (Array.isArray(e.pctOf) && e.pctOf[0] != null) bits.push(`${e.pctOf[0]}% of ${e.pctOf[1] || ''}`.trim());
     if (e.gw) bits.push(`${e.gw} GW`);
     if (e.valueUSD) bits.push(`${usd(e.valueUSD)} (13F)`);
     if (e.pct) bits.push(e.pctApprox ? `≈${e.pct}%` : e.confidence === 'filing' && e.kind13 ? `${e.pct}%` : `~${e.pct}%`);
@@ -318,6 +324,37 @@
     return parts.join('');
   }
 
+  // z288: who buys from it (and who it buys from), named in its newest 10-K; the other 10-Ks naming it; Item 1's opening
+  const OFW = { sales: 'net sales', revenues: 'revenue', 'accounts receivable': 'receivables', 'trade receivables': 'receivables' };
+  const ofWord = o => OFW[o] || o || 'revenue';
+  const shareOf = c => c.pct != null ? `${c.pct}%` : c.together != null ? `${c.together}% together` : c.all ? 'substantially all' : c.atLeast ? 'over 10%' : '—';
+  function customersHtml(t, n, money) {
+    if (!n) return '';
+    const nm = x => (money && money.names && money.names[x]) || x;
+    const k = n.k10 || {};
+    const src = k.url ? `<a href="${esc(k.url)}" target="_blank" rel="noopener" style="color:inherit">10-K</a>` : '10-K';
+    const parts = [];
+    if (n.profile10k) parts.push(`<div style="margin-top:8px;color:var(--ink-faint);text-transform:uppercase;letter-spacing:.08em;font-size:9px">What it says it is - its ${src}, Item 1${k.period ? ` (${esc(k.period)})` : ''}</div>
+      <div style="${mono};font-size:10.5px;color:var(--ink);line-height:1.5;margin-top:2px" data-k10-profile="${esc(t)}">${esc(n.profile10k)}</div>`);
+    const named = (n.customers || []).map(c => Object.assign({ role: c.kind === 'receivables' ? 'customer (receivables)' : c.kind === 'backlog' ? 'customer (backlog)' : 'customer' }, c))
+      .concat((n.suppliers || []).map(c => Object.assign({ role: 'supplier' }, c)));
+    const groups = n.customerGroups || [];
+    if (named.length || groups.length) {
+      const withTxt = c => (c.with || []).length ? ` <span style="color:var(--ink-faint)">with ${esc(c.with.join(', '))}</span>` : '';
+      const rows = named.map(c => `<tr><td style="text-align:left">${esc(c.name)}${c.t ? ` <span style="color:var(--amber)">${esc(c.t)}</span>` : ''}${withTxt(c)}</td>
+          <td style="text-align:left">${esc(c.role)}</td><td>${esc(shareOf(c))}</td><td style="text-align:left;color:var(--ink-faint)">of ${esc(ofWord(c.of))}${c.role === 'supplier' ? ' (its purchases)' : ''}</td></tr>`).join('')
+        + groups.map(g => `<tr><td style="text-align:left;color:var(--ink-dim)">${esc(g.who || 'unnamed customers')}</td><td style="text-align:left">${g.kind === 'supplier' ? 'unnamed suppliers' : 'unnamed'}</td>
+          <td>${g.pct != null ? esc(g.pct + '%') : '—'}</td><td style="text-align:left;color:var(--ink-faint)">of ${esc(ofWord(g.of))}</td></tr>`).join('');
+      parts.push(`<div style="margin-top:8px;color:var(--ink-faint);text-transform:uppercase;letter-spacing:.08em;font-size:9px">Customers it names - its ${src}${k.filed ? ` filed ${esc(k.filed)}` : ''}</div>
+        <div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:420px;${mono};font-size:10px;margin-top:4px" data-k10-customers="${esc(t)}"><thead><tr><th style="text-align:left">Name as filed</th><th style="text-align:left">Role</th><th>Share</th><th style="text-align:left">Of</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+    }
+    const by = (n.customerOf || []).map(x => `a customer of ${esc(nm(x.t))} <span style="color:var(--amber)">${esc(x.t)}</span> (${esc(shareOf(x))} of its ${esc(ofWord(x.of))}${x.filed ? `, 10-K ${esc(String(x.filed).slice(0, 4))}` : ''})`)
+      .concat((n.supplierOf || []).map(x => `a supplier to ${esc(nm(x.t))} <span style="color:var(--amber)">${esc(x.t)}</span> (${esc(shareOf(x))} of its ${esc(ofWord(x.of))}${x.filed ? `, 10-K ${esc(String(x.filed).slice(0, 4))}` : ''})`));
+    if (by.length) parts.push(`<div style="${mono};font-size:10.5px;color:var(--ink);margin-top:6px;line-height:1.5" data-k10-named-by="${esc(t)}">Other companies' 10-Ks name it: ${by.join(' · ')}</div>`);
+    if (named.length || groups.length || by.length) parts.push(`<div style="${small};margin-top:2px">From the 10-Ks' own wording; shares as filed (the newest year where several are given). A name gets a ticker only where it is exactly one company's name; unnamed customers ('Customer A', 'our ten largest') stay unnamed.</div>`);
+    return parts.join('');
+  }
+
   function companyCardHtml(t, n, money, chainsDoc, ipo, secDoc, inline, held) {
     const edges = ((money && money.edges) || []).filter(e => e.from === t || e.to === t);
     const chainName = id => ((chainsDoc && chainsDoc.chains) || []).find(c => c.id === id)?.name || id;
@@ -336,6 +373,8 @@
     if (n && n.facts) parts.push(factsHtml(n.facts));
     const own = holdersHtml(t, secDoc, money);
     if (own) parts.push(own);
+    const cust = customersHtml(t, n, money);                                            // z288: its 10-K
+    if (cust) parts.push(cust);
     const bits = [];
     if (n && n.idx) bits.push(`Index weight: ${Object.entries(n.idx).map(([k, v]) => `${esc(k)} ${v == null ? '—' : (+v).toFixed(2) + '%'}`).join(' · ')}`);
     if (n && n.rating && n.rating.r) bits.push(`Model credit rating: ${esc(n.rating.r)}`);
@@ -705,7 +744,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 2500));
   else setTimeout(boot, 2500);
 
-  window.BusinessWeb = { get, getSec, mergeChains, graph, tooltip, panelHtml, renderCompanyCard, companyCardHtml, holdersHtml, flow,
+  window.BusinessWeb = { get, getSec, mergeChains, graph, tooltip, panelHtml, renderCompanyCard, companyCardHtml, holdersHtml, customersHtml, edgeAmount, flow,
                          loadCusips, cusipFor, hookCusip, renderTab, hookChainTab, TAB,
                          ready: () => !!C.money, failed: name => !!FAIL[name] };
 })();

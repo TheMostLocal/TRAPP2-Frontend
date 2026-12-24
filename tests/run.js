@@ -1395,6 +1395,7 @@ test('Z278 SR-81 - enrichTicker: an instrument gets its line; a cached descripti
     const HARDCODED_SECTORS = {};
     const fetchPolygonOverview = async () => null, fetchFinnhubProfile = async () => null, fetchFcsProfile = async () => null;
     const getApiKey = () => null, fetchAlphaVantageOverview = async () => ({});
+    const fetch10kAbout = async () => null;                       // z288: no 10-K Item 1 on file for these
     const getStockbookRow = t => t === '7203.T' ? { ticker: t, name: 'TOYOTA MOTOR CORP', country: 'Japan' } : null;`,
     globals: { localStorage, _instrumentKind: K._instrumentKind, instrumentDescription: K.instrumentDescription, _firstSentence: K._firstSentence,
       _descNamesCompany: K._descNamesCompany, fetchWikipediaSummary: K.fetchWikipediaSummary } });
@@ -1404,7 +1405,7 @@ test('Z278 SR-81 - enrichTicker: an instrument gets its line; a cached descripti
   assert.strictEqual(K.asked.length, 0, 'no lookup for an instrument');
   const toy = await enrichTicker('7203.T', 'TOYOTA MOTOR CORP');
   assert.ok(toy.description.startsWith('Toyota Motor Corporation , commonly known as simply Toyota, is a Japanese'), toy.description);
-  assert.strictEqual(toy.descV, 278);
+  assert.ok(toy.descV >= 278);                                   // z288: 288
   assert.ok(K.asked.some(u => u.includes('search=TOYOTA%20MOTOR%20(company)')) || K.asked.some(u => u.includes('TOYOTA%20MOTOR%20%28company%29')), K.asked);
   const n = K.asked.length;
   assert.strictEqual((await enrichTicker('MSFT', 'Microsoft Corporation')).description.slice(0, 21), 'Microsoft Corporation', 'a description naming the company stays');
@@ -1412,7 +1413,7 @@ test('Z278 SR-81 - enrichTicker: an instrument gets its line; a cached descripti
   const ap = await enrichTicker('AAPL', 'Apple Inc.');
   assert.notStrictEqual(ap.description, 'Apple Inc.', "a sentence cut at 'Inc.' is looked up again");
   const saved = JSON.parse(store['valuatio.desc.cache.v1']);
-  assert.ok(saved['SI=F'].descV === 278 && saved['7203.T'].descV === 278 && saved.MSFT.descV === 278);
+  assert.ok(saved['SI=F'].descV >= 278 && saved['7203.T'].descV >= 278 && saved.MSFT.descV >= 278);   // z288: 288
   // the display paths read the same guard
   assert.ok(/!descriptionJunk\(s\.ticker, enriched\.description, s\.name\)/.test(a) && /const _okDesc = d => \(d && !descriptionJunk\(/.test(a));
   assert.ok(/\['fx', 'index', 'future'\]\.includes\(_instrumentKind\(s\.ticker\)\)/.test(a), 'the box: ^N225 is an index');
@@ -1646,7 +1647,96 @@ test('z287 ETF look-through: the holdings viewer reads the SEC N-PORT first; the
   const viewer = a.slice(a.indexOf('async function showEtfHoldings('), a.indexOf('\n}\n', a.indexOf('async function showEtfHoldings(')));
   assert.ok(viewer.indexOf('window.FundsLook.holdings(ticker)') > 0 && viewer.indexOf('window.FundsLook.holdings(ticker)') < viewer.indexOf('fetchTrapp2EtfHoldings(ticker)'));
   assert.ok(!viewer.includes('Add an <strong') && viewer.includes('SEC Form N-PORT: ${escapeHtml(whyNot)}'));
-  assert.ok(src('index.html').includes('funds.js?v=20260615z287') && src('index.html').includes('businessweb.js?v=20260615z287'));
+  assert.ok(src('index.html').includes('funds.js?v=20260615z287') && +((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 287);   // z288 bumped businessweb.js
+});
+
+test('z288 the company card lists the customers its 10-K names; the description box takes the 10-K\'s Item 1 first', async () => {
+  const vm = require('vm');
+  const sb = { console, document: { addEventListener() {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+    fetch: async () => ({ ok: false, json: async () => null }), Date, JSON, Math, String, Number, Array, Object, Promise, isFinite, Set, Map,
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, addEventListener() {} };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(src('businessweb.js'), sb);
+  const BW = sb.window.BusinessWeb;
+  const url = 'https://www.sec.gov/Archives/edgar/data/21076/000002107626000020/clx-20260630.htm';
+  const n = { k10: { acc: '0000021076-26-000020', filed: '2026-08-10', period: '2026-06-30', url },
+    profile10k: 'The Clorox Company is a leading multinational manufacturer and marketer of consumer and professional products <b>.',
+    customers: [{ name: 'Walmart Stores, Inc', t: 'WMT', pct: 27, of: 'sales', kind: 'revenue' },
+                { name: 'McKesson Corporation', t: 'MCK', all: true, of: 'sales', kind: 'revenue', with: ['Cardinal Health, Inc'] },
+                { name: 'Skyrizi', together: 10, of: 'revenues', kind: 'revenue' }],
+    suppliers: [{ name: 'Taiwan Semiconductor Manufacturing Company Limited', t: 'TSM', pct: 80, of: 'purchases', kind: 'supplier' }],
+    customerGroups: [{ pct: 46, of: 'sales', kind: 'revenue', who: 'the Company’s five largest customers' }] };
+  const money = { names: { WMT: 'Walmart Inc.', CLX: 'The Clorox Company', NVDA: 'NVIDIA Corporation' }, edges: [
+    { id: 'K10-CLX-WMT', type: 'supplies', from: 'CLX', to: 'WMT', confidence: 'filing', pctOfRevenue: 27, amountUSD: 1917000000,
+      amountNote: '≈ share of revenue × the supplier\'s current annual revenue', events: [{ date: '2026-08-10' }],
+      label: 'The Clorox Company sells to Walmart Inc.: 27 % of The Clorox Company\'s net sales (10-K)' }] };
+  const h = BW.customersHtml('CLX', n, money);
+  assert.ok(h.includes(`What it says it is - its <a href="${url}"`) && h.includes('Item 1 (2026-06-30)') && h.includes('products &lt;b&gt;.'), h.slice(0, 500));
+  assert.ok(h.includes('Customers it names - its <a') && h.includes('filed 2026-08-10'));
+  assert.ok(h.includes('Walmart Stores, Inc <span style="color:var(--amber)">WMT</span>') && h.includes('<td>27%</td>') && h.includes('of net sales'));
+  assert.ok(h.includes('<td>substantially all</td>') && h.includes('with Cardinal Health, Inc') && h.includes('<td>10% together</td>'));
+  assert.ok(h.includes('>supplier</td>') && h.includes('<td>80%</td>') && h.includes('of purchases (its purchases)'));
+  assert.ok(h.includes('the Company’s five largest customers') && h.includes('<td>46%</td>'));
+  const w = BW.customersHtml('WMT', { customerOf: [{ t: 'CLX', pct: 27, of: 'sales', filed: '2026-08-10' }],
+                                      supplierOf: [{ t: 'NVDA', pct: 80, of: 'purchases', filed: '2026-02-25' }] }, money);
+  assert.ok(w.includes("Other companies' 10-Ks name it: a customer of The Clorox Company <span style=\"color:var(--amber)\">CLX</span> (27% of its net sales, 10-K 2026)"), w);
+  assert.ok(w.includes('a supplier to NVIDIA Corporation <span style="color:var(--amber)">NVDA</span> (80% of its purchases, 10-K 2026)'), w);
+  assert.strictEqual(BW.customersHtml('X', {}, money), '');
+  assert.strictEqual(BW.customersHtml('X', null, money), '');
+  const amt = BW.edgeAmount(money.edges[0]);
+  assert.ok(amt.startsWith('≈$') && amt.includes("27% of the seller's revenue"), amt);
+  assert.ok(BW.edgeAmount({ pctOf: [80, 'purchases'] }) === '80% of purchases' && BW.edgeAmount({ amountUSD: 2e9 }).startsWith('$'));
+  const card = BW.companyCardHtml('CLX', n, money, { chains: [] }, null, null, false, null);
+  assert.ok(card.includes('data-k10-customers="CLX"') && card.includes('data-k10-profile="CLX"') && card.includes('27% of the seller&#39;s revenue'), card.slice(0, 300));
+  // app.js: the 10-K's Item 1 comes first in the description chain; Polygon no longer overwrites it
+  const a = src('app.js').replace(/\r\n/g, '\n');
+  const en = a.slice(a.indexOf('async function enrichTicker('), a.indexOf('\n}\n', a.indexOf('async function enrichTicker(')));
+  assert.ok(en.indexOf('await fetch10kAbout(ticker)') > 0 && en.indexOf('await fetch10kAbout(ticker)') < en.indexOf('fetchPolygonOverview(ticker)'));
+  assert.ok(en.includes('if (po.description && !result.description)') && en.includes('descV: 288') && en.includes('(cached.descV || 0) < 288'));
+  assert.ok(a.includes("if (dEl && enriched.descSrc) dEl.title = 'From ' + enriched.descSrc;"));
+  const fsrc = a.slice(a.indexOf('const _ABOUT10K = {};'), a.indexOf("if (typeof window !== 'undefined') window.fetch10kAbout"));
+  const asked = [];
+  const sb3 = { GH_RAW: 'https://raw.githubusercontent.com/TheMostLocal', Date, Math, String, Promise, JSON,
+    _instrumentKind: t => (/[=^]/.test(t) ? 'future' : null),
+    fetch: async u => { asked.push(u); return u.includes('/TRAPP2-ANALYTICS/main/data/web/about/c.json')
+      ? { ok: true, json: async () => ({ about: { CLX: { p: n.profile10k, f: '2026-08-10', u: url }, CL: { p: 'too short' } } }) }
+      : { ok: false, json: async () => null }; } };
+  vm.createContext(sb3);
+  vm.runInContext(fsrc + '\nthis.fetch10kAbout = fetch10kAbout;', sb3);
+  const k = await sb3.fetch10kAbout('clx');
+  assert.deepStrictEqual([k.text, k.src, k.url], [n.profile10k, 'its 10-K, Item 1 (filed 2026-08-10)', url]);
+  assert.strictEqual(await sb3.fetch10kAbout('SI=F'), null);                  // an instrument: never
+  assert.strictEqual(await sb3.fetch10kAbout('CL'), null);                    // shorter than a sentence: not used
+  assert.strictEqual(await sb3.fetch10kAbout('ZZZ'), null);                   // a shard that isn't there
+  assert.strictEqual(asked.filter(u => u.includes('/about/c.json')).length, 1); // one fetch per shard, then the cache
+  // enrichTicker: a new ticker takes the 10-K first (Polygon's text doesn't overwrite it); a cached pre-z288 entry takes it too
+  const K = wikiZ278Kit();
+  const store = { 'valuatio.desc.cache.v1': JSON.stringify({ CLX: { sector: 'Consumer Defensive', description: 'Clorox makes bleach.', name: 'Clorox', descV: 278 },
+                                                              KO: { sector: 'Consumer Defensive', description: 'The Coca-Cola Company is a beverage company.', name: 'Coca-Cola', descV: 278 } }) };
+  const localStorage = { getItem: x => (x in store ? store[x] : null), setItem: (x, v) => { store[x] = String(v); }, removeItem: x => { delete store[x]; } };
+  const PROF = { CLX: n.profile10k, PG: 'The Procter & Gamble Company is focused on providing branded consumer packaged goods of superior quality and value.' };
+  const { enrichTicker } = load(['enrichTicker', '_sicLike', '_sicTitle'], { pre: `
+    const DESC_CACHE_KEY = 'valuatio.desc.cache.v1';
+    const HARDCODED_SECTORS = {};
+    const fetchPolygonOverview = async t => ({ sector: 'Consumer Defensive', description: 'Polygon text about ' + t + '.', name: t + ' Co' });
+    const fetchFinnhubProfile = async () => null, fetchFcsProfile = async () => null;
+    const getApiKey = () => null, fetchAlphaVantageOverview = async () => ({});
+    const fetch10kAbout = async t => PROF[t] ? { text: PROF[t], src: 'its 10-K, Item 1 (filed 2026-08-10)', url: 'https://x/' + t } : null;
+    const getStockbookRow = () => null;`,
+    globals: { localStorage, PROF, _instrumentKind: K._instrumentKind, instrumentDescription: K.instrumentDescription, _firstSentence: K._firstSentence,
+      _descNamesCompany: K._descNamesCompany, fetchWikipediaSummary: K.fetchWikipediaSummary } });
+  const pg = await enrichTicker('PG', 'Procter & Gamble');
+  assert.deepStrictEqual([pg.description, pg.descSrc, pg.descV, pg.sector], [PROF.PG, 'its 10-K, Item 1 (filed 2026-08-10)', 288, 'Consumer Defensive']);
+  const clx = await enrichTicker('CLX', 'Clorox');
+  assert.deepStrictEqual([clx.description, clx.descUrl, clx.descV, clx.sector], [n.profile10k, 'https://x/CLX', 288, 'Consumer Defensive']);
+  const ko = await enrichTicker('KO', 'Coca-Cola');
+  assert.deepStrictEqual([ko.description, ko.descV, ko.descSrc], ['The Coca-Cola Company is a beverage company.', 288, undefined]);   // no 10-K on file: kept
+  const saved = JSON.parse(store['valuatio.desc.cache.v1']);
+  assert.ok(saved.CLX.descV === 288 && saved.CLX.description === n.profile10k && saved.KO.descV === 288 && saved.PG.descSrc);
+  const fresh = await enrichTicker('ZZ', 'Zed');
+  assert.strictEqual(fresh.description, 'Polygon text about ZZ.');                        // no 10-K: the chain as before
+  assert.ok(src('index.html').includes('app.js?v=20260615z288') && src('index.html').includes("var want = '20260615z288'") && src('index.html').includes('businessweb.js?v=20260615z288'));
 });
 
 const only = process.argv[2];
