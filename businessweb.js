@@ -27,6 +27,8 @@
    when the name is one company's exactly), its share of revenue (or of receivables / purchases), groups of unnamed
    customers ('our ten largest customers: 38%'), the other 10-Ks that name it as a customer or a supplier, and Item 1's
    opening (what the company says it is). The 'supplies' money links from those filings show the filed share and ≈ $.
+   z289: WHERE THE REVENUE COMES FROM - the company card's 'Revenue by place' line (its newest 10-Q / 10-K, the
+   filing's own labels; parts under their parent), and the Companies view's China % / Taiwan % columns and filter.
    z200: Macro Data → "Supply Chains & Business Web" - the Supply Chains page gains four Business Web views (Companies,
    Money links, Ownership, Loops & circularity): sortable, filterable tables; ▸ opens a company's full Business Web in
    place; config chains marked `rev` replace the app's copy (dead tickers fixed in data, not in app.js).
@@ -355,6 +357,18 @@
     return parts.join('');
   }
 
+  // z289: revenue by place from the newest 10-Q / 10-K (TRAPP2-ANALYTICS web_build geo / geoOf)
+  const GEO_WORD = { us: 'U.S.', china: 'China', taiwan: 'Taiwan', japan: 'Japan', korea: 'South Korea', india: 'India', europe: 'Europe',
+                     uk: 'U.K.', canada: 'Canada', mexico: 'Mexico', other: 'elsewhere' };
+  function geoHtml(n) {
+    if (!n || !n.geo) return '';
+    const g = Object.entries(n.geo).sort((a, b) => (a[0] === 'other') - (b[0] === 'other') || b[1] - a[1]);
+    const of = n.geoOf || [];
+    const len = /10-K/i.test(of[0] || '') ? 'year' : 'quarter';
+    return `<div style="${mono};font-size:10.5px;color:var(--ink);margin-top:6px;line-height:1.5" data-geo="1">Revenue by place: ${g.map(([k, v]) => `${esc(GEO_WORD[k] || k)} <strong>${esc(v)}%</strong>`).join(' · ')}
+      <span style="color:var(--ink-faint)">- its ${esc(of[0] || '10-Q / 10-K')}, the ${len} to ${esc(of[1] || '—')}${of[2] === 'segment' ? ', from its geographic segments' : ''}; as the filing groups places ('China' may include Hong Kong / Taiwan)</span></div>`;
+  }
+
   function companyCardHtml(t, n, money, chainsDoc, ipo, secDoc, inline, held) {
     const edges = ((money && money.edges) || []).filter(e => e.from === t || e.to === t);
     const chainName = id => ((chainsDoc && chainsDoc.chains) || []).find(c => c.id === id)?.name || id;
@@ -371,6 +385,8 @@
     if (c) parts.push(`<div style="${mono};font-size:10.5px;color:var(--ink);margin-top:6px;line-height:1.5">Funds or owns companies that are committed buyers of it: ${esc(usd(c.investedUSD))} in, ${esc(backTxt(c))} committed back${c.committedBackToRevenue != null ? ` - ${(c.committedBackToRevenue * 100).toFixed(0)}% of a year's revenue (multi-year)` : ''} · in ${c.loops} money loop${c.loops === 1 ? '' : 's'}.</div>`);
     if (n && n.notes) parts.push(`<div style="${mono};font-size:10px;color:var(--ink-dim);margin-top:4px;line-height:1.5">${esc(Object.entries(n.notes).filter(([k]) => !/src$/i.test(k)).map(([, v]) => v).join(' · '))}</div>`);
     if (n && n.facts) parts.push(factsHtml(n.facts));
+    const geo = geoHtml(n);                                                           // z289
+    if (geo) parts.push(geo);
     const own = holdersHtml(t, secDoc, money);
     if (own) parts.push(own);
     const cust = customersHtml(t, n, money);                                            // z288: its 10-K
@@ -473,7 +489,7 @@
     limit: 100, open: null, seq: 0,
   };
   const VIEW_INFO = {
-    'bw:companies': ['Companies', 'every company in the web: its money links, the commitments into and out of it, loops, 5%+ holders, the stakes it holds, chains'],
+    'bw:companies': ['Companies', 'every company in the web: its money links, the commitments into and out of it, loops, 5%+ holders, the stakes it holds, chains, and how much of its revenue comes from China and Taiwan'],
     'bw:links': ['Money links', 'every typed link - owns / funds / commits / supplies / underwrites - with its size, confidence, date and source'],
     'bw:ownership': ['Ownership', 'stakes between companies from the filings (13D / 13G / 13F) and how concentrated each company\'s 5%+ holders are'],
     'bw:loops': ['Loops & circularity', 'money that comes back to where it started, companies funding their own customers, backlog that rests on tracked buyers'],
@@ -520,13 +536,15 @@
                  n5: n.own ? n.own.n5 : null, sum5: n.own ? n.own.sum5 : null, top: n.own ? n.own.top : null,
                  stakes: (n.stakes ? n.stakes.n5 : 0) + (n.f13 ? n.f13.n || 0 : 0) || null,
                  chains: (n.chains || []).length || null, rev: n.facts ? n.facts.rev : null, mc: n.mc || null,
-                 spy: n.idx ? (n.idx.SPY != null ? n.idx.SPY : null) : null });
+                 spy: n.idx ? (n.idx.SPY != null ? n.idx.SPY : null) : null,
+                 china: n.geo ? (n.geo.china != null ? n.geo.china : null) : null, taiwan: n.geo ? (n.geo.taiwan != null ? n.geo.taiwan : null) : null });   // z289
     }
     return out;
   }
   const CO_FILTERS = [['web', 'In the money web', r => r.links > 0], ['holders', 'With 5%+ holders on file', r => r.n5 > 0],
                       ['stakes', 'Holds stakes (13D / 13G / 13F)', r => r.stakes > 0], ['circular', 'Funds its own buyers', r => r.circ != null || (r.n.circularity && true)],
-                      ['chains', 'In a supply chain', r => r.chains > 0], ['all', 'All companies', () => true]];
+                      ['chains', 'In a supply chain', r => r.chains > 0], ['china', 'Revenue from China (10-Q / 10-K)', r => r.china > 0],   // z289
+                      ['all', 'All companies', () => true]];
 
   function viewCompanies(nodes, money, chainsDoc, q) {
     const all = companyRows(nodes);
@@ -534,7 +552,8 @@
     let rows = all.filter(f[2]).filter(r => matchQ(q, r.t, r.name, r.sector, r.industry, r.top && r.top[0]));
     rows = sortRows(rows, 'companies', { ticker: r => r.t, name: r => r.name.toLowerCase(), sector: r => r.sector || null, links: r => r.links || null,
                                          cin: r => r.cin, cout: r => r.cout, loops: r => r.loops, circ: r => r.circ, n5: r => r.n5, sum5: r => r.sum5,
-                                         stakes: r => r.stakes, chains: r => r.chains, rev: r => r.rev, mc: r => r.mc, spy: r => r.spy });
+                                         stakes: r => r.stakes, chains: r => r.chains, rev: r => r.rev, mc: r => r.mc, spy: r => r.spy,
+                                         china: r => r.china, taiwan: r => r.taiwan });
     const cn = chainNames(chainsDoc);
     const shown = rows.slice(0, TAB.limit);
     const head = th('companies', 'ticker', 'Ticker', '', true) + th('companies', 'name', 'Company', '', true) + th('companies', 'sector', 'Sector · industry', '', true)
@@ -543,7 +562,9 @@
       + th('companies', 'circ', 'Back ÷ revenue', 'commitments back from companies it funds or owns, as a share of one year\'s revenue (multi-year vs one year - a scale)')
       + th('companies', 'n5', '5%+ holders', 'holders with 5% or more of a class, from Schedule 13D / 13G') + th('companies', 'sum5', 'Held by them', 'their stakes added up, within the main share class')
       + th('companies', 'stakes', 'Its stakes', '5%+ stakes it filed (13D / 13G) + positions in its own 13F') + th('companies', 'chains', 'Chains', 'supply chains it is placed in')
-      + th('companies', 'rev', 'Revenue', 'SEC, trailing twelve months where available') + th('companies', 'spy', 'S&P 500 wt', 'index weight');
+      + th('companies', 'rev', 'Revenue', 'SEC, trailing twelve months where available') + th('companies', 'spy', 'S&P 500 wt', 'index weight')
+      + th('companies', 'china', 'China %', 'share of revenue from China in its newest 10-Q / 10-K, as the filing groups places (may include Hong Kong / Taiwan)')
+      + th('companies', 'taiwan', 'Taiwan %', 'share of revenue from Taiwan in its newest 10-Q / 10-K');
     const body = shown.map(r => {
       const open = TAB.open === r.t;
       const lk = r.links ? `${r.links}<span style="color:var(--ink-faint)"> · ${[r.owns ? r.owns + ' owns' : '', r.ownedBy ? r.ownedBy + ' owned by' : '', r.funds ? r.funds + ' funds' : ''].filter(Boolean).join(' · ')}</span>` : '—';
@@ -555,15 +576,16 @@
         <td style="white-space:nowrap">${lk}</td><td>${r.cin ? esc(usd(r.cin)) : '—'}</td><td>${r.cout ? esc(usd(r.cout)) : '—'}</td><td>${r.loops || '—'}</td>
         <td>${r.circ != null ? Math.round(r.circ * 100) + '%' : '—'}</td>
         <td title="${r.top ? esc(`largest: ${r.top[0]} ${r.top[1]}%`) : ''}">${r.n5 || '—'}</td><td>${r.sum5 != null ? esc(r.sum5) + '%' : '—'}</td>
-        <td>${r.stakes || '—'}</td><td title="${esc(chainsTitle)}">${r.chains || '—'}</td><td>${r.rev ? esc(usd(r.rev)) : '—'}</td><td>${r.spy != null ? (+r.spy).toFixed(2) + '%' : '—'}</td></tr>
-        ${open ? `<tr data-bw-detail="${esc(r.t)}"><td colspan="14" style="text-align:left;white-space:normal;padding:8px 6px 12px"><div data-bw-sticky="1" style="position:sticky;left:6px;max-width:100%"><div data-bw-card="${esc(r.t)}" style="${small}">Loading ${esc(r.t)}'s filings…</div></div></td></tr>` : ''}`;
+        <td>${r.stakes || '—'}</td><td title="${esc(chainsTitle)}">${r.chains || '—'}</td><td>${r.rev ? esc(usd(r.rev)) : '—'}</td><td>${r.spy != null ? (+r.spy).toFixed(2) + '%' : '—'}</td>
+        <td title="${r.n.geoOf ? esc(`${r.n.geoOf[0] || ''} ${r.n.geoOf[1] || ''}`) : ''}">${r.china != null ? esc(r.china) + '%' : '—'}</td><td>${r.taiwan != null ? esc(r.taiwan) + '%' : '—'}</td></tr>
+        ${open ? `<tr data-bw-detail="${esc(r.t)}"><td colspan="16" style="text-align:left;white-space:normal;padding:8px 6px 12px"><div data-bw-sticky="1" style="position:sticky;left:6px;max-width:100%"><div data-bw-card="${esc(r.t)}" style="${small}">Loading ${esc(r.t)}'s filings…</div></div></td></tr>` : ''}`;
     }).join('');
     const counts = Object.fromEntries(CO_FILTERS.map(([k, , fn]) => [k, all.filter(fn).length]));
     return introBox(`<strong style="color:var(--amber)">Business Web · Companies</strong> - ${esc(VIEW_INFO['bw:companies'][1])}. ${rows.length} shown of ${all.length}${q ? ` matching "${esc(q)}"` : ''}.
         Click a ticker to value it, ▸ to open its Business Web (money links, 5%+ holders, its stakes and 13F holdings, SEC money structure, chains). Column headers sort.${threeD}
         <div style="margin-top:8px;display:flex;gap:5px;flex-wrap:wrap">${CO_FILTERS.map(([k, label]) => chip('companies', k, label, TAB.filter.companies === k, counts[k])).join('')}</div>`)
-      + (rows.length ? tableWrap(1180, head, body) + moreBtn(shown.length, rows.length) : `<div style="padding:30px;text-align:center;${small}">No company matches${q ? ` "${esc(q)}"` : ''} in this view.</div>`)
-      + `<div style="${small};margin-top:6px">TRAPP2-ANALYTICS data/web (${esc((nodes && nodes.asOf) || '')}) · holders and stakes fill in as the SEC run reads each company's 13D / 13G / 13F filings.</div>`;
+      + (rows.length ? tableWrap(1300, head, body) + moreBtn(shown.length, rows.length) : `<div style="padding:30px;text-align:center;${small}">No company matches${q ? ` "${esc(q)}"` : ''} in this view.</div>`)
+      + `<div style="${small};margin-top:6px">TRAPP2-ANALYTICS data/web (${esc((nodes && nodes.asOf) || '')}) · holders and stakes fill in as the SEC run reads each company's 13D / 13G / 13F filings; China % / Taiwan % as each 10-Q / 10-K is read.</div>`;
   }
 
   const LINK_TYPES = ['owns', 'funds', 'commits', 'supplies', 'underwrites'];
@@ -744,7 +766,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 2500));
   else setTimeout(boot, 2500);
 
-  window.BusinessWeb = { get, getSec, mergeChains, graph, tooltip, panelHtml, renderCompanyCard, companyCardHtml, holdersHtml, customersHtml, edgeAmount, flow,
+  window.BusinessWeb = { get, getSec, mergeChains, graph, tooltip, panelHtml, renderCompanyCard, companyCardHtml, holdersHtml, customersHtml, edgeAmount, geoHtml, flow,
                          loadCusips, cusipFor, hookCusip, renderTab, hookChainTab, TAB,
                          ready: () => !!C.money, failed: name => !!FAIL[name] };
 })();
