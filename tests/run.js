@@ -1503,6 +1503,28 @@ test('Z282 SR-84 - SPLC: the curated chains the ticker is in, then same-sector p
   assert.ok(src('index.html').includes('app.js?v=20260615z282') && src('index.html').includes("var want = '20260615z282'") && a.includes("var APP_JS_BUILD = '20260615z282';"));
 });
 
+test('z285 the management card names the proxy it read; board reasons show with the rest', () => {
+  const vm = require('vm');
+  const sb = { console, window: {}, Date, JSON, Math, String, Number, Array, Object, Promise, isFinite };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(src('secfilings.js'), sb);
+  const S = sb.window.SecFilings;
+  assert.strictEqual(S.VER, 'z285');
+  const m = { score: 56, label: 'watch', points: -4, base: 60,
+    reasons: [{ pts: -2, kind: 'board', text: '4 of 7 directors independent - under two thirds (proxy 2026-04-20): \u201cOur board is comprised of seven directors of which four are independent.\u201d', date: '2026-04-20', url: 'https://www.sec.gov/Archives/edgar/data/1873835/000149315226000005/formdef14a.htm' },
+              { pts: -2, kind: 'board', text: 'the CEO is also Chair, and no lead independent director (the proxy says so) (proxy 2026-04-20): <x>', date: '2026-04-20', url: null }],
+    window: { k502: true, events: 2, form4: 3, form144: 0, plans: 0, proxy: { filed: '2026-04-20', acc: '0001493152-26-000005', read: true }, from: '2024-12-18', to: '2026-12-18' } };
+  const h = S.mgmtHtml('IMMX', m);
+  assert.ok(h.includes('proxy (DEF 14A) 2026-04-20 ✓') && h.includes('4 of 7 directors independent - under two thirds') && h.includes('&lt;x&gt;'), h);
+  assert.ok(h.includes('href="https://www.sec.gov/Archives/edgar/data/1873835/000149315226000005/formdef14a.htm"') && h.includes('the board (the proxy'));
+  m.window.proxy = { filed: '2026-04-20', read: false, err: 'OSError' };
+  assert.ok(S.mgmtHtml('IMMX', m).includes('proxy (DEF 14A) 2026-04-20 unreadable'));
+  delete m.window.proxy;
+  assert.ok(S.mgmtHtml('IMMX', m).includes('no proxy (DEF 14A) read yet'));
+  assert.ok(src('index.html').includes('secfilings.js?v=20260615z285'));
+});
+
 const only = process.argv[2];
 let ok = 0, fail = 0;
 (async () => {                                // z243: a test may return a promise - it is awaited

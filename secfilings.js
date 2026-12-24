@@ -17,6 +17,8 @@
    5.02), conduct (5.02 sentences, 4.02 / 4.01 / 5.05 / 3.01 / 1.03), insiders (Form 4 selling clusters, open-market
    buys, sales soon after a 10b5-1 adoption), pay after a CEO / CFO exit, officer tenure. Shown on top of both views
    with every reason, its points and its filing; 'not scored' when too few filings are read yet.
+   z285 - + the board, from the newest proxy (DEF 14A): its reasons arrive with the rest (kind 'board'); the 'read:' line
+   names the proxy and its date, or that none is read yet / it couldn't be read.
    ========================================================================== */
 (function () {
   'use strict';
@@ -55,7 +57,9 @@
     if (!m) return '';
     const head = `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:.08em;margin:2px 0 4px">MANAGEMENT SCORE · FROM THE FILINGS</div>`;
     const W = m.window || {};
-    const read = `read: 8-K 5.02 ${W.k502 ? 'line by line ✓' : 'not read line by line yet'} · ${num(W.events)} 8-K${W.events === 1 ? '' : 's'} · ${num(W.form4)} Form 4 trade${W.form4 === 1 ? '' : 's'} · ${num(W.form144)} Form 144 · ${num(W.plans)} 10b5-1 plan row${W.plans === 1 ? '' : 's'}${W.from ? ` · ${esc(W.from)} → ${esc(W.to || '')}` : ''}`;
+    const P = W.proxy;                                                    // z285: the proxy (DEF 14A) the board was read from
+    const prox = P ? (P.err ? `proxy (DEF 14A) ${esc(P.filed || '')} unreadable` : `proxy (DEF 14A) ${esc(P.filed || '')} ${P.read ? '✓' : '- wording not recognised'}`) : 'no proxy (DEF 14A) read yet';
+    const read = `read: 8-K 5.02 ${W.k502 ? 'line by line ✓' : 'not read line by line yet'} · ${num(W.events)} 8-K${W.events === 1 ? '' : 's'} · ${num(W.form4)} Form 4 trade${W.form4 === 1 ? '' : 's'} · ${num(W.form144)} Form 144 · ${num(W.plans)} 10b5-1 plan row${W.plans === 1 ? '' : 's'} · ${prox}${W.from ? ` · ${esc(W.from)} → ${esc(W.to || '')}` : ''}`;
     if (m.score == null) {
       return `<div class="secf-mgmt" style="margin:0 0 8px">${head}<div style="${ROW}"><b style="${DIM}">not scored</b> <span style="${DIM}">- ${esc(m.why || 'too few filings read yet')}</span></div><div style="font-family:var(--mono);font-size:9px;${DIM};margin-top:3px">${read}</div></div>`;
     }
@@ -67,7 +71,7 @@
     return `<div class="secf-mgmt" style="margin:0 0 8px">${head}
       <div style="display:flex;align-items:baseline;gap:8px;font-family:var(--mono)"><span style="font-size:22px;font-weight:800;color:${col};line-height:1">${m.score}</span><span style="font-size:11px;font-weight:700;color:${col};text-transform:uppercase;letter-spacing:.06em">${esc(m.label)}</span><span style="font-size:9.5px;${DIM}">60 ${m.points >= 0 ? '+' : '−'} ${Math.abs(m.points || 0)}</span></div>${bar}
       ${rs || `<div style="${ROW};${DIM}">nothing adverse or positive on file in the window - 60</div>`}
-      <div style="font-family:var(--mono);font-size:9px;${DIM};margin-top:4px;line-height:1.5">${read}<br>60 = nothing adverse on file. Turnover (8-K 5.02), conduct (5.02 wording, 4.02 restatement, 4.01 auditor, 5.05 ethics waiver, 3.01 delisting, 1.03 bankruptcy), insiders (3+ sellers in 30 days, open-market buys, a sale within 90 days of a 10b5-1 adoption), pay after a CEO / CFO exit, officer tenure. 75+ strong · 60-74 steady · 45-59 watch · 30-44 weak · under 30 poor. A summary of what was filed - not a judgement of people.</div></div>`;
+      <div style="font-family:var(--mono);font-size:9px;${DIM};margin-top:4px;line-height:1.5">${read}<br>60 = nothing adverse on file. Turnover (8-K 5.02), conduct (5.02 wording, 4.02 restatement, 4.01 auditor, 5.05 ethics waiver, 3.01 delisting, 1.03 bankruptcy), insiders (3+ sellers in 30 days, open-market buys, a sale within 90 days of a 10b5-1 adoption), pay after a CEO / CFO exit, officer tenure, holdings kept, the board (the proxy: a controlled company −3, under half / two thirds independent −4 / −2, the CEO also Chair with no lead independent director −2; capped −6). 75+ strong · 60-74 steady · 45-59 watch · 30-44 weak · under 30 poor. A summary of what was filed - not a judgement of people.</div></div>`;
   }
   async function fillMgmt(tk) {
     const el = document.getElementById(`secf-mgmt-${tk}`);
@@ -172,5 +176,5 @@
     }));
   }
 
-  window.SecFilings = { cardHtml, mountLeaders, doc, mgmtOf, mgmtHtml, VER: 'z228', _leadersHtml: leadersHtml };
+  window.SecFilings = { cardHtml, mountLeaders, doc, mgmtOf, mgmtHtml, VER: 'z285', _leadersHtml: leadersHtml };
 })();
