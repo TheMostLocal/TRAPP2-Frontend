@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z278';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z282';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -15652,22 +15652,48 @@ function fnANR(ticker) {
     });
 }
 
-// --- SPLC: Supply Chain (placeholder — needs paid data normally) ---
+// --- SPLC: Supply Chain ---
+// z282 (SR-84): the curated chains the ticker is in come first (SUPPLY_CHAINS, kept in line with TRAPP2-ANALYTICS
+// config/supply_chains.json - its role, tier and how each link is known, the whole chain beside it), then same-sector peers
+// from the Stock Book, which is loaded first when it hasn't loaded yet. Until z282 SPLC was the peers alone, read before
+// the Stock Book was in - empty ('COST SPLC', the daily check 12-23; COST is in three chains).
 async function fnSPLC(ticker) {
   openFnOverlay('SPLC', ticker);
-  // We can show peers from the stockbook as a proxy for "related companies"
-  const subjectRow = getStockbookRow(ticker);
+  const T = String(ticker || '').toUpperCase();
+  if (!(state.stockbook?.rows || []).length && typeof loadStockBook === 'function') {
+    setFnOverlayBody(`<div class="fn-section"><h3>Supply Chain & Peers — ${escapeHtml(T)}</h3>
+      <p style="color:var(--ink-dim);font-family:var(--mono);font-size:11px">Loading the Stock Book…</p></div>`);
+    try { await loadStockBook(false); } catch {}
+  }
+  const subjectRow = getStockbookRow(T);
   const sector = subjectRow?.sector;
-  const peers = sector ? state.stockbook.rows.filter(r =>
-    r.ticker !== ticker && r.sector === sector
+  const peers = sector ? (state.stockbook?.rows || []).filter(r =>
+    r.ticker !== T && r.sector === sector
   ).slice(0, 8) : [];
+  let matches = [];
+  try { matches = (typeof findChainsForTicker === 'function') ? findChainsForTicker(T) : []; } catch { matches = []; }
+  const _conf = c => (typeof SC_CONFIDENCE !== 'undefined' && SC_CONFIDENCE[c]) || { label: c || 'inferred', color: 'var(--ink-faint)' };
+  const chainsHtml = matches.length ? `
+      <div style="font-family:var(--mono);font-size:11px;color:var(--ink);line-height:1.6;margin-bottom:10px">
+        <strong style="color:var(--amber)">${escapeHtml(T)}</strong> is in <strong>${matches.length}</strong> curated supply chain${matches.length === 1 ? '' : 's'}
+        - its role in each, then the whole chain (click a ticker to value it).
+      </div>
+      ${matches.map(m => `
+        <div style="border-left:3px solid var(--amber);padding:6px 12px;margin-bottom:8px;font-family:var(--mono);font-size:11px;line-height:1.6">
+          <strong style="color:var(--ink)">${escapeHtml(m.chain.name || m.chain.id || '')}</strong>
+          ${m.roles.map(r => `<div style="color:var(--ink-dim)">↳ ${escapeHtml(r.tier)}: ${escapeHtml(r.role || '')} <span style="color:${_conf(r.confidence).color}">(${escapeHtml(_conf(r.confidence).label)})</span></div>`).join('')}
+        </div>`).join('')}
+      ${typeof renderChainCard === 'function' ? matches.map(m => { try { return renderChainCard(m.chain); } catch { return ''; } }).join('') : ''}`
+    : `<p style="color:var(--ink-dim);font-family:var(--mono);font-size:11px">${escapeHtml(T)} isn't in any of the ${typeof SUPPLY_CHAINS !== 'undefined' ? SUPPLY_CHAINS.length : ''} curated supply chains yet.</p>`;
   setFnOverlayBody(`
     <div class="fn-section">
-      <h3>Supply Chain & Peers — ${ticker}</h3>
+      <h3>Supply Chain — ${escapeHtml(T)}</h3>
+      ${chainsHtml}
+    </div>
+    <div class="fn-section">
+      <h3>Same-sector peers${sector ? ' · ' + escapeHtml(sector) : ''}</h3>
       <p style="color:var(--ink-dim);font-family:var(--mono);font-size:11px;line-height:1.6;margin-bottom:14px">
-        Bloomberg's full supplier/customer relationship data is a paid feature with 500K+ relationships.
-        This view shows <strong>same-sector peers</strong> from your Stock Book as a free approximation.
-        Click any to value it.
+        From your Stock Book - companies in the same sector, not suppliers or customers. Click any to value it.
       </p>
       ${peers.length > 0 ? `
         <table class="fn-table">
@@ -15684,7 +15710,7 @@ async function fnSPLC(ticker) {
             `).join('')}
           </tbody>
         </table>
-      ` : '<p style="color:var(--ink-dim)">No peers found. Run Enrich All in Stock Book to populate sectors.</p>'}
+      ` : `<p style="color:var(--ink-dim)">${subjectRow ? 'No same-sector peers in the Stock Book.' : escapeHtml(T) + ' has no Stock Book row (or no sector) to find peers by.'}</p>`}
     </div>
   `);
 }
@@ -42619,6 +42645,30 @@ if (typeof window !== 'undefined') { window.renderBotEquityChart = renderBotEqui
 // Institutional risk/performance analytics for the bot book: drawdown, annualized
 // vol, Sharpe/Sortino, profit factor, expectancy, exposure and concentration —
 // computed from the daily equity series + the per-ticker position book.
+// z282 (SR-83): the open book's exposure by sector, % of gross. A position's sector is the bot's own - its bets carry it, the
+// map its risk book's bySector uses (the 'Healthcare +26 %' line); the Stock Book row only when the bet has none or says
+// 'Unknown'; 'Other' last. Until z282 only the Stock Book was read, so before it loaded every position was 'Other' (the
+// daily check 12-23: the chart 100 % Other while the risk line said Healthcare +26 %).
+function _botSectorBreakdown(open, bets, rowOf, grossExp) {
+  const betSec = {};
+  for (const b of (bets || [])) {
+    if (!b || !b.ticker || !b.sector) continue;
+    const t = String(b.ticker).toUpperCase(), isOpen = b.status !== 'closed', d = String(b.entryDate || '');
+    const cur = betSec[t];
+    if (!cur || (isOpen && !cur.open) || (isOpen === cur.open && d >= cur.d)) betSec[t] = { s: String(b.sector), open: isOpen, d };
+  }
+  const sx = {};
+  for (const p of (open || [])) {
+    const t = String(p.ticker || '').toUpperCase();
+    const row = rowOf ? rowOf(t) : null;
+    const bs = betSec[t] ? betSec[t].s : '';
+    const sec = (bs && bs !== 'Unknown') ? bs : (row && row.sector) ? row.sector : (bs || 'Other');
+    const mv = (p.live != null && isFinite(p.live)) ? Math.abs(p.shares * p.live) : Math.abs(p.costBasis || 0);
+    sx[sec] = (sx[sec] || 0) + mv;
+  }
+  return Object.entries(sx).map(([sector, mv]) => ({ sector, mv, pct: grossExp > 0 ? mv / grossExp * 100 : 0 })).sort((a, b) => b.mv - a.mv);
+}
+
 function botRiskMetrics(UV) {
   let series = (typeof _botDailySeries === 'function') ? _botDailySeries() : [];
   // z257 (SR-80): the risk figures come only from the journal marked at each NYSE close. Until the closes load, the daily
@@ -42729,15 +42779,8 @@ function botRiskMetrics(UV) {
     cvar95 = tail.length ? tail.reduce((a, b) => a + b, 0) / tail.length : var95;
   }
 
-  // ---- Sector exposure of the open book (% of gross) ----
-  const _sx = {};
-  for (const p of open) {
-    const row = (typeof getStockbookRow === 'function') ? getStockbookRow(p.ticker) : null;
-    const sec = (row && row.sector) ? row.sector : 'Other';
-    const mv = (p.live != null && isFinite(p.live)) ? Math.abs(p.shares * p.live) : Math.abs(p.costBasis || 0);
-    _sx[sec] = (_sx[sec] || 0) + mv;
-  }
-  const sectorBreakdown = Object.entries(_sx).map(([sector, mv]) => ({ sector, mv, pct: grossExp > 0 ? mv / grossExp * 100 : 0 })).sort((a, b) => b.mv - a.mv);
+  // ---- Sector exposure of the open book (% of gross) ---- z282 (SR-83): see _botSectorBreakdown
+  const sectorBreakdown = _botSectorBreakdown(open, bot.bets, t => (typeof getStockbookRow === 'function' ? getStockbookRow(t) : null), grossExp);
 
   // z257 (SR-80): what the daily series cannot price - names with no daily history file and every option (no option price
   // history) count at cost until they close, so their P/L lands on the day it is realized
