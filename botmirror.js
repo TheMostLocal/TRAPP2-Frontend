@@ -154,7 +154,10 @@
                    // z202: the trends record - how trades did by the market they were opened in, and the verdict on
                    // buying sell-offs that sets the runner's trim (a few small rows)
                    trend: (Array.isArray(J.trendScores) || (J.trendEvidence && typeof J.trendEvidence === 'object'))
-                     ? { scores: Array.isArray(J.trendScores) ? J.trendScores.slice(0, 12) : [], evidence: J.trendEvidence || null } : null };
+                     ? { scores: Array.isArray(J.trendScores) ? J.trendScores.slice(0, 12) : [], evidence: J.trendEvidence || null } : null,
+                   // z290: the Business Web recorded on each trade (webAtEntry - context only) and graded on closed ones
+                   web: (J.webScores && typeof J.webScores === 'object')
+                     ? { closed: +J.webScores.closedWithContext || 0, conditions: Array.isArray(J.webScores.conditions) ? J.webScores.conditions.slice(0, 12) : [] } : null };
     put(SYNC, info);
     return info;
   }
@@ -283,12 +286,26 @@
           + '</span>';
       }
     } catch (e) {}
+    // z290: WEB CONTEXT - each new trade records the Business Web on its name (webAtEntry); closed trades graded by each
+    // condition (with it vs without). Context only: nothing in the bot decides on it until the record earns it a weight.
+    let webLn = '';
+    try {
+      const W = info && info.web;
+      if (W) {
+        const wr = v => v == null ? '—' : Math.round(v * 100) + '%';
+        const rows = (W.conditions || []).map(r => `${esc(r.label || r.condition)} ${r.with && r.with.trades || 0} <span style="color:var(--ink-faint)">(won ${wr(r.with && r.with.winRate)} vs ${wr(r.without && r.without.winRate)} without${r.enough ? '' : '*'})</span>`);
+        webLn = `<span style="flex-basis:100%;color:var(--ink-dim)" data-web-grades="1"><span style="color:var(--amber);font-weight:700">WEB CONTEXT</span> `
+          + (W.closed ? `on ${W.closed} closed trade${W.closed === 1 ? '' : 's'}: ${rows.join(' · ') || 'no condition met yet'}${rows.some(x => x.includes('*)')) ? ' <span style="color:var(--ink-faint)">(* fewer than 20 a side - too few to say)</span>' : ''}`
+                      : 'recorded on each new trade (money loops, holders and 13Ds, customers, China / Taiwan revenue, the books\' ETFs) - graded once trades carrying it close')
+          + ' <span style="color:var(--ink-faint)">· context only: nothing in the bot decides on it</span></span>';
+      }
+    } catch (e) {}
     const line = S.busy ? 'syncing with the runner…' : S.err ? `sync failed: ${esc(S.err)} — showing the last synced copy`
       : info ? `runner journal ${esc(when(info.journalAt))} · ${info.trades} trades (${info.open} open) · bankroll ${$(info.bankroll)} (capital + realized, positions at cost) · synced ${ago(info.at)}${S.src === 'supabase' ? ' · live (Supabase)' : S.src === 'github' ? ' · via GitHub' : ''}`
       : 'not synced yet';
     el.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-family:var(--mono);font-size:10.5px;padding:7px 12px;border:1px solid var(--rule);border-left:3px solid ${col};border-radius:4px;margin:8px 0;background:var(--bg-elev)">
       <span style="color:${col};font-weight:700">ONE BOOK · RUNNER</span><span style="color:var(--ink-dim)">${esc(s.text)}</span>
-      <span style="flex-basis:100%;color:var(--ink-dim)">${line}</span>${bridge}${riskLn}${trendLn}${(() => { const N = window.Numeraire; return N && N.active && N.active() ? `<span style="flex-basis:100%;color:var(--amber)">UNITS ${esc(N.label())}: this strip is the runner's dollar journal - it reconciles to the cent in USD, and the bot sizes, risks and learns in dollars; everything below it is in ${esc(N.label())}, each trade on its own day</span>` : ''; })()}
+      <span style="flex-basis:100%;color:var(--ink-dim)">${line}</span>${bridge}${riskLn}${trendLn}${webLn}${(() => { const N = window.Numeraire; return N && N.active && N.active() ? `<span style="flex-basis:100%;color:var(--amber)">UNITS ${esc(N.label())}: this strip is the runner's dollar journal - it reconciles to the cent in USD, and the bot sizes, risks and learns in dollars; everything below it is in ${esc(N.label())}, each trade on its own day</span>` : ''; })()}
       <span style="color:var(--ink-faint)">The bot is autonomous: only the GitHub runner trades, and only while the NYSE is open — new entries once per session after 10:00 ET, exits every pass. Every device shows the same journal.</span>
       <span style="margin-left:auto;display:flex;gap:6px">${btn('Refresh', "BotMirror.sync('button')")}</span></div>`;
     strip();

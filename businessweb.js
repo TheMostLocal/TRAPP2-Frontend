@@ -27,6 +27,8 @@
    when the name is one company's exactly), its share of revenue (or of receivables / purchases), groups of unnamed
    customers ('our ten largest customers: 38%'), the other 10-Ks that name it as a customer or a supplier, and Item 1's
    opening (what the company says it is). The 'supplies' money links from those filings show the filed share and ≈ $.
+   z290: the Companies view's 'Books' ETFs' column - the share of a company's stock the books' funds hold together
+   (their newest N-PORTs, z287); the bot records the web on each trade (TRAPP2-BOT webAtEntry, context only).
    z289: WHERE THE REVENUE COMES FROM - the company card's 'Revenue by place' line (its newest 10-Q / 10-K, the
    filing's own labels; parts under their parent), and the Companies view's China % / Taiwan % columns and filter.
    z200: Macro Data → "Supply Chains & Business Web" - the Supply Chains page gains four Business Web views (Companies,
@@ -537,7 +539,8 @@
                  stakes: (n.stakes ? n.stakes.n5 : 0) + (n.f13 ? n.f13.n || 0 : 0) || null,
                  chains: (n.chains || []).length || null, rev: n.facts ? n.facts.rev : null, mc: n.mc || null,
                  spy: n.idx ? (n.idx.SPY != null ? n.idx.SPY : null) : null,
-                 china: n.geo ? (n.geo.china != null ? n.geo.china : null) : null, taiwan: n.geo ? (n.geo.taiwan != null ? n.geo.taiwan : null) : null });   // z289
+                 china: n.geo ? (n.geo.china != null ? n.geo.china : null) : null, taiwan: n.geo ? (n.geo.taiwan != null ? n.geo.taiwan : null) : null,   // z289
+                 etf: n.etf && n.etf.pct != null ? +n.etf.pct : null });   // z290: % of its shares the books' ETFs hold
     }
     return out;
   }
@@ -553,7 +556,7 @@
     rows = sortRows(rows, 'companies', { ticker: r => r.t, name: r => r.name.toLowerCase(), sector: r => r.sector || null, links: r => r.links || null,
                                          cin: r => r.cin, cout: r => r.cout, loops: r => r.loops, circ: r => r.circ, n5: r => r.n5, sum5: r => r.sum5,
                                          stakes: r => r.stakes, chains: r => r.chains, rev: r => r.rev, mc: r => r.mc, spy: r => r.spy,
-                                         china: r => r.china, taiwan: r => r.taiwan });
+                                         china: r => r.china, taiwan: r => r.taiwan, etf: r => r.etf });
     const cn = chainNames(chainsDoc);
     const shown = rows.slice(0, TAB.limit);
     const head = th('companies', 'ticker', 'Ticker', '', true) + th('companies', 'name', 'Company', '', true) + th('companies', 'sector', 'Sector · industry', '', true)
@@ -564,7 +567,8 @@
       + th('companies', 'stakes', 'Its stakes', '5%+ stakes it filed (13D / 13G) + positions in its own 13F') + th('companies', 'chains', 'Chains', 'supply chains it is placed in')
       + th('companies', 'rev', 'Revenue', 'SEC, trailing twelve months where available') + th('companies', 'spy', 'S&P 500 wt', 'index weight')
       + th('companies', 'china', 'China %', 'share of revenue from China in its newest 10-Q / 10-K, as the filing groups places (may include Hong Kong / Taiwan)')
-      + th('companies', 'taiwan', 'Taiwan %', 'share of revenue from Taiwan in its newest 10-Q / 10-K');
+      + th('companies', 'taiwan', 'Taiwan %', 'share of revenue from Taiwan in its newest 10-Q / 10-K')
+      + th('companies', 'etf', 'Books\' ETFs', 'share of its stock the books\' funds hold together, from their newest SEC Form N-PORT (shares held ÷ shares outstanding)');
     const body = shown.map(r => {
       const open = TAB.open === r.t;
       const lk = r.links ? `${r.links}<span style="color:var(--ink-faint)"> · ${[r.owns ? r.owns + ' owns' : '', r.ownedBy ? r.ownedBy + ' owned by' : '', r.funds ? r.funds + ' funds' : ''].filter(Boolean).join(' · ')}</span>` : '—';
@@ -577,15 +581,16 @@
         <td>${r.circ != null ? Math.round(r.circ * 100) + '%' : '—'}</td>
         <td title="${r.top ? esc(`largest: ${r.top[0]} ${r.top[1]}%`) : ''}">${r.n5 || '—'}</td><td>${r.sum5 != null ? esc(r.sum5) + '%' : '—'}</td>
         <td>${r.stakes || '—'}</td><td title="${esc(chainsTitle)}">${r.chains || '—'}</td><td>${r.rev ? esc(usd(r.rev)) : '—'}</td><td>${r.spy != null ? (+r.spy).toFixed(2) + '%' : '—'}</td>
-        <td title="${r.n.geoOf ? esc(`${r.n.geoOf[0] || ''} ${r.n.geoOf[1] || ''}`) : ''}">${r.china != null ? esc(r.china) + '%' : '—'}</td><td>${r.taiwan != null ? esc(r.taiwan) + '%' : '—'}</td></tr>
-        ${open ? `<tr data-bw-detail="${esc(r.t)}"><td colspan="16" style="text-align:left;white-space:normal;padding:8px 6px 12px"><div data-bw-sticky="1" style="position:sticky;left:6px;max-width:100%"><div data-bw-card="${esc(r.t)}" style="${small}">Loading ${esc(r.t)}'s filings…</div></div></td></tr>` : ''}`;
+        <td title="${r.n.geoOf ? esc(`${r.n.geoOf[0] || ''} ${r.n.geoOf[1] || ''}`) : ''}">${r.china != null ? esc(r.china) + '%' : '—'}</td><td>${r.taiwan != null ? esc(r.taiwan) + '%' : '—'}</td>
+        <td title="${r.n.etf ? esc(`${r.n.etf.n} of the books' funds${(r.n.etf.top || [])[0] ? ` · most in ${r.n.etf.top[0][0]} (${r.n.etf.top[0][1]}% of it)` : ''}`) : ''}">${r.etf != null ? esc(r.etf < 0.1 ? '<0.1' : r.etf.toFixed(r.etf < 10 ? 1 : 0)) + '%' : '—'}</td></tr>
+        ${open ? `<tr data-bw-detail="${esc(r.t)}"><td colspan="17" style="text-align:left;white-space:normal;padding:8px 6px 12px"><div data-bw-sticky="1" style="position:sticky;left:6px;max-width:100%"><div data-bw-card="${esc(r.t)}" style="${small}">Loading ${esc(r.t)}'s filings…</div></div></td></tr>` : ''}`;
     }).join('');
     const counts = Object.fromEntries(CO_FILTERS.map(([k, , fn]) => [k, all.filter(fn).length]));
     return introBox(`<strong style="color:var(--amber)">Business Web · Companies</strong> - ${esc(VIEW_INFO['bw:companies'][1])}. ${rows.length} shown of ${all.length}${q ? ` matching "${esc(q)}"` : ''}.
         Click a ticker to value it, ▸ to open its Business Web (money links, 5%+ holders, its stakes and 13F holdings, SEC money structure, chains). Column headers sort.${threeD}
         <div style="margin-top:8px;display:flex;gap:5px;flex-wrap:wrap">${CO_FILTERS.map(([k, label]) => chip('companies', k, label, TAB.filter.companies === k, counts[k])).join('')}</div>`)
-      + (rows.length ? tableWrap(1300, head, body) + moreBtn(shown.length, rows.length) : `<div style="padding:30px;text-align:center;${small}">No company matches${q ? ` "${esc(q)}"` : ''} in this view.</div>`)
-      + `<div style="${small};margin-top:6px">TRAPP2-ANALYTICS data/web (${esc((nodes && nodes.asOf) || '')}) · holders and stakes fill in as the SEC run reads each company's 13D / 13G / 13F filings; China % / Taiwan % as each 10-Q / 10-K is read.</div>`;
+      + (rows.length ? tableWrap(1380, head, body) + moreBtn(shown.length, rows.length) : `<div style="padding:30px;text-align:center;${small}">No company matches${q ? ` "${esc(q)}"` : ''} in this view.</div>`)
+      + `<div style="${small};margin-top:6px">TRAPP2-ANALYTICS data/web (${esc((nodes && nodes.asOf) || '')}) · holders and stakes fill in as the SEC run reads each company's 13D / 13G / 13F filings; China % / Taiwan % as each 10-Q / 10-K is read; Books' ETFs from the funds' N-PORTs.</div>`;
   }
 
   const LINK_TYPES = ['owns', 'funds', 'commits', 'supplies', 'underwrites'];

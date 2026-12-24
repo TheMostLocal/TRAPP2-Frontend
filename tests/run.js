@@ -1776,8 +1776,53 @@ test('z289 segments: parts under their parent on the filings card; revenue by pl
   const card = BW.companyCardHtml('AAPL', n, { edges: [] }, { chains: [] }, null, null, false, null);
   assert.ok(card.includes('data-geo="1"'), card.slice(0, 300));
   const b = src('businessweb.js');
-  assert.ok(b.includes("['china', 'Revenue from China (10-Q / 10-K)', r => r.china > 0]") && b.includes("th('companies', 'china', 'China %'") && b.includes('colspan="16"'));
+  assert.ok(b.includes("['china', 'Revenue from China (10-Q / 10-K)', r => r.china > 0]") && b.includes("th('companies', 'china', 'China %'") && /colspan="1[6-9]"/.test(b));   // z290 added a column
   assert.ok(+((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 289 && src('index.html').includes('secfilings.js?v=20260615z289'));
+});
+
+test('z290 the bot records the Business Web on each trade (context only); the Bets strip shows its grades; the books\' ETFs column', async () => {
+  const vm = require('vm');
+  const store = {};
+  const el = { id: 'botmirror-badge', innerHTML: '', remove() {} };
+  const body = { insertBefore() {} };
+  const sb = { console, Date, JSON, Math, String, Number, Array, Object, Promise, isFinite, Set, Map, Intl,
+    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } },
+    document: { getElementById: id => (id === 'bets-body' ? body : id === 'botmirror-badge' ? el : null), createElement: () => el,
+                querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, hidden: false },
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, fetch: async () => ({ ok: false, json: async () => null }) };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(src('botmirror.js'), sb);
+  const saved = [];
+  sb.loadBotState = () => ({ bets: [] });
+  sb.saveBotState = b => saved.push(b);
+  const J = { generatedAt: '2026-12-24T15:00:00Z', bankroll: 115000, trades: [{ id: 'T1', status: 'closed', webAtEntry: { loops: 2, asOf: '2026-12-24T14:00:00Z' } }],
+              webScores: { closedWithContext: 31, conditions: [
+                { condition: 'loop', label: 'on a money loop', with: { trades: 24, winRate: 0.583 }, without: { trades: 7, winRate: 0.429 }, enough: false },
+                { condition: 'china20', label: 'China 20 % or more of revenue', with: { trades: 22, winRate: 0.5 }, without: { trades: 21, winRate: 0.524 }, enough: true }] } };
+  const info = sb.BotMirror.mirrorFrom(J);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(info.web)), { closed: 31, conditions: J.webScores.conditions });
+  assert.ok(saved[0].bets[0].webAtEntry.loops === 2);                                  // the trade record travels as is
+  store['valuatio.bot.mirror.v1'] = JSON.stringify(info);
+  const bm = src('botmirror.js');
+  assert.ok(bm.includes('${trendLn}${webLn}') && bm.includes('context only: nothing in the bot decides on it'));
+  // draw the strip with the file's own code (badge isn't exported: the same source, badge added to the export)
+  vm.runInContext(bm.replace("window.BotMirror = { sync,", "window.BotMirror = { badge, sync,"), sb);
+  sb.BotMirror.badge();
+  const h = el.innerHTML;
+  assert.ok(h.includes('data-web-grades="1"') && h.includes('WEB CONTEXT</span> on 31 closed trades'), h.slice(0, 400));
+  assert.ok(h.includes('on a money loop 24 <span style="color:var(--ink-faint)">(won 58% vs 43% without*)</span>'), h);
+  assert.ok(h.includes('China 20 % or more of revenue 22 <span style="color:var(--ink-faint)">(won 50% vs 52% without)</span>') && h.includes('fewer than 20 a side'));
+  store['valuatio.bot.mirror.v1'] = JSON.stringify(Object.assign({}, info, { web: { closed: 0, conditions: [] } }));
+  sb.BotMirror.badge();
+  assert.ok(el.innerHTML.includes('recorded on each new trade') && el.innerHTML.includes('graded once trades carrying it close'));
+  store['valuatio.bot.mirror.v1'] = JSON.stringify(Object.assign({}, info, { web: null }));
+  sb.BotMirror.badge();
+  assert.ok(!el.innerHTML.includes('data-web-grades'));                                // a journal before z290: no line
+  // the Companies view's column
+  const b = src('businessweb.js');
+  assert.ok(b.includes("th('companies', 'etf', 'Books\\' ETFs'") && b.includes("etf: n.etf && n.etf.pct != null ? +n.etf.pct : null") && b.includes('colspan="17"'));
+  assert.ok(src('index.html').includes('botmirror.js?v=20260615z290') && src('index.html').includes('businessweb.js?v=20260615z290'));
 });
 
 const only = process.argv[2];
