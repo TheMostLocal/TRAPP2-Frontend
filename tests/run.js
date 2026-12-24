@@ -933,7 +933,7 @@ test('Z257 site check SR-79 / SR-80 - the trends board says its time; the bot\'s
   assert.ok(/as of \$\{esc\(doc\.etTime\)\} ET, the trends run - the headline is the/.test(tr));
   assert.ok(src('index.html').includes('trends.js?v=20260615z257'));
   assert.ok(extract('loadBotPriceHistories').includes('Object.assign(_botCloseCache, gotC)') && !extract('loadBotPriceHistories').includes('_botCloseCache[t] = '), 'the closes switch in at once');
-  const mk = (series, closes, bets) => load(['_betTrimEvents', '_betExitRealized', 'botTradePl', 'botSettledStats', 'botRiskMetrics'], { pre: `
+  const mk = (series, closes, bets) => load(['_betTrimEvents', '_betExitRealized', 'botTradePl', 'botSettledStats', '_botSectorBreakdown', 'botRiskMetrics'], { pre: `
     const _botDailySeries = () => ${JSON.stringify(series)};
     const _botCloseCache = ${JSON.stringify(closes)};
     const BOT_STARTING_BANKROLL = 100000;
@@ -1418,7 +1418,89 @@ test('Z278 SR-81 - enrichTicker: an instrument gets its line; a cached descripti
   assert.ok(/\['fx', 'index', 'future'\]\.includes\(_instrumentKind\(s\.ticker\)\)/.test(a), 'the box: ^N225 is an index');
   assert.ok(a.includes("const d = (r.description && !descriptionJunk(r.ticker, r.description, r.name)) ? r.description : '';"), 'the Stock Book column too');
   assert.ok(!/\.match\(\/\^\[\^\.\]\+\\\.\/\)/.test(a.slice(a.indexOf('async function enrichTicker('), a.indexOf('// Legacy single-string description fetch'))), "no first sentence cut at the first '.'");
-  assert.ok(src('index.html').includes('app.js?v=20260615z278') && src('index.html').includes("var want = '20260615z278'") && a.includes("var APP_JS_BUILD = '20260615z278';"));
+  const bv278 = (a.match(/var APP_JS_BUILD = '(20260615z\d+)';/) || [])[1];   // z282: z278 or later
+  assert.ok(bv278 && bv278 >= '20260615z278' && src('index.html').includes(`app.js?v=${bv278}`) && src('index.html').includes(`var want = '${bv278}'`), bv278);
+});
+
+// ------------------------------------------------------------------------------------------------ z282 ---
+test('Z282 SR-83 - the Bets sector chart: each position by the bot\'s own sector, not 100 % Other before the Stock Book loads', () => {
+  const { _botSectorBreakdown } = load(['_botSectorBreakdown']);
+  const open = [
+    { ticker: 'LLY', shares: 10, live: 1000 }, { ticker: 'REGN', shares: 5, live: 600 }, { ticker: 'VRTX', shares: 4, live: 500 },
+    { ticker: 'PG', shares: 20, live: 150 }, { ticker: 'NUE', shares: -10, live: 140 },
+    { ticker: 'XYZQ', shares: 1, live: 100 }, { ticker: 'ABCQ', shares: 1, live: 50 }, { ticker: 'OPTX', shares: 1, live: null, costBasis: 70 },
+  ];
+  const bets = [
+    { ticker: 'LLY', sector: 'Healthcare', status: 'open', entryDate: '2026-12-01' },
+    { ticker: 'LLY', sector: 'Technology', status: 'closed', entryDate: '2026-12-10' },     // a closed bet never outranks an open one
+    { ticker: 'REGN', sector: 'Healthcare', status: 'open', entryDate: '2026-11-20' },
+    { ticker: 'VRTX', sector: 'Healthcare', status: 'open', entryDate: '2026-11-21' },
+    { ticker: 'PG', sector: 'Consumer Defensive', status: 'open', entryDate: '2026-11-02' },
+    { ticker: 'NUE', sector: 'Basic Materials', status: 'open', entryDate: '2026-12-03' },
+    { ticker: 'XYZQ', sector: 'Unknown', status: 'open', entryDate: '2026-12-04' },
+    { ticker: 'ABCQ', sector: 'Unknown', status: 'open', entryDate: '2026-12-04' },
+    { ticker: 'OPTX', status: 'open', entryDate: '2026-12-05' },
+  ];
+  const gross = 10000 + 3000 + 2000 + 3000 + 1400 + 100 + 50 + 70;
+  // the Stock Book not loaded yet: the bot's sectors carry the chart (before z282 every row here was 'Other')
+  let r = _botSectorBreakdown(open, bets, () => null, gross);
+  const by = Object.fromEntries(r.map(x => [x.sector, x]));
+  assert.strictEqual(by.Healthcare.mv, 15000);
+  near(by.Healthcare.pct, 15000 / gross * 100, 1e-9);
+  assert.strictEqual(r[0].sector, 'Healthcare');
+  assert.strictEqual(by['Basic Materials'].mv, 1400, 'a short counts by its size');
+  assert.strictEqual(by.Unknown.mv, 150, "the bot's 'Unknown' stays when nothing better is known");
+  assert.strictEqual(by.Other.mv, 70, 'no bet sector, no row: Other');
+  assert.ok(!by.Technology);
+  // once the Stock Book is in, it names what the bot didn't know - and never overrides what it did
+  const rows = { XYZQ: { sector: 'Technology' }, LLY: { sector: 'Industrials' } };
+  r = _botSectorBreakdown(open, bets, t => rows[t] || null, gross);
+  const by2 = Object.fromEntries(r.map(x => [x.sector, x]));
+  assert.strictEqual(by2.Technology.mv, 100);
+  assert.strictEqual(by2.Unknown.mv, 50);
+  assert.strictEqual(by2.Healthcare.mv, 15000);
+  const a = src('app.js');
+  assert.ok(a.includes("const sectorBreakdown = _botSectorBreakdown(open, bot.bets, t => (typeof getStockbookRow === 'function' ? getStockbookRow(t) : null), grossExp);"));
+});
+
+function z282Chains() {
+  const a = src('app.js');
+  const i = a.indexOf('\nconst SUPPLY_CHAINS = ['), j = a.indexOf('\n];\n', i);
+  return new Function('return ' + a.slice(i + '\nconst SUPPLY_CHAINS = '.length, j + 2))();
+}
+
+test('Z282 SR-84 - SPLC: the curated chains the ticker is in, then same-sector peers once the Stock Book is loaded', async () => {
+  const SUPPLY_CHAINS = z282Chains();
+  assert.ok(SUPPLY_CHAINS.length >= 20, 'the app\'s chain table');
+  const H = load(['_normalizeTickerForChainLookup', '_chainEntryMatchesTicker', 'findChainsForTicker'], { globals: { SUPPLY_CHAINS } });
+  const costChains = H.findChainsForTicker('COST');
+  assert.ok(costChains.length >= 1, 'COST is in the curated chains');
+  let body = '', loads = 0;
+  const state = { stockbook: { rows: [] } };
+  const g = {
+    state, SUPPLY_CHAINS, findChainsForTicker: H.findChainsForTicker,
+    SC_CONFIDENCE: { disclosed: { label: 'disclosed', color: '#7faaca' }, inferred: { label: 'inferred', color: 'x' } },
+    openFnOverlay: () => {}, setFnOverlayBody: h => { body = h; },
+    escapeHtml: x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+    formatHumanNumber: n => String(n), renderChainCard: c => `<chaincard ${c.id}>`,
+    loadStockBook: async () => { loads++; state.stockbook.rows = [
+      { ticker: 'COST', sector: 'Consumer Defensive', name: 'Costco' }, { ticker: 'WMT', sector: 'Consumer Defensive', name: 'Walmart' },
+      { ticker: 'TGT', sector: 'Consumer Defensive', name: 'Target' }, { ticker: 'NVDA', sector: 'Technology', name: 'NVIDIA' }]; },
+  };
+  g.getStockbookRow = t => state.stockbook.rows.find(r => r.ticker === t) || null;
+  const { fnSPLC } = load(['fnSPLC'], { globals: g });
+  await fnSPLC('COST');
+  assert.strictEqual(loads, 1, 'the Stock Book is loaded first when it is empty');
+  assert.ok(body.includes(`is in <strong>${costChains.length}</strong> curated supply chain`), body.slice(0, 400));
+  for (const m of costChains) assert.ok(body.includes(`<chaincard ${m.chain.id}>`) && body.includes(m.chain.name.replace(/&/g, '&amp;')), m.chain.id);
+  assert.ok(/downstream: Costco/.test(body), 'its role in the chain');
+  assert.ok(body.includes('Same-sector peers · Consumer Defensive') && body.includes('WMT') && body.includes('TGT') && !body.includes('NVDA'));
+  await fnSPLC('NVDA');
+  assert.strictEqual(loads, 1, 'not loaded again');
+  await fnSPLC('ZZZZ');
+  assert.ok(body.includes("ZZZZ isn't in any of the " + SUPPLY_CHAINS.length + ' curated supply chains yet.') && body.includes('ZZZZ has no Stock Book row'));
+  const a = src('app.js');
+  assert.ok(src('index.html').includes('app.js?v=20260615z282') && src('index.html').includes("var want = '20260615z282'") && a.includes("var APP_JS_BUILD = '20260615z282';"));
 });
 
 const only = process.argv[2];
