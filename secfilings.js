@@ -19,6 +19,9 @@
    with every reason, its points and its filing; 'not scored' when too few filings are read yet.
    z285 - + the board, from the newest proxy (DEF 14A): its reasons arrive with the rest (kind 'board'); the 'read:' line
    names the proxy and its date, or that none is read yet / it couldn't be read.
+   z286 - the score's row comes from Supabase first (management_scores, the analytics project the app already reads live
+   quotes from; anon read-only), the GitHub shard when there is no row, the request fails or takes 4 s, or the row is
+   more than 4 days old and the shard is newer. The 'read:' line ends with the day it was scored and where it came from.
    ========================================================================== */
 (function () {
   'use strict';
@@ -47,10 +50,47 @@
 
   // ------------------------------------------------------------------------------------- z228: the management score
   const shardOf = tk => { const c = String(tk || '_').charAt(0).toLowerCase(); return /[a-z0-9]/.test(c) ? c : '_'; };
+  // z286: the row from Supabase first (management_scores, written by the same SEC run as the shards: one ticker, ~0.5 KB
+  // instead of a 50-100 KB shard), the GitHub shard when the app has no Supabase project, the request fails or takes over
+  // 4 s, the row is missing, or it is older than 4 days (a sync that stopped - Data Health's 'Supabase management scores'
+  // row says so). A shard's asOf is when its scores last changed, so an old row still wins when the shard is older.
+  const SB_MAX_AGE_H = 96, MC = {};
+  async function sbRow(tk, fetchFn) {
+    let u = '', a = '';
+    try {
+      u = typeof getAnalyticsSupabaseUrl === 'function' ? getAnalyticsSupabaseUrl() : '';
+      a = typeof getAnalyticsSupabaseAnon === 'function' ? getAnalyticsSupabaseAnon() : '';
+    } catch (e) {}
+    u = String(u || '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, ''); a = String(a || '').trim();
+    if (!u || !a) return null;
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const tm = ctl ? setTimeout(() => ctl.abort(), 4000) : null;
+    try {
+      const r = await (fetchFn || fetch)(`${u}/rest/v1/management_scores?ticker=eq.${encodeURIComponent(tk)}&select=ticker,score,label,points,evidence,reasons,window,why_not,version,as_of`,
+        { headers: { apikey: a, Authorization: 'Bearer ' + a, Accept: 'application/json' }, cache: 'no-store', signal: ctl ? ctl.signal : undefined });
+      if (!r.ok) return null;
+      const rows = await r.json();
+      return Array.isArray(rows) && rows[0] && rows[0].ticker ? rows[0] : null;
+    } catch (e) { return null; } finally { if (tm) clearTimeout(tm); }
+  }
+  const fromRow = r => ({ score: r.score, label: r.label, points: r.points, evidence: r.evidence, reasons: Array.isArray(r.reasons) ? r.reasons : [],
+                          window: r.window && typeof r.window === 'object' ? r.window : {}, why: r.why_not, version: r.version, asOf: r.as_of, src: 'Supabase' });
   async function mgmtOf(tk) {
     tk = String(tk || '').toUpperCase();
-    const sh = await J(`data/sec/management/${encodeURIComponent(shardOf(tk))}.json`, 30);
-    return ((sh && sh.scores) || {})[tk] || null;
+    if (MC[tk] && Date.now() - MC[tk].t < 30 * 60000) return MC[tk].v;
+    const row = await sbRow(tk);
+    const rowT = row && row.as_of ? Date.parse(row.as_of) : NaN;
+    let v = null;
+    if (row && rowT > 0 && Date.now() - rowT <= SB_MAX_AGE_H * 3600000) v = fromRow(row);
+    else {
+      const sh = await J(`data/sec/management/${encodeURIComponent(shardOf(tk))}.json`, 30);
+      const g = ((sh && sh.scores) || {})[tk] || null;
+      const shT = sh && sh.asOf ? Date.parse(sh.asOf) : NaN;
+      if (g && !(row && rowT > shT)) v = Object.assign({}, g, { asOf: sh.asOf, src: 'GitHub' });   // the shard unless the old row is newer
+      else if (row) v = fromRow(row);
+    }
+    MC[tk] = { t: Date.now(), v };
+    return v;
   }
   const MCOL = s => (s == null ? 'var(--ink-faint)' : s >= 75 ? 'var(--pos)' : s >= 60 ? 'var(--ink)' : s >= 45 ? 'var(--amber)' : 'var(--neg)');
   function mgmtHtml(tk, m) {
@@ -59,7 +99,8 @@
     const W = m.window || {};
     const P = W.proxy;                                                    // z285: the proxy (DEF 14A) the board was read from
     const prox = P ? (P.err ? `proxy (DEF 14A) ${esc(P.filed || '')} unreadable` : `proxy (DEF 14A) ${esc(P.filed || '')} ${P.read ? '✓' : '- wording not recognised'}`) : 'no proxy (DEF 14A) read yet';
-    const read = `read: 8-K 5.02 ${W.k502 ? 'line by line ✓' : 'not read line by line yet'} · ${num(W.events)} 8-K${W.events === 1 ? '' : 's'} · ${num(W.form4)} Form 4 trade${W.form4 === 1 ? '' : 's'} · ${num(W.form144)} Form 144 · ${num(W.plans)} 10b5-1 plan row${W.plans === 1 ? '' : 's'} · ${prox}${W.from ? ` · ${esc(W.from)} → ${esc(W.to || '')}` : ''}`;
+    const asof = m.asOf ? ` · scored ${esc(String(m.asOf).slice(0, 10))}${m.src ? ` (${esc(m.src)})` : ''}` : '';      // z286: when, and from where
+    const read = `read: 8-K 5.02 ${W.k502 ? 'line by line ✓' : 'not read line by line yet'} · ${num(W.events)} 8-K${W.events === 1 ? '' : 's'} · ${num(W.form4)} Form 4 trade${W.form4 === 1 ? '' : 's'} · ${num(W.form144)} Form 144 · ${num(W.plans)} 10b5-1 plan row${W.plans === 1 ? '' : 's'} · ${prox}${W.from ? ` · ${esc(W.from)} → ${esc(W.to || '')}` : ''}${asof}`;
     if (m.score == null) {
       return `<div class="secf-mgmt" style="margin:0 0 8px">${head}<div style="${ROW}"><b style="${DIM}">not scored</b> <span style="${DIM}">- ${esc(m.why || 'too few filings read yet')}</span></div><div style="font-family:var(--mono);font-size:9px;${DIM};margin-top:3px">${read}</div></div>`;
     }
@@ -176,5 +217,5 @@
     }));
   }
 
-  window.SecFilings = { cardHtml, mountLeaders, doc, mgmtOf, mgmtHtml, VER: 'z285', _leadersHtml: leadersHtml };
+  window.SecFilings = { cardHtml, mountLeaders, doc, mgmtOf, mgmtHtml, VER: 'z286', _leadersHtml: leadersHtml, _sbRow: sbRow };
 })();
