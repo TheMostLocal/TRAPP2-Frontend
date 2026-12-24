@@ -1510,7 +1510,7 @@ test('z285 the management card names the proxy it read; board reasons show with 
   vm.createContext(sb);
   vm.runInContext(src('secfilings.js'), sb);
   const S = sb.window.SecFilings;
-  assert.strictEqual(S.VER, 'z285');
+  assert.ok(S.VER >= 'z285');
   const m = { score: 56, label: 'watch', points: -4, base: 60,
     reasons: [{ pts: -2, kind: 'board', text: '4 of 7 directors independent - under two thirds (proxy 2026-04-20): \u201cOur board is comprised of seven directors of which four are independent.\u201d', date: '2026-04-20', url: 'https://www.sec.gov/Archives/edgar/data/1873835/000149315226000005/formdef14a.htm' },
               { pts: -2, kind: 'board', text: 'the CEO is also Chair, and no lead independent director (the proxy says so) (proxy 2026-04-20): <x>', date: '2026-04-20', url: null }],
@@ -1522,7 +1522,66 @@ test('z285 the management card names the proxy it read; board reasons show with 
   assert.ok(S.mgmtHtml('IMMX', m).includes('proxy (DEF 14A) 2026-04-20 unreadable'));
   delete m.window.proxy;
   assert.ok(S.mgmtHtml('IMMX', m).includes('no proxy (DEF 14A) read yet'));
-  assert.ok(src('index.html').includes('secfilings.js?v=20260615z285'));
+  assert.ok(/secfilings\.js\?v=20260615z2(8[5-9]|9\d)/.test(src('index.html')));   // z285 or later
+});
+
+test('z286 the management score from Supabase first, the GitHub shard as the fallback', async () => {
+  const vm = require('vm');
+  const now = Date.parse('2026-12-24T12:00:00Z');
+  const row = (tk, asOf, score = 56) => ({ ticker: tk, score, label: 'watch', points: score - 60, evidence: 9, why_not: null, version: 3, as_of: asOf,
+    reasons: [{ pts: -2, kind: 'board', text: '4 of 7 directors independent - under two thirds (proxy 2026-04-20): x', date: '2026-04-20', url: null }],
+    window: { k502: true, events: 1, form4: 2, form144: 0, plans: 0, proxy: { filed: '2026-04-20', acc: 'a', read: true }, from: '2024-12-24', to: '2026-12-24' } });
+  const shard = { asOf: '2026-12-20T23:31:59Z', version: 3, scores: { IMMX: { score: 60, label: 'steady', points: 0, reasons: [], window: {} }, OLD: { score: 61, label: 'steady', points: 1, reasons: [], window: {} } } };
+  const rows = { IMMX: row('IMMX', '2026-12-24T11:31:59Z'), OLD: row('OLD', '2026-12-15T23:31:59Z', 50) };
+  const asked = [];
+  let sbDown = false;
+  const fetch = async (u, o) => {
+    asked.push(u);
+    if (u.startsWith('https://sb.example/rest/v1/management_scores')) {
+      if (sbDown) throw new Error('offline');
+      assert.ok(o.headers.apikey === 'anon-key' && /select=ticker,score/.test(u));
+      const tk = decodeURIComponent(u.match(/ticker=eq\.([^&]+)/)[1]);
+      return { ok: true, json: async () => (rows[tk] ? [rows[tk]] : []) };
+    }
+    if (u.includes('/TRAPP2-ANALYTICS/main/data/sec/management/')) return { ok: true, json: async () => shard };
+    return { ok: false, json: async () => null };
+  };
+  const RealDate = Date;
+  class FixedDate extends RealDate { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } }
+  const sb = { console, window: {}, fetch, Date: FixedDate, JSON, Math, String, Number, Array, Object, Promise, isFinite, setTimeout, clearTimeout, AbortController,
+    getAnalyticsSupabaseUrl: () => 'https://sb.example/', getAnalyticsSupabaseAnon: () => 'anon-key' };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(src('secfilings.js'), sb);
+  const S = sb.window.SecFilings;
+  assert.strictEqual(S.VER, 'z286');
+  const m = await S.mgmtOf('immx');
+  assert.ok(m.src === 'Supabase' && m.score === 56 && m.window.proxy.read && !asked.some(u => u.includes('raw.githubusercontent')), JSON.stringify(m));
+  const h = S.mgmtHtml('IMMX', m);
+  assert.ok(h.includes('scored 2026-12-24 (Supabase)') && h.includes('proxy (DEF 14A) 2026-04-20 ✓') && h.includes('4 of 7 directors independent'), h);
+  // a row older than 4 days: the shard is read; the row still wins when the shard is older still
+  const o = await S.mgmtOf('OLD');
+  assert.ok(o.src === 'GitHub' && o.score === 61 && asked.some(u => u.includes('/management/o.json')), JSON.stringify(o));
+  rows.ZZZ = row('ZZZ', '2026-12-10T23:31:59Z', 40);
+  const z = await S.mgmtOf('ZZZ');
+  assert.ok(z.src === 'Supabase' && z.score === 40, 'no shard entry: the old row is all there is');
+  // no row, or Supabase down: the shard
+  sbDown = true;
+  const f = await S.mgmtOf('IMMX');
+  assert.ok(f.src === 'Supabase', 'cached for 30 minutes');
+  sb.window.SecFilings = null;
+  vm.runInContext(src('secfilings.js'), sb);
+  const d = await sb.window.SecFilings.mgmtOf('IMMX');
+  assert.ok(d.src === 'GitHub' && d.score === 60 && sb.window.SecFilings.mgmtHtml('IMMX', d).includes('scored 2026-12-20 (GitHub)'), JSON.stringify(d));
+  // no Supabase project in the app: the shard, nothing asked of Supabase
+  const sb2 = Object.assign({}, sb, { window: {}, getAnalyticsSupabaseUrl: () => '', getAnalyticsSupabaseAnon: () => '' });
+  sb2.window = sb2;
+  vm.createContext(sb2);
+  const before = asked.length;
+  vm.runInContext(src('secfilings.js'), sb2);
+  const n = await sb2.window.SecFilings.mgmtOf('IMMX');
+  assert.ok(n.src === 'GitHub' && !asked.slice(before).some(u => u.startsWith('https://sb.example')), 'no project: GitHub only');
+  assert.ok(src('index.html').includes('secfilings.js?v=20260615z286'));
 });
 
 const only = process.argv[2];
