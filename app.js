@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z295';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z297';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z263';   // pages/*.js: company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z297';   // pages/*.js: z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -18637,11 +18637,32 @@ function normCdf(z) {
 //   and a direction, so a post must have a price target to convert; vague posts
 //   without a number are flagged (the user can add a strike manually).
 // ============================================================
+// z297: the level word in a call's text - "under $100", "below 100", "stays under $100", "above $250", "over $1,000"
+function thesisDirectionWords(text) {
+  const t = String(text || '').replace(/[\u2018\u2019]/g, "'");
+  const NUMX = '\\s*(?:the\\s+)?\\$?\\s?\\d';
+  const below = new RegExp('\\b(under|below|beneath|less than|lower than|sub)' + NUMX, 'i').exec(t) || /(<)\s*\$?\d/.exec(t);
+  const above = new RegExp('\\b(above|over|more than|greater than|higher than|exceeds?|beyond)' + NUMX, 'i').exec(t) || /(>)\s*\$?\d/.exec(t);
+  const stay = /\b(stays?|staying|remains?|holds?|keeps?)\s+(under|below|above|over)\b/i.test(t);
+  if (below && (!above || below.index < above.index)) return { direction: 'below', word: below[1], stay };
+  if (above) return { direction: 'above', word: above[1], stay };
+  return { direction: null, word: null, stay };
+}
+
 function thesisFromParsedPost(parsed) {
   if (!parsed || !parsed.primaryTicker) return { ok: false, reason: 'No ticker detected.' };
   if (parsed.priceTarget == null) return { ok: false, reason: 'No price target — a thesis needs a strike (e.g. "$500"). Add one or use + New Thesis.' };
   // Direction from sentiment: bullish → "above", bearish → "below".
-  const direction = parsed.sentiment.label === 'bearish' ? 'below' : 'above';
+  // z297 (Claude Duet, 12-25; STATUS §1r entry 82, Collin 12-23 2209 ET: "CRWV under $100 for year end ... read as it will
+  // stay under"): a level word in the text wins over sentiment - "under / below / beneath / less than $X" is a below thesis,
+  // "above / over / more than / exceeds $X" an above one. A thesis already true when it is made ("under $100" with the stock
+  // at $55.74), or one that says it stays, is settled on the price at its date (settle 'close' - the card already reads
+  // "closes below"), not on a touch at any time during the window, which would resolve it yes on its first day.
+  const dirWords = thesisDirectionWords(parsed.text || '');
+  const direction = dirWords.direction || (parsed.sentiment.label === 'bearish' ? 'below' : 'above');
+  const ref = parsed.entryPrice ?? null;
+  const alreadyTrue = ref != null && isFinite(ref) && (direction === 'below' ? ref < parsed.priceTarget : ref > parsed.priceTarget);
+  const settle = (dirWords.stay || alreadyTrue) ? 'close' : 'touch';
   const targetDate = parsed.horizon?.targetDate
     ? new Date(parsed.horizon.targetDate).toISOString()
     : new Date(Date.now() + 90 * 86400000).toISOString();   // default 90d if vague
@@ -18660,6 +18681,8 @@ function thesisFromParsedPost(parsed) {
       weights: { ai: 0.35, hist: 0.18, val: 0.18, macro: 0.09, cross: 0.10, manual: 0.10 },
       createdProb: null,
       createdPrice: parsed.entryPrice ?? null,
+      directionFrom: dirWords.direction ? 'the words "' + dirWords.word + '"' : 'sentiment',
+      settle,
       status: 'active',
       snapshots: [],
       // Provenance — this thesis came from an imported call.
@@ -18964,9 +18987,9 @@ document.getElementById('prob-import-parse')?.addEventListener('click', async ()
     <div style="margin-top:12px;padding:12px;background:var(--bg-elev);border:1px solid var(--amber);border-radius:4px">
       <div style="font-family:var(--mono);font-size:11px;line-height:1.8">
         <strong style="color:var(--amber)">Thesis preview:</strong><br>
-        <strong>${escapeHtml(th.ticker)} ${th.direction} $${th.strike}</strong> by <strong>${th.targetDate.slice(0,10)}</strong> (${th.initialDays}d)<br>
+        <strong id="prob-import-head">${escapeHtml(th.ticker)} ${th.direction} $${th.strike}</strong> by <strong>${th.targetDate.slice(0,10)}</strong> (${th.initialDays}d)<br>
         ${th.createdPrice!=null?`reference price ${parsed.isBackdated?'on '+parsed.entryDate:'today'}: $${th.createdPrice.toFixed(2)}<br>`:''}
-        direction from sentiment: <strong style="color:${th.direction==='above'?'var(--pos)':'var(--neg)'}">${parsed.sentiment.label}</strong>
+        ${th.directionFrom && th.directionFrom !== 'sentiment' ? `direction from ${escapeHtml(th.directionFrom)}` : 'direction from sentiment'}: <strong style="color:${th.direction==='above'?'var(--pos)':'var(--neg)'}">${th.directionFrom && th.directionFrom !== 'sentiment' ? th.direction : parsed.sentiment.label}</strong>${th.settle === 'close' ? ' · settled on the close at its date' : ''}
       </div>
       <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
         <span style="font-family:var(--mono);font-size:10px;color:var(--ink-dim)">Direction:</span>
@@ -18978,6 +19001,10 @@ document.getElementById('prob-import-parse')?.addEventListener('click', async ()
         <button class="btn btn-ghost" id="prob-import-review" title="Add and send to the Review hub to confirm/correct the ticker & direction">Add + Review</button>
       </div>
     </div>`;
+  document.getElementById('prob-import-dir')?.addEventListener('change', e => {     // z297: the preview follows the dropdown
+    const head = document.getElementById('prob-import-head');
+    if (head) head.textContent = `${th.ticker} ${e.target.value} $${th.strike}`;
+  });
   document.getElementById('prob-import-add')?.addEventListener('click', () => {
     const dir = document.getElementById('prob-import-dir')?.value;
     if (dir) th.direction = dir;

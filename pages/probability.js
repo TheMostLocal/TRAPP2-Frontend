@@ -538,12 +538,12 @@ function _wireAnalystPaste(host) {
       + (r.warnings.length ? ` · <span style="color:var(--neg)">${esc(r.warnings.join('; '))}</span>` : '');
     const rows = parsed.map((c, i) => `<tr>
         <td><input type="checkbox" data-aci="${i}" ${c.already || !c.ticker ? '' : 'checked'}></td>
-        <td style="font-weight:700">${esc(c.firm)}${c.tier ? `<div style="font-weight:400;color:var(--ink-faint);font-size:9px">${esc(c.tier)}</div>` : ''}</td>
-        <td style="color:var(--amber)">${esc(c.ticker || '?')}</td>
+        <td style="font-weight:700">${esc(c.firm)}${c.desk ? `<div style="font-weight:400;font-size:9px">${esc(c.desk)}</div>` : ''}${c.tier ? `<div style="font-weight:400;color:var(--ink-faint);font-size:9px">${esc(c.tier)}</div>` : ''}</td>
+        <td style="color:var(--amber)">${esc(c.ticker || '?')}${c.tickerAsWritten ? `<div style="color:var(--ink-faint);font-size:9px">'${esc(c.tickerAsWritten)}' read as the index</div>` : ''}</td>
         <td>${esc(c.action || '')}</td>
-        <td>${c.target == null ? '<span style="color:var(--ink-faint)">no target</span>' : '$' + esc(c.target)}${c.targetPrior != null && c.targetPrior !== c.target ? ` <span style="color:var(--ink-faint)">from $${esc(c.targetPrior)}</span>` : ''}</td>
+        <td>${c.target == null && c.targetLow != null ? '$' + esc(c.targetLow) + '-$' + esc(c.targetHigh) + ' <span style="color:var(--amber)">range</span>' : c.target == null ? '<span style="color:var(--ink-faint)">no target</span>' : '$' + esc(c.target)}${c.targetPrior != null && c.targetPrior !== c.target ? ` <span style="color:var(--ink-faint)">from $${esc(c.targetPrior)}</span>` : ''}</td>
         <td>${esc(c.rating || '')}${c.ratingPrior && c.ratingPrior !== c.rating ? ` <span style="color:var(--ink-faint)">from ${esc(c.ratingPrior)}</span>` : ''}</td>
-        <td title="dated from ${esc(c.dateFrom)}">${esc(c.date)}</td>
+        <td title="dated from ${esc(c.dateFrom)}">${esc(c.date)}${c.horizon ? `<div style="color:var(--ink-faint);font-size:9px">by ${esc(c.horizon)}</div>` : ''}</td>
         <td style="color:${c.direction === 'bearish' ? 'var(--neg)' : c.direction === 'neutral' ? 'var(--ink-dim)' : 'var(--pos)'}">${esc(c.direction)}</td>
         <td style="color:var(--ink-faint);font-size:9.5px">${(c.history || []).map(h => `${esc(h.action)} ${esc(h.date || '')}${h.from != null ? ` $${esc(h.from)}→$${esc(h.to)}` : ''}`).join(' · ')}${c.mergedDuplicate ? ` · ${c.mergedDuplicate} duplicate merged` : ''}${c.already ? ' · <b>already logged</b>' : ''}</td>
       </tr>`).join('');
@@ -559,6 +559,10 @@ function _wireAnalystPaste(host) {
       const add = picked.map(c => {
         const a = A.toAppCall(c, { author, postedAt });
         try { if (typeof _callPriceAt === 'function') a.priceAtCall = _callPriceAt(a.ticker, a.date); } catch (e) {}
+        // z297: a call from a list of targets has no verb or rating - it leans by its target against the price that day
+        if (a.leanFromTarget && a.target != null && a.priceAtCall != null && isFinite(a.priceAtCall) && a.priceAtCall > 0) {
+          a.direction = a.target > a.priceAtCall ? 'bullish' : a.target < a.priceAtCall ? 'bearish' : 'neutral';
+        }
         return a;
       });
       const all = loadCalls();
@@ -761,7 +765,9 @@ async function renderProbabilityTab() {
     let resolution = 'no';
     const snapshots = t.snapshots || [];
     // Hit if any historical snapshot price ever crossed the strike in the right direction
-    for (const snap of snapshots) {
+    // z297: a thesis settled on the close (made already true, or one that says it stays - thesisFromParsedPost) is judged
+    // on the price at its date only, never on a touch
+    for (const snap of (t.settle === 'close' ? [] : snapshots)) {
       if (snap.price == null) continue;
       if (t.direction === 'above' && snap.price >= t.strike) { resolution = 'yes'; break; }
       if (t.direction === 'below' && snap.price <= t.strike) { resolution = 'yes'; break; }
@@ -1171,7 +1177,12 @@ function renderThesisCard(thesis, result) {
   const targetDate = new Date(thesis.targetDate || (Date.now() + (thesis.days || 90) * 86400000))
     .toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
   const targetMove = ((thesis.strike / currentPrice - 1) * 100);
-  const moveLabel = (targetMove >= 0 ? '+' : '') + targetMove.toFixed(1) + '%';
+  // z297: a thesis that already holds (a below thesis with the price under the line, an above one over it) says so -
+  // "+79.4 %" read backwards on 'CRWV below $100' at $55.74 (STATUS §1r entry 82)
+  const holdsNow = isFinite(targetMove) && (thesis.direction === 'below' ? currentPrice < thesis.strike : currentPrice > thesis.strike);
+  const moveLabel = holdsNow
+    ? `holds now · price ${Math.abs((currentPrice / thesis.strike - 1) * 100).toFixed(1)}% ${thesis.direction === 'below' ? 'under' : 'over'} the line`
+    : (targetMove >= 0 ? '+' : '') + targetMove.toFixed(1) + '%';
 
   // Component cells
   const compCell = (key, label, value, weight, hint) => {
@@ -1206,7 +1217,7 @@ function renderThesisCard(thesis, result) {
         <div>
           <div class="thesis-prob-label">Implied Probability</div>
           <div style="font-family:var(--mono);font-size:11px;color:var(--ink-dim);margin-top:2px">
-            Current: ${fmt$(currentPrice)} · Move needed: ${moveLabel}
+            Current: ${fmt$(currentPrice)} · ${holdsNow ? moveLabel : 'Move needed: ' + moveLabel}
           </div>
           ${thesis.createdProb != null ? (() => {
             const createdPct = (thesis.createdProb * 100).toFixed(1);

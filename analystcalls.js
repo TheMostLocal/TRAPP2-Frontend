@@ -27,11 +27,23 @@
 //                   new one. Duplicates inside one paste merge; the paste box also checks the calls already logged.
 //    pushToBackend  the owner's device only (signed in): unknown firms + the calls -> Supabase firms / analyst_calls,
 //                   insert-only (a call already there is ignored - keep-forever).
+//  z297 (Claude Duet, main channel, 12-25 - TRAPP2-FIRM STATUS §1r entry 82): a LIST OF TARGETS reads one call per line -
+//                   ticker · horizon · firm · target - with no '$', 'PT' or verb ("Deutsche Bank 9,000"). Collin 12-23 2153 ET:
+//                   "SPY- 2027(and assume year end, unless specified)- who - what($)"; 2154 ET: SPY is "a loose term for the
+//                   index" - a SPY target above 2,000 is read on the S&P 500 index (^GSPC) at the level written. A header line
+//                   ("Bank / investment firm YE 2027 S&P 500 target") gives no call; its year, month and index apply to every
+//                   line under it. Horizon = the year's (or the month's) last weekday. A range ("8,200-8,400") is kept as
+//                   low / high with NO target until Collin picks the range rule (§1r entry 82, item 4); two desks of one bank
+//                   (UBS Global Research / UBS Global Wealth Management) keep their desk name, and still fold into one call per
+//                   firm as z246 built it until he picks the desk rule (item 3). A target call's lean comes from the target
+//                   against the price on the call's day (set at Add, where that price is known). The two rules are switches
+//                   already (opts.rangeRule = 'midpoint', opts.desksApart = true) - ON by default since Collin's 12-25
+//                   1212 ET 'Both yes' (pass rangeRule: 'none' / desksApart: false for z246's old behaviour).
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.AnalystCalls) return;
-  const VER = 'z246';
+  const VER = 'z297';
 
   // tier: only for the firms on Collin's 12-21 list (his words, not checked facts); null = not on his list
   const T = { BB: 'bulge bracket', EB: 'elite boutique', GB: 'global bank', MM: 'middle market' };
@@ -112,7 +124,7 @@
     F('credit-suisse', 'Credit Suisse', null, 'bank', 'CH', null, ['CS', 'Credit-Suisse']),
     F('new-street', 'New Street Research', null, 'research', 'GB', null, ['New Street']),
     F('moffettnathanson', 'MoffettNathanson', null, 'research', 'US', null, ['Moffett Nathanson']),
-    F('seaport', 'Seaport Research Partners', null, 'research', 'US', null, ['Seaport', 'Seaport Global']),
+    F('seaport', 'Seaport Research Partners', null, 'research', 'US', null, ['Seaport', 'Seaport Global', 'Seaport Research']),
     F('arete', 'Arete Research', null, 'research', 'GB', null, ['Arete']),
     F('tigress', 'Tigress Financial', null, 'research', 'US', null, ['Tigress Financial Partners']),
   ];
@@ -257,9 +269,61 @@
     return !(da === da && db === db) || Math.abs(da - db) <= 7;     // an unreadable day: same firm, ticker and target is enough
   }
 
+  // ----------------------------------------------------------------------------- z297: lists of targets ---
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  // the last weekday of a month (NYSE holidays aside: Dec 31 is a trading day whenever it is a weekday)
+  function lastWeekday(year, month1) {
+    const d = new Date(Date.UTC(year, month1, 0, 12));
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1);
+    return iso(d);
+  }
+  // a horizon named in a line: "YE 2027", "2027", "year end 2027", "June 2027", "mid-2027" (= June)
+  function horizonIn(s) {
+    const t = String(s);
+    const mm = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(20\d\d)\b/i.exec(t);
+    if (mm) return { year: +mm[2], month: MONTHS.indexOf(mm[1].slice(0, 3).toLowerCase()) + 1 };
+    const mid = /\bmid[- ]?(20\d\d)\b/i.exec(t);
+    if (mid) return { year: +mid[1], month: 6 };
+    const y = /\b(20\d\d)\b/.exec(t);
+    return y ? { year: +y[1], month: 12 } : null;
+  }
+  // an index named in a header ("S&P 500")
+  function indexIn(s) {
+    if (/S\s?&\s?P\s?500|\bSPX\b|\bSPY\b/i.test(s)) return 'SPY';
+    return null;
+  }
+  // SPY as a loose word for the index (Collin 12-23 2154 ET): a SPY 'target' above 2,000 is an S&P 500 level - SPY itself
+  // trades near a tenth of the index, so a real SPY call (~$735) stays a SPY call
+  function indexTicker(ticker, target) {
+    if (ticker === 'SPY' && target != null && target > 2000) return '^GSPC';
+    return ticker;
+  }
+  const NUM = '(\\d{1,3}(?:,\\d{3})+|\\d{3,6})(?:\\.(\\d+))?';
+  const RANGE_RE = new RegExp('\\$?' + NUM + '\\s*(?:-|to)\\s*\\$?' + NUM);
+  const BARE_RE = new RegExp('(?:^|[^\\d.,])\\$?' + NUM + '(?![\\d%])', 'g');
+  // the target written after the firm on a list line: one number, or a range kept as low / high
+  function listTarget(rest) {
+    const t = String(rest);
+    const r = RANGE_RE.exec(t);
+    if (r) {
+      const lo = money(r[1], r[2]), hi = money(r[3], r[4]);
+      if (lo > 0 && hi > lo) return { target: null, low: lo, high: hi };
+    }
+    const vals = [];
+    let m;
+    BARE_RE.lastIndex = 0;
+    while ((m = BARE_RE.exec(t))) {
+      const v = money(m[1], m[2]);
+      if (!m[1].includes(',') && v >= 1990 && v <= 2100) continue;    // a year, not a target
+      vals.push(v);
+    }
+    return vals.length === 1 ? { target: vals[0], low: null, high: null } : null;
+  }
+
   // -------------------------------------------------------------------------------------------------- parse ---
   function parse(text, opts) {
-    opts = opts || {};
+    // z297: both rules on (Collin 12-25 1212 ET 'Both yes'): a range scores on its midpoint, a bank's desks stay two calls
+    opts = Object.assign({ rangeRule: 'midpoint', desksApart: true }, opts || {});
     const postedAt = String(opts.postedAt || new Date().toISOString()).slice(0, 10);
     const lines = String(text || '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-')
       .replace(/\u00a0/g, ' ').split(/\r?\n|\s·\s|\s\|\s(?=[A-Z])/).map(s => s.trim()).filter(Boolean);
@@ -267,18 +331,48 @@
     const defaultTicker = opts.ticker || (allTickers.length === 1 ? allTickers[0] : null);
     const calls = [], other = [], warnings = [];
     let dayWords = false;
+    const ctx = { horizon: null, index: null };                        // z297: a header line's year / month / index
     for (const line of lines) {
       const hits = findFirms(line);
       const lt = tickersIn(line);
       const ticker = (lt.length === 1 ? lt[0] : null) || defaultTicker;
-      if (!hits.length) { other.push(line); continue; }
+      if (!hits.length) {
+        const h = horizonIn(line), ix = indexIn(line);
+        if (h) ctx.horizon = h;
+        if (ix) ctx.index = ix;
+        other.push(line);
+        continue;
+      }
       // one firm per line in a list post; a line naming two firms is split at the second firm
       let used = false;
       for (let h = 0; h < hits.length; h++) {
         const part = line.slice(hits[h].start, h + 1 < hits.length ? hits[h + 1].start : line.length);
         const pt = tickersIn(part);                                     // "Goldman upgrades $AMD; Barclays cuts $INTC": each its own
         const p = parseLine(part, postedAt);
-        if (!p.moves.length && p.target == null && !p.rating) continue;     // a firm mentioned in passing ("BofA points to …")
+        if (!p.moves.length && p.target == null && !p.rating) {
+          // z297: a list line - "Deutsche Bank 9,000", "Wells Fargo Investment Institute 8,200-8,400"
+          const lt2 = listTarget(part.slice(hits[h].end - hits[h].start));
+          if (!lt2) continue;                                            // a firm mentioned in passing ("BofA points to …")
+          used = true;
+          const cut = part.search(/\s*\$?\d/);
+          const desk = (cut > 0 ? part.slice(0, cut) : part).trim();
+          const matched = part.slice(0, hits[h].end - hits[h].start).trim();   // the firm's name or alias as written
+          const hz = horizonIn(part) || ctx.horizon;
+          const tk0 = (pt.length === 1 ? pt[0] : null) || ticker || ctx.index || null;
+          const tk = indexTicker(tk0, lt2.target != null ? lt2.target : lt2.low);
+          const c = {
+            firmId: hits[h].f.id, firm: hits[h].f.name, tier: hits[h].f.tier, desk: desk.length > matched.length ? desk : null,
+            ticker: tk, tickerAsWritten: tk0 !== tk ? tk0 : null, action: 'target', also: [],
+            target: lt2.target, targetLow: lt2.low, targetHigh: lt2.high, targetPrior: null, rating: null, ratingPrior: null,
+            horizon: hz ? lastWeekday(hz.year, hz.month) : null, date: postedAt, dateFrom: 'the post date',
+            direction: 'neutral', leanFromTarget: true, history: [], analyst: null, line,
+          };
+          if (!c.ticker) warnings.push(`no ticker for ${c.firm} - set the ticker box`);
+          if (c.target == null && opts.rangeRule === 'midpoint') { c.target = Math.round((c.targetLow + c.targetHigh) / 2 * 100) / 100; c.targetFrom = 'range midpoint'; }
+          if (c.target == null) warnings.push(`${c.desk || c.firm}: a range (${lt2.low}-${lt2.high}) kept as low / high, no target until the range rule is set`);
+          calls.push(c);
+          continue;
+        }
         used = true;
         if (p.dayWords) dayWords = true;
         // the call is the latest day's strongest move (a rating change > a start of coverage > a target move > a rating
@@ -318,7 +412,7 @@
     // duplicates inside one paste (sameCall) -> one call: the fuller one, the lines merged
     const merged = [];
     for (const c of calls) {
-      const prev = merged.find(m => sameCall(m, c));
+      const prev = merged.find(m => sameCall(m, c) && (!opts.desksApart || (m.desk || '') === (c.desk || '')));
       if (!prev) { merged.push(c); continue; }
       const richer = (x => (x.targetPrior != null) + (x.rating != null) + x.history.length);
       const dated = x => (x.dateFrom !== 'the post date');
@@ -328,7 +422,7 @@
     // the same firm and ticker twice with different moves in one paste: the latest stays a call, the earlier joins its history
     const byFirm = new Map();
     for (const c of merged) {
-      const k = c.firmId + '|' + c.ticker, prev = byFirm.get(k);
+      const k = c.firmId + '|' + c.ticker + (opts.desksApart ? '|' + (c.desk || '') : ''), prev = byFirm.get(k);
       if (!prev) { byFirm.set(k, c); continue; }
       const [older, newer] = (prev.date <= c.date) ? [prev, c] : [c, prev];
       newer.history = newer.history.concat([{ action: older.action, date: older.date, from: older.targetPrior, to: older.target }], older.history)
@@ -347,11 +441,16 @@
   function toAppCall(c, src) {
     const id = `${c.ticker}-${c.date}-${c.firmId}-${c.target == null ? 'nt' : c.target}`;
     const bits = [c.action + ((c.also || []).length ? ' + ' + c.also.join(' + ') : ''), c.target != null ? `PT $${c.target}` + (c.targetPrior != null && c.targetPrior !== c.target ? ` (from $${c.targetPrior})` : '') : null, c.rating].filter(Boolean);
+    if (c.target == null && c.targetLow != null) bits.push(`PT $${c.targetLow}-$${c.targetHigh}`);
+    if (c.horizon) bits.push('by ' + c.horizon);
+    if (c.desk) bits.push(c.desk);
     if (c.ratingPrior && c.rating && c.ratingPrior !== c.rating) bits[bits.length - 1] = `${c.rating} (from ${c.ratingPrior})`;
     return {
       id, source: c.firm, firmId: c.firmId, ticker: c.ticker, direction: c.direction, date: c.date,
       note: bits.join(' · '), action: c.action, target: c.target, targetPrior: c.targetPrior, rating: c.rating, ratingPrior: c.ratingPrior,
       also: c.also || [], history: c.history, analyst: c.analyst, writeup: c.writeup, raw: c.line, sourceAuthor: (src && src.author) || null,
+      desk: c.desk || null, horizon: c.horizon || null, targetLow: c.targetLow == null ? null : c.targetLow, targetHigh: c.targetHigh == null ? null : c.targetHigh,
+      tickerAsWritten: c.tickerAsWritten || null, leanFromTarget: !!c.leanFromTarget,
       postedAt: (src && src.postedAt) || null, imported: VER, createdAt: new Date().toISOString(),
     };
   }
@@ -387,5 +486,5 @@
     return { sent, why: null };
   }
 
-  window.AnalystCalls = { version: VER, FIRMS, parse, callKey, dupKey, sameCall, toAppCall, firmByName, findFirms, weekdayDate, pushToBackend };
+  window.AnalystCalls = { version: VER, FIRMS, parse, horizonIn, lastWeekday, listTarget, indexTicker, callKey, dupKey, sameCall, toAppCall, firmByName, findFirms, weekdayDate, pushToBackend };
 })();
