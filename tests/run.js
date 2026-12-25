@@ -510,7 +510,7 @@ test('Z246 analyst calls - the app record, the backend rows (owner only, insert-
   const page = src('pages/probability.js');
   assert.ok(page.includes('_analystPasteCard(today)') && page.includes('_wireAnalystPaste(host)'));
   assert.ok(page.includes('AC.pushToBackend(mine)'), 'Sync also catches the backend copy up (insert-only)');
-  assert.ok(src('index.html').includes('analystcalls.js?v=20260615z246'));
+  assert.ok(src('index.html').includes('analystcalls.js?v=20260615z297'));
   const { scoreCall } = load(['scoreCall'], { globals: { _callPriceAt: (t, d) => (String(d).slice(0, 10) === '2026-12-18' ? 100 : 110) } });
   const { callsBySource } = load(['callsBySource'], { globals: { window: { AnalystCalls: A }, callsScorecard: list => ({ n: list.length, pending: 0, winRate: null }) } });
   const board = callsBySource([{ source: 'Evercore ISI' }, { source: 'Evercore' }, { source: 'Me' }], '1M');
@@ -1736,7 +1736,7 @@ test('z288 the company card lists the customers its 10-K names; the description 
   assert.ok(saved.CLX.descV === 288 && saved.CLX.description === n.profile10k && saved.KO.descV === 288 && saved.PG.descSrc);
   const fresh = await enrichTicker('ZZ', 'Zed');
   assert.strictEqual(fresh.description, 'Polygon text about ZZ.');                        // no 10-K: the chain as before
-  assert.ok(src('index.html').includes('app.js?v=20260615z288') && src('index.html').includes("var want = '20260615z288'") && +((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 288);   // z289 bumped businessweb.js
+  assert.ok(+((src('index.html').match(/app\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 288 && /var want = '20260615z(29\d|2[89]\d|[3-9]\d\d)'/.test(src('index.html')) && +((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 288);   // z289 bumped businessweb.js
 });
 
 test('z289 segments: parts under their parent on the filings card; revenue by place on the company card and in the Companies view', async () => {
@@ -1869,6 +1869,70 @@ test('z291 the Trading Floor on the Bets strip: the nine with their books, the f
   sb2.BotMirror.badge();
   assert.ok(!el.innerHTML.includes('data-floor'));
   assert.ok(src('index.html').includes('botmirror.js?v=20260615z291'));
+});
+
+
+// ------------------------------------------------------------------------------------------------ z297 ---
+// Claude Duet (main channel), 12-25 - TRAPP2-FIRM STATUS §1r entry 82. His 12-23 2153 ET list (Posted on 12-24, ticker box
+// SPY) read '0 call(s)': no line has '$', 'PT' or a verb, so z246 saw each firm as a passing mention.
+const SPX_LIST = () => fs.readFileSync(path.join(ROOT, 'tests/fixtures/analyst_targets_spx_2027.txt'), 'utf8');
+test('Z297 a list of index targets - one call per line on ^GSPC, by 2027-12-31; header skipped; range and desks wait on his rules', () => {
+  const A = analystSandbox();
+  const r = plain(A.parse(SPX_LIST(), { postedAt: '2026-12-24', ticker: 'SPY' }));
+  // as built until Collin picks the two rules: 14 calls - the range has no target, the two desk pairs fold (z246)
+  assert.strictEqual(r.calls.length, 14);
+  assert.ok(r.calls.every(c => c.ticker === '^GSPC' && c.tickerAsWritten === 'SPY' && c.horizon === '2027-12-31' && c.action === 'target' && c.date === '2026-12-24'));
+  const by = Object.fromEntries(r.calls.map(c => [c.firm, c.target]));
+  assert.deepStrictEqual([by['Deutsche Bank'], by['Goldman Sachs'], by['Oppenheimer'], by['Societe Generale'], by['Seaport Research Partners'], by['Citi'], by['Jefferies'], by['Bank of America'], by['J.P. Morgan']],
+    [9000, 8700, 8550, 8500, 8400, 8300, 8200, 7800, 7700]);
+  assert.ok(r.warnings.some(w => /Wells Fargo Investment Institute: a range \(8200-8400\)/.test(w)));
+  // with both rules on (midpoint, desks apart): his 16 calls
+  const r2 = plain(A.parse(SPX_LIST(), { postedAt: '2026-12-24', ticker: 'SPY', rangeRule: 'midpoint', desksApart: true }));
+  assert.strictEqual(r2.calls.length, 16);
+  const wfi = r2.calls.find(c => c.desk === 'Wells Fargo Investment Institute');
+  assert.deepStrictEqual([wfi.target, wfi.targetLow, wfi.targetHigh, wfi.targetFrom], [8300, 8200, 8400, 'range midpoint']);
+  assert.deepStrictEqual(r2.calls.filter(c => c.firm === 'UBS').map(c => [c.desk, c.target]), [[null, 8900], ['UBS Global Wealth Management', 8200]]);
+  // same targets from different firms are not duplicates
+  assert.strictEqual(r2.calls.filter(c => c.target === 8700).length, 3);
+});
+test('Z297 list-line pieces - year end = last weekday, a month, a real SPY price stays SPY, a year is never a target', () => {
+  const A = analystSandbox();
+  assert.strictEqual(A.lastWeekday(2027, 12), '2027-12-31');           // a Friday
+  assert.strictEqual(A.lastWeekday(2022, 12), '2022-12-30');           // Dec 31 2022 was a Saturday
+  assert.deepStrictEqual(plain(A.horizonIn('YE 2027')), { year: 2027, month: 12 });
+  assert.deepStrictEqual(plain(A.horizonIn('June 2027 target')), { year: 2027, month: 6 });
+  assert.strictEqual(A.indexTicker('SPY', 9000), '^GSPC');
+  assert.strictEqual(A.indexTicker('SPY', 735), 'SPY');
+  assert.deepStrictEqual(plain(A.listTarget(' 2027 8,700')), { target: 8700, low: null, high: null });
+  assert.strictEqual(A.listTarget(' points to strength'), null);
+  // a call still with a verb reads as before (z246's $MU list: 15)
+  assert.strictEqual(A.parse(MU_LIST(), { postedAt: '2026-12-19' }).calls.length, 15);
+  // the record keeps the horizon, desk and range; a target call leans by the price that day at Add (probability.js)
+  const ap = plain(A.toAppCall(plain(A.parse(SPX_LIST(), { postedAt: '2026-12-24', ticker: 'SPY', rangeRule: 'midpoint', desksApart: true })).calls.find(c => c.desk === 'Wells Fargo Investment Institute'), { postedAt: '2026-12-24' }));
+  assert.deepStrictEqual([ap.ticker, ap.horizon, ap.targetLow, ap.targetHigh, ap.leanFromTarget], ['^GSPC', '2027-12-31', 8200, 8400, true]);
+  assert.ok(/by 2027-12-31/.test(ap.note));
+  assert.ok(src('pages/probability.js').includes("a.direction = a.target > a.priceAtCall ? 'bullish'"));
+});
+test('Z297 thesis reader - "under $100" is a below thesis even when the stock is already under; settled on the close', () => {
+  const { thesisDirectionWords, thesisFromParsedPost } = load(['thesisDirectionWords', 'thesisFromParsedPost']);
+  assert.deepStrictEqual(thesisDirectionWords('$CRWv under $100 by year end 2027'), { direction: 'below', word: 'under', stay: false });
+  assert.strictEqual(thesisDirectionWords('NVDA stays above $250 through June').direction, 'above');
+  assert.ok(thesisDirectionWords('NVDA stays above $250 through June').stay);
+  assert.strictEqual(thesisDirectionWords('TSLA over 500 by March').direction, 'above');
+  assert.strictEqual(thesisDirectionWords('$AAPL to the moon, $300').direction, null);  // no level word: sentiment decides
+  // his 12-23 2208 ET paste: neutral sentiment, CRWV at $55.74
+  const parsed = { primaryTicker: 'CRWV', priceTarget: 100, sentiment: { label: 'neutral' }, horizon: { targetDate: '2027-12-31T21:00:00Z' },
+    entryPrice: 55.74, text: '$CRWv under $100 by year end 2027', postedAt: '2026-12-23' };
+  const t = thesisFromParsedPost(parsed).thesis;
+  assert.deepStrictEqual([t.ticker, t.direction, t.strike, t.settle, t.directionFrom], ['CRWV', 'below', 100, 'close', 'the words "under"']);
+  // a bearish post with no level word still goes by sentiment, and a not-yet-true thesis keeps the touch rule
+  const t2 = thesisFromParsedPost(Object.assign({}, parsed, { text: 'CRWV is going to $100', sentiment: { label: 'bullish' } })).thesis;
+  assert.deepStrictEqual([t2.direction, t2.settle, t2.directionFrom], ['above', 'touch', 'sentiment']);
+  // the archive skips the touch loop for a close-settled thesis; the card says it holds now
+  const page = src('pages/probability.js');
+  assert.ok(page.includes("for (const snap of (t.settle === 'close' ? [] : snapshots))"));
+  assert.ok(page.includes('holds now · price'));
+  assert.ok(src('app.js').includes("document.getElementById('prob-import-dir')?.addEventListener('change'"));
 });
 
 const only = process.argv[2];
