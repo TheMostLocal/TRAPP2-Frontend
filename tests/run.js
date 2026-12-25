@@ -354,7 +354,7 @@ test('Z245 What comes next - the card reads the pipeline\'s own files (contract 
   vm.createContext(sb);
   vm.runInContext(src('whatnext.js'), sb);
   const W = sb.window.WhatNext;
-  assert.ok(W && typeof W.html === 'function' && W.version === 'z299');
+  assert.ok(W && typeof W.html === 'function' && W.version >= 'z299');   // z306 (Claude Duet): this build or a later one
   const tr = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/transitions_sample.json'), 'utf8'));
   const sc = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/scorecard_sample.json'), 'utf8'));
   const h = W.html(tr, sc);
@@ -375,7 +375,7 @@ test('Z245 What comes next - the card reads the pipeline\'s own files (contract 
   evil.families.regime.label = '<img src=x onerror=alert(1)>';
   assert.ok(!W.html(evil, sc).includes('<img src=x'), 'labels escaped');
   assert.ok(W.html(null, null).includes('Waiting for TRAPP2-ANALYTICS'), 'no file yet: says what it waits for');
-  assert.ok(src('index.html').includes('whatnext.js?v=20260615z299'));
+  assert.ok(/whatnext\.js\?v=20260615z(299|3\d\d)"/.test(src('index.html')));   // z306: z299 or later
 });
 
 // ------------------------------------------------------------------------------------------------ z246 ---
@@ -2083,7 +2083,7 @@ test('Z299 richer prediction tables - new families and horizons, independent out
   const thin = JSON.parse(JSON.stringify(tr));
   thin.families['credit.baa'].horizons['63'].walkForward = Object.assign({}, wf, { independent: 12, thin: true });
   assert.ok(W.html(thin, sc).includes('12 of them independent - <span style="color:var(--amber)">too few to lean on</span>'));
-  assert.ok(src('index.html').includes('whatnext.js?v=20260615z299'));
+  assert.ok(/whatnext\.js\?v=20260615z(299|3\d\d)"/.test(src('index.html')));   // z306: z299 or later
 });
 
 
@@ -2121,7 +2121,7 @@ test('Z300 a hand-logged call reaches analyst_calls with its firm (Bank of Ameri
   // the record as 'Log a call' saved it on 12-19 (analytics_kv call:SPY-2026-12-18-…): no firmId
   const hand = { id: 'SPY-2026-12-18-1797693406265', source: 'Bank of America', ticker: 'SPY', direction: 'bullish', date: '2026-12-18', note: 'Triggered buy for stocks', priceAtCall: 727.39 };
   const r = await A.pushToBackend([hand, { id: 'x', source: 'Me', ticker: '' }], deps);
-  assert.deepStrictEqual(plain(r), { sent: 1, why: null });
+  assert.deepStrictEqual(plain(r), { sent: 1, held: 0, why: null });   // z305: + held (index calls waiting for the backend)
   assert.strictEqual(db.analyst_calls[0].firm_id, 'bank-of-america');
   assert.strictEqual(db.analyst_calls[0].ticker, 'SPY');
   // the page now sends hand-logged calls and gives a new one its firm
@@ -2136,7 +2136,7 @@ test('Z300 add a firm (a desk too) or an analyst - insert-only, the reader knows
   let r = plain(await A.addName({ kind: 'firm', name: 'Wells Fargo Investment Institute', aliases: ['WFII', ' '] }, deps));
   assert.deepStrictEqual(r, { sent: true, why: null, firmId: 'wells-fargo-investment-institute' });
   assert.deepStrictEqual(plain(db.firms[0].aliases), ['WFII']);
-  assert.strictEqual(db.firms[0].added_by, 'app z300');
+  assert.strictEqual(db.firms[0].added_by, 'app ' + A.version);   // z305: the build that added it
   // a name already on the list is not added twice
   r = plain(await A.addName({ kind: 'firm', name: 'BofA' }, deps));
   assert.strictEqual(r.sent, false);
@@ -2164,6 +2164,153 @@ test('Z300 add a firm (a desk too) or an analyst - insert-only, the reader knows
 
 const only = process.argv[2];
 let ok = 0, fail = 0;
+// ------------------------------------------------------------------- z301-z305 (Claude Duet, 12-25) ---
+test('Z301 SR-86 Toyota: no CAPM value from negative free cash flow; the 52-week range from daily closes; an unknown range stays empty', async () => {
+  const { capmJustified } = load(['capmJustified'], { globals: { costOfEquity: () => ({ coe: 0.08 }) } });
+  const neg = capmJustified({ fcf: -1.2e12, sharesOutstanding: 1.3e10, terminalGrowth: 2 });
+  assert.strictEqual(neg.perShare, null);                       // was -$41.12 on the site (12-24 check)
+  assert.ok(/negative/.test(neg.why));
+  const pos = capmJustified({ fcf: 1.3e10, sharesOutstanding: 1e9, terminalGrowth: 2 });
+  near(pos.perShare, 13 * 1.02 / 0.06, 1e-9, 'a positive FCF keeps the perpetuity');
+  assert.strictEqual(pos.why, undefined);
+  // daily closes in yen; a close older than a year is left out; $ at 1/156
+  const rows = [];
+  const d0 = Date.UTC(2025, 11, 1);
+  for (let k = 0; k < 400; k++) {
+    const t = new Date(d0 + k * 864e5), wd = t.getUTCDay();
+    if (wd === 0 || wd === 6) continue;
+    rows.push({ d: t.toISOString().slice(0, 10), c: 3000 + (k % 50) * 10 });
+  }
+  rows.push({ d: '2025-12-10', c: 9000 });                       // outside the year to 12-25: ignored
+  rows.sort((a, b) => (a.d < b.d ? -1 : 1));
+  const { range52FromDaily, fill52wFromBook } = load(['range52FromDaily', 'fill52wFromBook'], { globals: { window: {} } });
+  const r = range52FromDaily(rows, 1 / 156, '2026-12-25');
+  near(r.high, 3490 / 156, 1e-9, 'high'); near(r.low, 3000 / 156, 1e-9, 'low');
+  assert.strictEqual(range52FromDaily(rows.slice(0, 3), 1, '2026-12-25'), null);
+  // the stock after _valuationToUsd: $21.94, rate 1/156; the price chart's history in yen fills the range
+  const toyota = { ticker: '7203.T', price: 21.94, _fxRate: 1 / 156, high52: null, low52: null };
+  const hist = rows.filter(x => x.d >= '2025-12-25').map(x => ({ date: x.d, close: x.c }));
+  assert.strictEqual(await fill52wFromBook(toyota, hist), true);
+  assert.ok(toyota.high52 > 21 && toyota.high52 < 23 && toyota.low52 > 19 && toyota.low52 < 20, `${toyota.low52}-${toyota.high52}`);
+  // a history that already arrived in dollars is taken as it stands; one nowhere near the price is not a range
+  const usd = { ticker: '7203.T', price: 21.94, _fxRate: 1 / 156 };
+  assert.strictEqual(await fill52wFromBook(usd, hist.map(x => ({ date: x.date, close: x.close / 156 }))), true);
+  near(usd.high52, 3490 / 156, 1e-9, 'dollar history');
+  assert.strictEqual(await fill52wFromBook({ ticker: 'X', price: 21.94, _fxRate: 1 }, hist.map(x => ({ date: x.date, close: x.close * 1000 }))), false);
+  // a reported range is never replaced
+  const rep = { ticker: 'AAPL', price: 250, high52: 260, low52: 170 };
+  assert.strictEqual(await fill52wFromBook(rep, hist), false);
+  assert.strictEqual(rep.high52, 260);
+  // the screen: an unknown 52-week figure is an empty box 'not known' and a dash on the card, never $0.00
+  const app = src('app.js');
+  assert.ok(app.includes(`const unknown52 = (key === 'high52' || key === 'low52') && !(v > 0);`) && app.includes(`placeholder="not known"`));
+  assert.ok(app.includes(`\${merged.high52 > 0 ? fmt$(merged.high52) : '—'}`) && app.includes(`\${merged.low52 > 0 ? fmt$(merged.low52) : '—'}`));
+  assert.ok(app.includes('fill52wFromBook(stock, h)') && app.includes('fill52wFromBook(stock).then'));
+  assert.ok(app.includes('${capm.why ? `<strong>No value:</strong> ${capm.why}<br>` : \'\'}'));
+});
+test('Z302 SR-89 the bet tag shows the planned days (never "nulld"); the footer names the first bet when it comes before the recorded start', () => {
+  const { betHorizonDaysTag, botFirstBetDate, botStartLabel } = load(['betHorizonDaysTag', 'botFirstBetDate', 'botStartLabel']);
+  // PLTR 12-24 in the BOT mirror: horizonType core, horizonDays null, horizonDaysPlanned 180
+  assert.strictEqual(betHorizonDaysTag({ horizonType: 'core', horizonDays: null, horizonDaysPlanned: '180' }), ' (180d)');
+  assert.strictEqual(betHorizonDaysTag({ horizonType: 'swing', horizonDays: '10' }), ' (10d)');
+  assert.strictEqual(betHorizonDaysTag({ horizonType: 'swing', horizonDays: null }), '');
+  assert.strictEqual(betHorizonDaysTag({ horizonType: 'core', horizonDays: 'abc' }), '');
+  assert.strictEqual(botFirstBetDate([{ entryDate: '2026-06-22T14:00:00Z' }, { entryDate: '2026-06-12' }, { entryDate: '' }]), '2026-06-12');
+  assert.strictEqual(botFirstBetDate([]), null);
+  const lab = botStartLabel({ startedAt: '2026-06-22T10:00:00Z', firstBetAt: '2026-06-12' });
+  assert.ok(lab.startsWith('2026-06-12, the first bet') && lab.includes('2026-06-22'), lab);
+  assert.strictEqual(botStartLabel({ startedAt: '2026-06-22', firstBetAt: '2026-06-25' }), '2026-06-22');
+  assert.strictEqual(botStartLabel({ startedAt: null, firstBetAt: null }), 'not yet started');
+  const app = src('app.js');
+  assert.ok(app.includes('b.horizonType + betHorizonDaysTag(b)') && !app.includes(`b.horizonType + ' (' + b.horizonDays + 'd)'`));
+  assert.ok(app.includes('from the day the bot started (${botStartLabel(perf)}).'));
+  assert.ok(app.includes('firstBetAt: botFirstBetDate(bot.bets)'));
+});
+test('Z303 SR-87 Enter on a complete ticker (7203.T) runs it; a partial one still takes the suggestion first', () => {
+  const { enterAcceptsSuggestion } = load(['enterAcceptsSuggestion'], { globals: { TERMINAL_FUNCTIONS: { GP: {}, DES: {} } } });
+  const book = [{ ticker: '7203.T' }, { ticker: 'TSLA' }, { ticker: 'TSM' }];
+  assert.strictEqual(enterAcceptsSuggestion('7203.T', '7203.T', book), false);   // the 12-24 check: nothing happened
+  assert.strictEqual(enterAcceptsSuggestion('7203.t', 'OTHER', book), false);    // an exact book ticker
+  assert.strictEqual(enterAcceptsSuggestion('GP', 'GP', []), false);             // an exact mnemonic
+  assert.strictEqual(enterAcceptsSuggestion('TS', 'TSLA', book), true);          // partial: fill in TSLA first
+  assert.strictEqual(enterAcceptsSuggestion('PL=F GP', 'GP', []), false);        // two words run as before
+  assert.ok(src('app.js').includes("enterAcceptsSuggestion(cmdInput.value, selKey, (state.stockbook && state.stockbook.rows) || [])"));
+});
+test('Z304 adding a thesis on the phone: + Add a thesis and Paste a call sit on the Theses tab, with or without theses', () => {
+  const { _addThesisBar } = load(['_addThesisBar'], { file: 'pages/probability.js' });
+  const bar = _addThesisBar();
+  assert.ok(bar.includes('data-addthesis="form">+ Add a thesis</button>') && bar.includes('data-addthesis="paste">Paste a call</button>'));
+  const page = src('pages/probability.js');
+  assert.ok(page.includes('grid.innerHTML = _subNav + _addThesisBar();'));                                        // no theses yet
+  assert.ok(page.includes('grid.innerHTML = _subNav + _addThesisBar() + summaryHtml + activeCardsHtml + archivedHtml;'));
+  assert.ok(page.includes("if (typeof openThesisModal === 'function') openThesisModal();") && page.includes("document.getElementById('prob-import-text')"));
+  assert.ok(page.includes('min-height:44px'));                                                                    // a thumb-sized target
+  assert.ok(src('index.html').includes('Tap <strong>+ Add a thesis</strong> just above'));
+});
+test('Z305 analyst calls keep horizon, desk, range and the symbol as written; before the migration the rest still goes and index calls wait', async () => {
+  const calls = [
+    { firmId: 'bank-of-america', source: 'Bank of America', ticker: '^GSPC', tickerAsWritten: 'SPY', target: 7500, targetLow: 7400, targetHigh: 7600,
+      horizon: '2027-12-31', desk: 'BofA Global Research', date: '2026-12-20', direction: 'bullish', action: null },
+    { firmId: 'bank-of-america', source: 'Bank of America', ticker: 'MU', target: 150, date: '2026-12-20', direction: 'bullish', action: 'raise' },
+  ];
+  // before z305 is applied: the backend refuses the new columns and the ^ symbol (HTTP 400), as PostgREST does
+  const A = analystSandbox();
+  const { db, deps } = fakeBackend();
+  const f0 = deps.fetch;
+  let refused = 0;
+  deps.fetch = async (url, opt) => {
+    if (/analyst_calls/.test(url) && opt && opt.method === 'POST') {
+      const rows = JSON.parse(opt.body);
+      if (rows.some(r => 'horizon' in r || /^\^/.test(r.ticker))) { refused++; return { ok: false, status: 400, json: async () => ({}) }; }
+    }
+    return f0(url, opt);
+  };
+  const r1 = await A.pushToBackend(calls, deps);
+  assert.strictEqual(r1.sent, 1); assert.strictEqual(r1.held, 1); assert.ok(/1 index call \(\^GSPC\) wait/.test(r1.why), r1.why);
+  assert.deepStrictEqual(db.analyst_calls.map(r => r.ticker), ['MU']);
+  assert.ok(!('horizon' in db.analyst_calls[0]));
+  const r2 = await A.pushToBackend(calls, deps);                 // the next Sync: straight to the plain send, no new refusal
+  assert.strictEqual(refused, 1); assert.strictEqual(r2.held, 1);
+  // after z305 is applied: everything goes, with the new fields
+  const B = analystSandbox();
+  const fb = fakeBackend();
+  const r3 = await B.pushToBackend(calls, fb.deps);
+  assert.deepStrictEqual(plain(r3), { sent: 2, held: 0, why: null });
+  const spx = fb.db.analyst_calls.find(r => r.ticker === '^GSPC');
+  assert.deepStrictEqual([spx.horizon, spx.desk, spx.target, spx.target_low, spx.target_high, spx.ticker_as_written],
+    ['2027-12-31', 'BofA Global Research', 7500, 7400, 7600, 'SPY']);
+  assert.strictEqual(B.version, 'z305');
+});
+// Claude Duet (main channel), 12-25 - Collin's 1236 ET pick "Sector predictions". Contract fixture written by TRAPP2-ANALYTICS
+// z306 transitions.py on the TRAPP2 book's daily closes (eleven sector ETFs + SPY, to 2026-12-24).
+test('Z306 sectors against the S&P 500 - one table: today against SPY, the odds a month on, whether that test beats the base rates', () => {
+  const vm = require('vm');
+  const sb = { window: {}, console, document: { readyState: 'complete', getElementById: () => null, addEventListener() {} } };
+  vm.createContext(sb);
+  vm.runInContext(src('whatnext.js'), sb);
+  const W = sb.window.WhatNext;
+  assert.strictEqual(W.version, 'z306');
+  const tr = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/transitions_z306_sample.json'), 'utf8'));
+  assert.strictEqual(Object.keys(tr.families).filter(n => n.startsWith('sector.')).length, 11);
+  const h = W.html(tr, null);
+  assert.ok(h.includes('Sectors against the S&amp;P 500') && h.includes('(to 2026-12-24)'));
+  assert.ok(!h.includes('Technology (XLK) vs the S&amp;P 500'), 'no eleven family cards');
+  // best relative month first: Communication Services +9.7 %, then Technology +3.6 %; Staples last at -5.9 %
+  const order = [...h.matchAll(/<td style="padding:3px 6px">([^<]+) <span style="color:var\(--ink-faint\)">(XL[A-Z]+)<\/span>/g)].map(m => m[2]);
+  assert.deepStrictEqual(order.slice(0, 2), ['XLC', 'XLK']);
+  assert.strictEqual(order[order.length - 1], 'XLP');
+  assert.ok(h.includes('<b style="color:var(--pos)">Leading</b> +9.7%') && h.includes('<b style="color:var(--neg)">Lagging</b> -5.9%'));
+  const k = tr.families['sector.XLK'].horizons['21'];
+  assert.ok(h.includes(`${Math.round(k.fromHere.dist.leading * 100)}% · ${Math.round(k.fromHere.dist.lagging * 100)}%`));
+  assert.ok(h.includes('<span style="color:var(--pos)">beats</span> the base rates') && h.includes('no better than the base rates'));
+  // the other families still draw as cards beside it; labels escaped
+  const evil = JSON.parse(JSON.stringify(tr));
+  evil.families['sector.XLK'].sector = '<img src=x onerror=alert(1)>';
+  assert.ok(!W.html(evil, null).includes('<img src=x'));
+  assert.strictEqual(W.sectorTable({}), '');
+  assert.ok(src('index.html').includes('whatnext.js?v=20260615z306'));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;

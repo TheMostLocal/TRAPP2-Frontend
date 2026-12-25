@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z300';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z305';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z300';   // pages/*.js: z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z305';   // pages/*.js: z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -5710,6 +5710,43 @@ function buildInputs(stock) {
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
+// z301 (Claude Duet, 12-25; SR-86): the 52-week high / low from daily closes [{ d: 'YYYY-MM-DD', c }] in the
+// listing's own currency, times `rate` (the listing -> USD rate _valuationToUsd used; 1 or none for a USD listing).
+// The last 365 days to `today`; needs 5 closes. Returns { high, low } or null.
+function range52FromDaily(rows, rate, today) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const k = (isFinite(rate) && rate > 0) ? rate : 1;
+  const end = today ? new Date(today + 'T12:00:00Z') : new Date();
+  const cut = new Date(end.getTime()); cut.setUTCFullYear(cut.getUTCFullYear() - 1);
+  const cutIso = cut.toISOString().slice(0, 10), endIso = end.toISOString().slice(0, 10);
+  const cs = rows.filter(r => r && r.d >= cutIso && r.d <= endIso && isFinite(r.c) && r.c > 0).map(r => r.c * k);
+  if (cs.length < 5) return null;
+  return { high: Math.max(...cs), low: Math.min(...cs) };
+}
+// `given`: daily rows already in hand (the price chart's history: { date, close | price }); else the books' daily
+// files. The books' master.csv carries no high52 / low52 for any row of TRAPP2, TRAPP2-2 or TRAPP2-3 (12-25 check),
+// and 7203.T has no book row or book history at all - its chart history comes from the price-history fetch.
+async function fill52wFromBook(stock, given) {
+  if (!stock || !stock.ticker || (stock.high52 > 0 && stock.low52 > 0)) return false;
+  let rows = null;
+  if (Array.isArray(given) && given.length) {
+    rows = given.map(r => ({ d: String((r && (r.d || r.date)) || '').slice(0, 10), c: +((r && (r.c != null ? r.c : r.close != null ? r.close : r.price))) }));
+  } else {
+    const fd = (typeof window !== 'undefined' && window.VChart && window.VChart.fetchDaily) || null;
+    if (typeof fd !== 'function') return false;
+    try { rows = await fd(stock.ticker); } catch (e) { return false; }
+  }
+  const rate = stock._currencyUnconverted ? 1 : stock._fxRate;
+  // the same sanity z258 uses: a range nowhere near today's price is a currency mix-up, not a range. A history that
+  // already arrived in dollars fails it at the listing's rate, so it is tried as it stands too.
+  const fits = x => x && !(stock.price > 0 && (x.high < stock.price / 5 || x.low > stock.price * 5));
+  let r = range52FromDaily(rows, rate);
+  if (!fits(r) && isFinite(rate) && rate > 0 && rate !== 1) r = range52FromDaily(rows, 1);
+  if (!fits(r)) return false;
+  stock.high52 = r.high; stock.low52 = r.low; stock._range52From = 'daily closes';
+  return true;
+}
+
 // ---------- INPUT RENDERER ----------
 const INPUT_GROUPS = [
   // [key, label, unit, tooltip]
@@ -5853,7 +5890,12 @@ function renderInputs() {
   wrap.innerHTML = INPUT_GROUPS.map(([key, label, unit, tip]) => {
     const v = state.inputs[key];
     let formatted;
-    if (typeof v !== 'number') {
+    // z301 (SR-86): no 52-week figure for the listing (7203.T has no daily history in any book and none reported) is
+    // 'not known' - the box stays empty with a note, never a 0 that reads as a price
+    const unknown52 = (key === 'high52' || key === 'low52') && !(v > 0);
+    if (unknown52) {
+      formatted = '';
+    } else if (typeof v !== 'number') {
       formatted = v;
     } else if (LARGE_INPUTS.has(key)) {
       formatted = formatHumanNumber(v);
@@ -5868,7 +5910,7 @@ function renderInputs() {
           <span data-tip="${tip}">${label}</span>
           <span class="unit">${unit}</span>
         </label>
-        <input type="text" data-key="${key}" value="${formatted}" />
+        <input type="text" data-key="${key}" value="${formatted}"${unknown52 ? ' placeholder="not known"' : ''} />
       </div>
     `;
   }).join('');
@@ -6115,8 +6157,13 @@ function relativeValue(i) {
 // ---------- Pure CAPM Justified Price (using Gordon dividend) ----------
 // A simpler check: what price is justified by the cost of equity alone?
 // V = D1 / (r - g) — using FCF/share as proxy when no dividend
+// z301 (Claude Duet, 12-25; SR-86, the 12-24 daily check: 7203.T 'CAPM value -$41.12'): the CAPM-justified value is a
+// growing perpetuity of free cash flow per share - with free cash flow at or below zero it has no meaning (Toyota's
+// consolidated FCF runs negative through its finance arm's receivables), so it shows no value and says why, as the DCF
+// already switches to its margin method. The blended fair value only ever took a positive CAPM value.
 function capmJustified(i) {
   const { coe } = costOfEquity(i);
+  if (!(i.fcf > 0) || !(i.sharesOutstanding > 0)) return { perShare: null, coe, why: i.fcf != null && isFinite(i.fcf) && i.fcf <= 0 ? 'free cash flow is negative - a cash-flow perpetuity does not apply' : 'no free cash flow figure' };
   const fcfPerShare = i.fcf / i.sharesOutstanding;
   const g = Math.min(i.terminalGrowth / 100, coe - 0.005);
   if (coe - g < 0.005) return { perShare: null, coe };
@@ -6962,6 +7009,7 @@ function renderResults() {
         <strong>Cost of Equity:</strong> ${fmtPct(coeData.coe)}<br>
         <strong>Risk-Free + β·ERP:</strong> ${fmtPct(coeData.rf)} + ${coeData.beta.toFixed(2)}·${fmtPct(coeData.erp + coeData.blendedCRP)}<br>
         <strong>Blended CRP:</strong> ${fmtPct(coeData.blendedCRP)}<br>
+        ${capm.why ? `<strong>No value:</strong> ${capm.why}<br>` : ''}
         <em style="color:var(--ink-faint)">Damodaran approach #2: country risk via beta.</em>
       `
     },
@@ -7957,6 +8005,13 @@ async function loadValuation(savedRecord = null) {
     renderSummary(stock);
     recalculate();
     if (_models) _models(true);
+    // z301 (Claude Duet, SR-86): no reported 52-week range (7203.T) - take it from the book's daily closes, the
+    // same history the TA chart draws, converted at the listing's rate; then refresh the card and the inputs
+    fill52wFromBook(stock).then(ok => {
+      if (!ok || state.stock !== stock) return;
+      if (state.inputs) { state.inputs.high52 = stock.high52; state.inputs.low52 = stock.low52; }
+      try { renderSummary(stock); } catch (e) {}
+    }).catch(() => {});
     document.getElementById('intro').style.display = 'none';
     document.getElementById('workspace').classList.add('visible');
     document.getElementById('save-btn').disabled = false;
@@ -7969,7 +8024,18 @@ async function loadValuation(savedRecord = null) {
     }
 
     // Async: load price history from sheet and render chart (z193: tracked - delivered = a chart with 2+ points)
-    _lt('history', loadPriceChart(stock.ticker).then(() => (state.priceChart && state.priceChart.history && state.priceChart.history.length > 1) || null))
+    _lt('history', loadPriceChart(stock.ticker).then(() => {
+      const h = state.priceChart && state.priceChart.history;
+      // z301 (SR-86): a listing with no reported 52-week range takes it from this history once it lands
+      if (h && h.length > 1 && state.stock === stock && !(stock.high52 > 0 && stock.low52 > 0)) {
+        fill52wFromBook(stock, h).then(ok => {
+          if (!ok || state.stock !== stock) return;
+          if (state.inputs) { state.inputs.high52 = stock.high52; state.inputs.low52 = stock.low52; }
+          try { renderSummary(stock); } catch (e) {}
+        }).catch(() => {});
+      }
+      return (h && h.length > 1) || null;
+    }))
       .catch(e => console.warn('Price chart skipped', e));
 
     // If user is on Financials sub-tab, fetch new financials too
@@ -14798,8 +14864,8 @@ async function fnDES(ticker) {
             <div><div class="l">P/E</div><div class="v">${merged.pe != null ? merged.pe.toFixed(2) : '—'}</div></div>
             <div><div class="l">EPS</div><div class="v">${merged.eps != null ? fmt$(merged.eps) : '—'}</div></div>
             <div><div class="l">Beta</div><div class="v">${merged.beta != null ? merged.beta.toFixed(2) : '—'}</div></div>
-            <div><div class="l">52W High</div><div class="v">${merged.high52 != null ? fmt$(merged.high52) : '—'}</div></div>
-            <div><div class="l">52W Low</div><div class="v">${merged.low52 != null ? fmt$(merged.low52) : '—'}</div></div>
+            <div><div class="l">52W High</div><div class="v">${merged.high52 > 0 ? fmt$(merged.high52) : '—'}</div></div>
+            <div><div class="l">52W Low</div><div class="v">${merged.low52 > 0 ? fmt$(merged.low52) : '—'}</div></div>
             <div><div class="l">Dividend Yield</div><div class="v">${(() => {
               // z257 (SR-78): the book's dividendYield is a DECIMAL once normalizeRowFields has run (0.0081 = 0.81 %); DES
               // read it as a percent number with a < 0.001 guard, so WMT's 0.0081 printed 0.01 % (KO's 0.0257 printed
@@ -18163,6 +18229,20 @@ function updateSuggestions(q) {
   });
 }
 
+// z303 (Claude Duet, 12-25; SR-87, the 12-24 daily check: "search '7203.T' did nothing"): Enter on one typed token
+// with the suggestion list open only copied the top suggestion into the box - for 7203.T that was 7203.T itself, so
+// the first Enter changed nothing on screen and the page never loaded. A token that is already complete (the
+// highlighted suggestion, an exact mnemonic, or an exact ticker in the book) now runs at once; a partial one
+// ("TS") still takes the suggestion first, as before.
+function enterAcceptsSuggestion(typed, selKey, rows) {
+  const toks = String(typed || '').trim().toUpperCase().split(/\s+/).filter(Boolean);
+  if (toks.length !== 1) return false;
+  const t = toks[0];
+  if (selKey && String(selKey).toUpperCase() === t) return false;
+  if (typeof TERMINAL_FUNCTIONS !== 'undefined' && TERMINAL_FUNCTIONS[t]) return false;
+  if ((rows || []).some(r => r && String(r.ticker || '').toUpperCase() === t)) return false;
+  return true;
+}
 function acceptSuggestion(idx) {
   const items = cmdSuggest.querySelectorAll('.cmd-suggest-item');
   const sel = items[idx];
@@ -18185,7 +18265,8 @@ cmdInput.addEventListener('keydown', e => {
       // If cursor is at end and there's a suggestion, accept it instead of executing
       // But if user has full command typed, just execute
       const items = cmdSuggest.querySelectorAll('.cmd-suggest-item');
-      if (items.length > 0 && cmdInput.value.trim().split(/\s+/).length === 1) {
+      const selKey = items[state.terminal.selectedSuggest] ? items[state.terminal.selectedSuggest].dataset.key : null;
+      if (items.length > 0 && enterAcceptsSuggestion(cmdInput.value, selKey, (state.stockbook && state.stockbook.rows) || [])) {
         // Single token, accept suggestion
         acceptSuggestion(state.terminal.selectedSuggest);
         return;
@@ -41982,6 +42063,30 @@ function botFlowsBetween(bot, fromMs, toMs) {
 }
 if (typeof window !== 'undefined') { window.botNetCapital = botNetCapital; window.botFlowsBetween = botFlowsBetween; }
 
+// z302 (Claude Duet, 12-25; SR-89): a bet's horizon tag. The pipeline's newer bets carry horizonDaysPlanned and no
+// horizonDays (PLTR 12-24: core, 180 planned) - the tag read 'core (nulld)'. Days only when a number is there.
+function betHorizonDaysTag(b) {
+  const pick = v => (v != null && v !== '' && isFinite(+v) && +v > 0) ? Math.round(+v) : null;
+  const d = pick(b && b.horizonDays) ?? pick(b && b.horizonDaysPlanned);
+  return d != null ? ` (${d}d)` : '';
+}
+// z302 (SR-89): the earliest bet's entry date (YYYY-MM-DD) or null
+function botFirstBetDate(bets) {
+  let first = null;
+  for (const b of (bets || [])) {
+    const d = String((b && b.entryDate) || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (!first || d < first)) first = d;
+  }
+  return first;
+}
+// z302 (SR-89): the footer's start date. The equity chart starts at the first bet (bets go back to June); the
+// recorded start date can be later (it reads Jun 22 on the site, Oct 16 in the BOT mirror) - say both when they differ.
+function botStartLabel(perf) {
+  const rec = String((perf && perf.startedAt) || '').slice(0, 10), first = perf && perf.firstBetAt;
+  if (!rec && !first) return 'not yet started';
+  if (first && (!rec || first < rec)) return `${first}, the first bet${rec ? ` · the start date on record reads ${rec}` : ''}`;
+  return rec;
+}
 function botPerformance(filterTicker = null) {
   const bot = botMarkToMarket();
   let bets = bot.bets;
@@ -42024,6 +42129,7 @@ function botPerformance(filterTicker = null) {
 
   return {
     startedAt: bot.startedAt,
+    firstBetAt: botFirstBetDate(bot.bets),   // z301-z302 (SR-89): the chart starts here when it is earlier
     bankroll: bot.bankroll,
     currentValue: +(capBase + totalPnl).toFixed(2),   // = bankroll + unrealized (NOT bankroll + realized + unrealized)
     // ALL-TIME % is measured against the ORIGINAL starting balance ($100k), not the
@@ -43652,7 +43758,7 @@ function renderBetsTab() {
             </div>
             <div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim)">${_m0(b.dollars ?? b.notional ?? 0)} · conf ${((b.confidence||0) * 100).toFixed(0)}% · entry ${b.entryPrice != null ? _p2(Number(b.entryPrice)) : '—'}</div>
             <div style="font-family:var(--mono);font-size:9px;color:var(--pos);margin-top:3px">cash after: ${b.cashAfter != null ? _m0(Number(b.cashAfter)) : '$—'}</div>
-            <div style="font-family:var(--mono);font-size:8px;color:var(--ink-faint);margin-top:2px">${b.horizonType ? b.horizonType + ' (' + b.horizonDays + 'd)' : ''}${b.tradeStyle ? ' · ' + b.tradeStyle : ''}${b.dalioEnv ? ' · ' + b.dalioEnv : ''}</div>
+            <div style="font-family:var(--mono);font-size:8px;color:var(--ink-faint);margin-top:2px">${b.horizonType ? b.horizonType + betHorizonDaysTag(b) : ''}${b.tradeStyle ? ' · ' + b.tradeStyle : ''}${b.dalioEnv ? ' · ' + b.dalioEnv : ''}</div>
             <div style="font-size:10px;color:var(--ink-faint);margin-top:6px;line-height:1.4">${(b.rationale || []).slice(0, 2).map(escapeHtml).join(' · ')} <span style="color:var(--amber)">· tap for receipt ›</span></div>
           </div>
         `).join('')}
@@ -43808,7 +43914,7 @@ function renderBetsTab() {
   const note = `
     <div class="company-card" style="border-left:3px solid var(--ink-faint)">
       <div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);line-height:1.7">
-        <strong style="color:var(--ink)">How this stays honest:</strong> every transaction is frozen at its entry price/date the moment it's placed and is <strong>never removed</strong> — wins and losses both count. The track record only accumulates <strong>forward</strong> from the day the bot started (${perf.startedAt || 'not yet started'}). This is a paper portfolio.
+        <strong style="color:var(--ink)">How this stays honest:</strong> every transaction is frozen at its entry price/date the moment it's placed and is <strong>never removed</strong> — wins and losses both count. The track record only accumulates <strong>forward</strong> from the day the bot started (${botStartLabel(perf)}). This is a paper portfolio.
       </div>
     </div>`;
 
