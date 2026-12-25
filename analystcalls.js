@@ -47,11 +47,15 @@
 //                   FOUND 12-25: analyst_calls held 0 rows - the one logged call (Bank of America, SPY, 12-18) came from
 //                   'Log a call', which saves no firmId, and the Sync button sends only calls that have one. firmFor()
 //                   now gives every call its firm (a known one, or a new firm made from the source's name).
+//  z305 (Claude Duet, 12-25 - Collin's 1236 ET pick 'Analyst calls database'): the backend keeps the parser's horizon,
+//                   desk, range (target_low / target_high) and the symbol as written, once TRAPP2-ANALYTICS
+//                   supabase/analyst_calls_z305.sql is applied (only on Collin's yes). Until then a send that the backend
+//                   refuses goes again without them, and index calls (^GSPC, refused by the z246 ticker check) wait here.
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.AnalystCalls) return;
-  const VER = 'z300';
+  const VER = 'z305';
 
   // tier: only for the firms on Collin's 12-21 list (his words, not checked facts); null = not on his list
   const T = { BB: 'bulge bracket', EB: 'elite boutique', GB: 'global bank', MM: 'middle market' };
@@ -574,18 +578,43 @@
       rating: c.rating || null, rating_prior: c.ratingPrior || null, target: c.target, target_prior: c.targetPrior, direction: c.direction,
       source: c.sourceAuthor || null, source_posted_at: c.postedAt || null, raw: c.raw || null, writeup: c.writeup || null,
       also: c.also || [], history: c.history || [], build: VER,
+      // z305 (Claude Duet, 12-25): the parser's horizon / desk / range / symbol-as-written, once the backend has the
+      // columns (TRAPP2-ANALYTICS supabase/analyst_calls_z305.sql - applied only on Collin's yes)
+      horizon: c.horizon || null, desk: c.desk || null,
+      target_low: c.targetLow == null ? null : c.targetLow, target_high: c.targetHigh == null ? null : c.targetHigh,
+      ticker_as_written: c.tickerAsWritten || null,
     }));
-    let sent = 0;
+    let sent = 0, held = 0;
     const post = async (table, body) => {
       const r = await fetchFn(`${url}/rest/v1/${table}?on_conflict=id`, { method: 'POST', headers, body: JSON.stringify(body) });
       if (!r.ok) throw new Error(`${table} HTTP ${r.status}`);
     };
+    // z305: before the migration the backend refuses the new columns (HTTP 400) and an index symbol (^GSPC: the z246
+    // ticker check) - and with either, the whole batch. Then the calls go again without the new columns, and the index
+    // calls wait on this device until the migration is applied (they are kept here and sent by the next Sync).
+    const plain = rs => rs.filter(r => !/^\^/.test(r.ticker)).map(r => { const o = Object.assign({}, r); for (const k of Z305_COLS) delete o[k]; return o; });
     try {
       if (firms.length) await post('firms', firms);
-      if (rows.length) { await post('analyst_calls', rows); sent = rows.length; }
-    } catch (e) { return { sent, why: e.message }; }
-    return { sent, why: null };
+      if (rows.length) {
+        if (_z305Cols === false) {
+          const p = plain(rows); held = rows.length - p.length;
+          if (p.length) await post('analyst_calls', p); sent = p.length;
+        } else {
+          try { await post('analyst_calls', rows); sent = rows.length; _z305Cols = true; }
+          catch (e) {
+            if (!/HTTP 400/.test(e.message)) throw e;
+            _z305Cols = false;
+            const p = plain(rows); held = rows.length - p.length;
+            if (p.length) await post('analyst_calls', p); sent = p.length;
+          }
+        }
+      }
+    } catch (e) { return { sent, held, why: e.message }; }
+    return { sent, held, why: held ? `${held} index call${held === 1 ? '' : 's'} (^GSPC) wait for the backend update (z305)` : null };
   }
+  // z305: the backend's columns are only known after the first send - null = not tried, true = there, false = not yet
+  const Z305_COLS = ['horizon', 'desk', 'target_low', 'target_high', 'ticker_as_written'];
+  let _z305Cols = null;
 
   window.AnalystCalls = { version: VER, FIRMS, parse, slugId, firmFor, addFirms, loadBackendFirms, namesLog, addName, horizonIn, lastWeekday, listTarget, indexTicker, callKey, dupKey, sameCall, toAppCall, firmByName, findFirms, weekdayDate, pushToBackend };
   // z300: firms added from the app (the backend's firms table) join the list once the page has loaded

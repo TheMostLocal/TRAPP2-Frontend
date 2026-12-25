@@ -491,6 +491,35 @@ function _callsSubNav() {
   </div>`;
 }
 
+// z304 (Claude Duet, 12-25; STATUS §1r entry 77's owner addition, Collin 12-23 2159 ET: "I need it to be easier for a
+// thesis to be added as well. It's a bit hard to find where to add it at least on mobile"): the way in sits on the
+// Theses tab itself - one wide button for the form, one for pasting a call - so on a phone it shows with the tab, not
+// only in the toolbar and the import box that scroll off above the Binary Thesis Odds heading.
+function _addThesisBar() {
+  return `<div class="add-thesis-bar">
+      <button type="button" class="btn" data-addthesis="form">+ Add a thesis</button>
+      <button type="button" class="btn btn-ghost" data-addthesis="paste">Paste a call</button>
+    </div>`;
+}
+function _ensureAddThesisCSS() {
+  if (typeof document === 'undefined' || document.getElementById('add-thesis-css')) return;
+  const st = document.createElement('style');
+  st.id = 'add-thesis-css';
+  st.textContent = '.add-thesis-bar{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}'
+    + '.add-thesis-bar .btn{flex:1 1 140px;min-height:44px;font-size:13px}';
+  (document.head || document.documentElement).appendChild(st);
+}
+function _wireAddThesis(root) {
+  if (!root) return;
+  root.querySelectorAll('[data-addthesis]').forEach(b => b.addEventListener('click', () => {
+    if (b.getAttribute('data-addthesis') === 'form') {
+      if (typeof openThesisModal === 'function') openThesisModal();
+      return;
+    }
+    const box = document.getElementById('prob-import-text');
+    if (box) { try { box.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { box.scrollIntoView(); } box.focus(); }
+  }));
+}
 function _winTabs(attr) {
   const w = PROB_VIEW.win;
   return `<div class="calls-sub" style="margin-bottom:10px">${[['month', '1M'], ['quarter', '3M'], ['year', '1Y'], ['all', 'ALL']]
@@ -797,8 +826,10 @@ async function renderProbabilityTab() {
   const _wireSub = () => grid.querySelectorAll('[data-probview]').forEach(b => b.addEventListener('click', () => { PROB_VIEW.view = b.getAttribute('data-probview'); renderProbabilityTab(); }));
   if (allTheses.length === 0) {
     if (typeof _ensureCallsCSS === 'function') _ensureCallsCSS();
-    grid.innerHTML = _subNav;
+    _ensureAddThesisCSS();
+    grid.innerHTML = _subNav + _addThesisBar();
     _wireSub();
+    _wireAddThesis(grid);
     empty.style.display = 'block';
     return;
   }
@@ -933,7 +964,9 @@ async function renderProbabilityTab() {
     ? renderArchivedThesesSection(archivedTheses)
     : '';
 
-  grid.innerHTML = _subNav + summaryHtml + activeCardsHtml + archivedHtml;
+  _ensureAddThesisCSS();
+  grid.innerHTML = _subNav + _addThesisBar() + summaryHtml + activeCardsHtml + archivedHtml;
+  _wireAddThesis(grid);
   _wireSub();
 
   // Wire up interactions
