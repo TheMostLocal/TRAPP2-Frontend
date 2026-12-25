@@ -1876,18 +1876,18 @@ test('z291 the Trading Floor on the Bets strip: the nine with their books, the f
 // Claude Duet (main channel), 12-25 - TRAPP2-FIRM STATUS §1r entry 82. His 12-23 2153 ET list (Posted on 12-24, ticker box
 // SPY) read '0 call(s)': no line has '$', 'PT' or a verb, so z246 saw each firm as a passing mention.
 const SPX_LIST = () => fs.readFileSync(path.join(ROOT, 'tests/fixtures/analyst_targets_spx_2027.txt'), 'utf8');
-test('Z297 a list of index targets - one call per line on ^GSPC, by 2027-12-31; header skipped; range and desks wait on his rules', () => {
+test('Z297 a list of index targets - one call per line on ^GSPC, by 2027-12-31; header skipped; a range on its midpoint, a bank's desks as two calls', () => {
   const A = analystSandbox();
-  const r = plain(A.parse(SPX_LIST(), { postedAt: '2026-12-24', ticker: 'SPY' }));
-  // as built until Collin picks the two rules: 14 calls - the range has no target, the two desk pairs fold (z246)
+  // with both rules off (z246's behaviour): 14 calls - the range has no target, the two desk pairs fold
+  const r = plain(A.parse(SPX_LIST(), { postedAt: '2026-12-24', ticker: 'SPY', rangeRule: 'none', desksApart: false }));
   assert.strictEqual(r.calls.length, 14);
   assert.ok(r.calls.every(c => c.ticker === '^GSPC' && c.tickerAsWritten === 'SPY' && c.horizon === '2027-12-31' && c.action === 'target' && c.date === '2026-12-24'));
   const by = Object.fromEntries(r.calls.map(c => [c.firm, c.target]));
   assert.deepStrictEqual([by['Deutsche Bank'], by['Goldman Sachs'], by['Oppenheimer'], by['Societe Generale'], by['Seaport Research Partners'], by['Citi'], by['Jefferies'], by['Bank of America'], by['J.P. Morgan']],
     [9000, 8700, 8550, 8500, 8400, 8300, 8200, 7800, 7700]);
   assert.ok(r.warnings.some(w => /Wells Fargo Investment Institute: a range \(8200-8400\)/.test(w)));
-  // with both rules on (midpoint, desks apart): his 16 calls
-  const r2 = plain(A.parse(SPX_LIST(), { postedAt: '2026-12-24', ticker: 'SPY', rangeRule: 'midpoint', desksApart: true }));
+  // the default since Collin's 12-25 1212 ET 'Both yes' (midpoint, desks apart): his 16 calls
+  const r2 = plain(A.parse(SPX_LIST(), { postedAt: '2026-12-24', ticker: 'SPY' }));
   assert.strictEqual(r2.calls.length, 16);
   const wfi = r2.calls.find(c => c.desk === 'Wells Fargo Investment Institute');
   assert.deepStrictEqual([wfi.target, wfi.targetLow, wfi.targetHigh, wfi.targetFrom], [8300, 8200, 8400, 'range midpoint']);
