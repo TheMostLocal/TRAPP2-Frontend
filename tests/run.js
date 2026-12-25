@@ -1876,7 +1876,7 @@ test('z291 the Trading Floor on the Bets strip: the nine with their books, the f
 // Claude Duet (main channel), 12-25 - TRAPP2-FIRM STATUS §1r entry 82. His 12-23 2153 ET list (Posted on 12-24, ticker box
 // SPY) read '0 call(s)': no line has '$', 'PT' or a verb, so z246 saw each firm as a passing mention.
 const SPX_LIST = () => fs.readFileSync(path.join(ROOT, 'tests/fixtures/analyst_targets_spx_2027.txt'), 'utf8');
-test('Z297 a list of index targets - one call per line on ^GSPC, by 2027-12-31; header skipped; a range on its midpoint, a bank's desks as two calls', () => {
+test('Z297 a list of index targets - one call per line on ^GSPC, by 2027-12-31; header skipped; a range on its midpoint, two desks of one bank as two calls', () => {
   const A = analystSandbox();
   // with both rules off (z246's behaviour): 14 calls - the range has no target, the two desk pairs fold
   const r = plain(A.parse(SPX_LIST(), { postedAt: '2026-12-24', ticker: 'SPY', rangeRule: 'none', desksApart: false }));
