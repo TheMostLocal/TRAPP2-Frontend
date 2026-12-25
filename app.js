@@ -39787,6 +39787,7 @@ function showBotReceipt(betId) {
         ${c('Why it acted', rationale)}
         ${c('What it learned', learned)}
         ${c('What it could have done better', r.couldHaveDoneBetter ? `<div style="font-size:11px;color:var(--ink-dim);line-height:1.6;font-style:italic">${escapeHtml(r.couldHaveDoneBetter)}</div>` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">Recorded at close.</div>')}
+        <div id="bot-receipt-decision"><div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);border-top:1px solid var(--rule);padding-top:10px">Decision log · reading the desk's record…</div></div>
         ${(r.decisionPath || []).length ? `<details style="margin-top:8px"><summary style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);cursor:pointer">Full decision path (${r.decisionPath.length} steps)</summary><div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);line-height:1.7;margin-top:6px;max-height:200px;overflow-y:auto">${r.decisionPath.map(s => escapeHtml(s)).join('<br>')}</div></details>` : ''}
       </div>
     </div>`;
@@ -39794,8 +39795,71 @@ function showBotReceipt(betId) {
   const close = () => host.remove();
   host.addEventListener('click', (e) => { if (e.target === host) close(); });
   document.getElementById('bot-receipt-close')?.addEventListener('click', close);
+  // z295: the decision log (build #10, §1o chip 4) - the trade's record in TRAPP2-BOT data/floor/decisions.json, read when
+  // the receipt opens (botmirror.js keeps it 5 minutes)
+  const decEl = host.querySelector('#bot-receipt-decision');
+  try {
+    const BM = (typeof window !== 'undefined') ? window.BotMirror : null;
+    if (BM && typeof BM.decision === 'function') {
+      BM.decision(bet.id).then(rec => { if (decEl) decEl.innerHTML = botDecisionHtml(rec); }).catch(() => { if (decEl) decEl.innerHTML = botDecisionHtml(null); });
+    } else if (decEl) decEl.innerHTML = '';
+  } catch (e) { if (decEl) decEl.innerHTML = ''; }
 }
 if (typeof window !== 'undefined') window.showBotReceipt = showBotReceipt;
+
+// z295: THE DECISION LOG on the trade receipt (build #10, §1o chip 4) - the record TRAPP2-BOT keeps for every trade
+// (data/floor/decisions.json), as the bot first wrote it: the desk, the thesis (opinion), the evidence (model estimates
+// and the side each leaned), what it had beside the signals (each labelled fact / sourced / model estimate - §1o's
+// rule), conviction (confidence in the call, not a probability), the sizing, the exit plan and what it knew when; once
+// closed, its review against SPY and its sector's ETF over the same days. Values as the bot wrote them (USD).
+function botDecisionHtml(rec) {
+  const esc = s => (typeof escapeHtml === 'function' ? escapeHtml(String(s == null ? '' : s)) : String(s == null ? '' : s));
+  const sec = (label, body) => body ? `<div style="margin-bottom:14px"><div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:5px">${label}</div>${body}</div>` : '';
+  const pill = (txt, col) => `<span style="display:inline-block;font-family:var(--mono);font-size:10px;padding:2px 8px;border-radius:10px;background:${col};color:#000;font-weight:700;margin:2px 4px 2px 0">${txt}</span>`;
+  const mono = 'font-family:var(--mono);font-size:11px;color:var(--ink-dim);line-height:1.6';
+  const num = (v, d) => (v == null || v === '' || !isFinite(+v) ? '—' : (+v).toLocaleString('en-US', { maximumFractionDigits: d }));
+  const pct = (v, d = 2) => (v == null || !isFinite(+v) ? '—' : `${+v >= 0 ? '+' : '−'}${Math.abs(+v).toFixed(d)} %`);
+  const pts = v => (v == null || !isFinite(+v) ? '—' : `${+v >= 0 ? '+' : '−'}${Math.abs(+v).toFixed(2)} pts`);
+  const when = s => (s ? esc(String(s).replace('T', ' ').replace(/(\+00:00|Z)$/, ' UTC').replace(/:\d\d(\.\d+)? UTC$/, ' UTC')) : '');
+  const KIND = { 'fact': '#9fd39f', 'sourced': '#7faaca', 'model estimate': '#d6b36a', 'opinion': '#c49ad6' };
+  const tag = k => `<span style="display:inline-block;font-family:var(--mono);font-size:9px;padding:0 6px;border-radius:8px;background:${KIND[k] || 'var(--rule)'};color:#000;margin-left:5px">${esc(k)}</span>`;
+  const wrap = body => `<div style="border-top:1px solid var(--rule);padding-top:12px">${body}</div>`;
+  if (!rec || typeof rec !== 'object') return wrap(sec('Decision log', `<div style="${mono};color:var(--ink-faint)">No record for this trade yet - the bot writes one with its journal (TRAPP2-BOT data/floor/decisions.json).</div>`));
+  const head = `<div style="${mono}">${pill(esc(rec.desk || 'VAL'), '#e0b25c')}recorded ${when(rec.recordedAt)} · ${rec.atEntry ? 'at the entry' : 'later, from the trade\'s entry fields'}</div>`;
+  const th = rec.thesis || {};
+  const thesis = th.text ? `<div style="font-size:11px;color:var(--ink);line-height:1.6">${esc(th.text)}${tag('opinion')}</div>${(Array.isArray(th.more) ? th.more : []).map(x => `<div style="${mono}">${esc(x)}</div>`).join('')}` : '';
+  const ev = (Array.isArray(rec.evidence) ? rec.evidence : []).slice(0, 12)
+    .map(e => pill(`${esc(e.signal)} ${+e.value > 0 ? '+' : ''}${isFinite(+e.value) ? (+e.value).toFixed(2) : '?'}`, e.leaned === 'its way' ? 'var(--pos)' : 'var(--neg)')).join('');
+  const evid = ev ? `<div>${ev}</div><div style="${mono};color:var(--ink-faint)">green leaned the trade's way, red against${tag('model estimate')}</div>` : '';
+  const ctx = (Array.isArray(rec.context) ? rec.context : []).map(x => `<div style="${mono}">${esc(x.what)}: <strong style="color:var(--ink)">${esc(x.value)}</strong>${tag(x.kind)}${x.asOf ? ` <span style="color:var(--ink-faint)">as of ${when(x.asOf)}</span>` : ''}</div>`).join('');
+  const cv = rec.conviction || {};
+  const conv = `<div style="${mono}">score <strong style="color:var(--ink)">${num(cv.score, 3)}</strong> · confidence <strong style="color:var(--ink)">${num(cv.confidence, 3)}</strong>${cv.longTermLean != null ? ` · long-term lean ${num(cv.longTermLean, 2)}` : ''}<div style="color:var(--ink-faint)">${esc(cv.note || 'confidence in the call - not a probability of winning')}</div></div>`;
+  const sz = rec.sizing || {};
+  const sizing = `<div style="${mono}">$${num(sz.notional, 2)}${sz.allocationPct != null ? ` · ${num(sz.allocationPct, 2)} % of the bankroll` : ''}${sz.riskPct != null ? ` · risk ${num(sz.riskPct, 3)} %` : ''}${sz.stopDistPct != null ? ` · stop ${num(sz.stopDistPct, 1)} % away` : ''}${sz.sizedBy ? `<div style="color:var(--ink-faint)">sized by: ${esc(sz.sizedBy)}</div>` : ''}</div>`;
+  const ex = rec.exit || {};
+  const exit = `<div style="${mono}">entry ${num(ex.entryPrice, 4)} · stop ${num(ex.stop, 4)} · target ${num(ex.target, 4)}${ex.minHoldDays != null ? ` · min hold ${esc(ex.minHoldDays)} sessions` : ''}${ex.plannedExitBy ? ` · planned exit by ${esc(ex.plannedExitBy)}` : ''}${ex.horizon ? ` · ${esc(ex.horizon)} horizon` : ''}${ex.asStood ? `<div style="color:var(--ink-faint)">stop and target as they stood when this record was first written - a review may have moved the stop since the entry</div>` : ''}<div style="color:var(--ink-faint)">the bot's exit rules (§1d, locked) review it every pass</div></div>`;
+  const kn = rec.knew || {};
+  const KN = [['decided', 'decided'], ['quote', 'its quote'], ['session', 'session'], ['credit', 'credit as of'], ['management', 'management score as of'], ['web', 'Business Web as of']];
+  const knew = KN.filter(([k]) => kn[k]).map(([k, lab]) => `${lab} ${k === 'session' ? esc(kn[k]) : when(kn[k])}`).join(' · ');
+  const rv = rec.review;
+  let review = '';
+  if (rv && typeof rv === 'object') {
+    const col = rv.won ? 'var(--pos)' : 'var(--neg)';
+    const stock = rv.stockPct != null
+      ? `the stock ${pct(rv.stockPct)} its way${rv.stockFrom === 'booked return' ? ' (its booked return - no exit price kept)' : ''}${rec.instrument === 'option' && rv.tradePct != null ? ` (the option ${pct(rv.tradePct, 1)})` : ''}`
+      : 'no stock move on file';
+    review = `<div style="${mono}"><div>${stock} · SPY ${pct(rv.marketPct)}${rv.sectorEtf ? ` · ${esc(rv.sectorEtf)} ${pct(rv.sectorPct)}` : ''} over ${esc(rv.holdDays)} days</div>`
+      + `<div><strong style="color:${col}">${pts(rv.vsMarketPts)} vs SPY</strong>${rv.vsSectorPts != null ? ` · ${pts(rv.vsSectorPts)} vs ${esc(rv.sectorEtf)}` : ''} - ${esc(rv.read)}</div>`
+      + (rv.lesson && Array.isArray(rv.lesson.validated) && rv.lesson.validated.length ? `<div>validated: ${rv.lesson.validated.map(esc).join(', ')}</div>` : '')
+      + (rv.lesson && Array.isArray(rv.lesson.misled) && rv.lesson.misled.length ? `<div>misled by: ${rv.lesson.misled.map(esc).join(', ')}</div>` : '')
+      + `<div style="color:var(--ink-faint)">one trade can't separate skill from luck - the desk's run of reviews can${tag('fact')}</div></div>`;
+  } else if (rec.status === 'closed') {
+    review = `<div style="${mono};color:var(--ink-faint)">closed - the review is added at the bot's next pass, with SPY's closes for those days</div>`;
+  }
+  return wrap(sec('Decision log · the desk\'s record', head) + sec('Thesis', thesis) + sec('Evidence at entry', evid)
+    + sec('What it had beside the signals', ctx) + sec('Conviction', conv) + sec('Sizing', sizing) + sec('Exit plan', exit)
+    + sec('What it knew, when', knew ? `<div style="${mono}">${knew}</div>` : '') + sec('Against the market', review));
+}
 
 const BOT_STARTING_BANKROLL = 100000;
 const BETS_STATE = { perfWindow: 'all', perfGran: null, selectedPosition: null };   // perfGran: 'daily'|'weekly'|'monthly'|null(auto)   // equity-curve window + selected open position (ticker|direction|instrument key)
