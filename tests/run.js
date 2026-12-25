@@ -354,7 +354,7 @@ test('Z245 What comes next - the card reads the pipeline\'s own files (contract 
   vm.createContext(sb);
   vm.runInContext(src('whatnext.js'), sb);
   const W = sb.window.WhatNext;
-  assert.ok(W && typeof W.html === 'function' && W.version === 'z245');
+  assert.ok(W && typeof W.html === 'function' && W.version === 'z299');
   const tr = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/transitions_sample.json'), 'utf8'));
   const sc = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/scorecard_sample.json'), 'utf8'));
   const h = W.html(tr, sc);
@@ -375,7 +375,7 @@ test('Z245 What comes next - the card reads the pipeline\'s own files (contract 
   evil.families.regime.label = '<img src=x onerror=alert(1)>';
   assert.ok(!W.html(evil, sc).includes('<img src=x'), 'labels escaped');
   assert.ok(W.html(null, null).includes('Waiting for TRAPP2-ANALYTICS'), 'no file yet: says what it waits for');
-  assert.ok(src('index.html').includes('whatnext.js?v=20260615z245'));
+  assert.ok(src('index.html').includes('whatnext.js?v=20260615z299'));
 });
 
 // ------------------------------------------------------------------------------------------------ z246 ---
@@ -1992,6 +1992,35 @@ test('Z298 SR-88 the Food & Agriculture chain names Ingredion by its own ticker 
   const a = src('app.js');
   assert.ok(a.includes("{ ticker: 'INGR', role: 'Ingredion — starches/sweeteners'"));
   assert.ok(!/ticker: 'IPAR', role: 'Ingredion/.test(a));
+});
+
+
+// ------------------------------------------------------------------------------------------------ z299 ---
+// Claude Duet (main channel), 12-25 - STATUS §1r entry 81. Contract fixtures written by TRAPP2-ANALYTICS z299 transitions.py
+// on its own FRED copies (Baa - 10y, 10y - 3m, the 10-year), run once at 2026-09-30 and again at 12-24.
+test('Z299 richer prediction tables - new families and horizons, independent outcomes, the record by horizon', () => {
+  const vm = require('vm');
+  const sb = { window: {}, console, document: { readyState: 'complete', getElementById: () => null, addEventListener() {} } };
+  vm.createContext(sb);
+  vm.runInContext(src('whatnext.js'), sb);
+  const W = sb.window.WhatNext;
+  const tr = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/transitions_z299_sample.json'), 'utf8'));
+  const sc = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/scorecard_z299_sample.json'), 'utf8'));
+  assert.deepStrictEqual(Object.keys(tr.families).sort(), ['credit.baa', 'rates.10y', 'rates.curve']);
+  const h = W.html(tr, sc);
+  for (const label of ["Baa corporate spread band", 'Yield curve band', '10-year yield, its move']) assert.ok(h.includes(label), label);
+  assert.ok(h.includes('From here · 21 sessions on') && h.includes('From here · 63 sessions on'), 'a month and a quarter');
+  // a 63-session test counts every 63rd window as independent
+  const wf = tr.families['credit.baa'].horizons['63'].walkForward;
+  assert.ok(h.includes(`${wf.independent} of them independent`));
+  // the record by horizon, with the hit rate's 95 % interval, and the month-by-month line
+  assert.ok(/1-step: 2 made · 1 resolved · hit 100% \(95 %: 21%-100%\)/.test(h), 'by horizon with its interval');
+  assert.ok(h.includes('hit rate by month resolved: 2026-12'), 'the history line');
+  // a thin test says so
+  const thin = JSON.parse(JSON.stringify(tr));
+  thin.families['credit.baa'].horizons['63'].walkForward = Object.assign({}, wf, { independent: 12, thin: true });
+  assert.ok(W.html(thin, sc).includes('12 of them independent - <span style="color:var(--amber)">too few to lean on</span>'));
+  assert.ok(src('index.html').includes('whatnext.js?v=20260615z299'));
 });
 
 const only = process.argv[2];
