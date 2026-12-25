@@ -2091,14 +2091,14 @@ test('Z299 richer prediction tables - new families and horizons, independent out
 // Claude Duet (main channel), 12-25 - STATUS §1r entry 82's addition (Collin 12-23 2157 ET: "add names and keep a log").
 function fakeBackend() {
   const db = { firms: [], analysts: [], analyst_firm_tenure: [], analyst_calls: [] };
-  let nextId = 1;
+  let nextId = 1, tick = 0;   // tick: every insert one second after the last - Date.now() could give two rows the same time
   const fetch = async (url, opt) => {
     const u = new URL(url), table = u.pathname.split('/').pop();
     if (opt && opt.method === 'POST') {
       const rows = JSON.parse(opt.body);
       const out = [];
       for (const r0 of rows) {
-        const r = Object.assign({ added_at: new Date(Date.now() + nextId * 1000).toISOString() }, r0);
+        const r = Object.assign({ added_at: new Date(Date.UTC(2026, 11, 25, 12) + (++tick) * 1000).toISOString() }, r0);
         if (table === 'analysts' || table === 'analyst_firm_tenure') r.id = nextId++;
         if (r.id != null && db[table].some(x => x.id === r.id)) continue;   // ignore-duplicates, insert-only
         db[table].push(r); out.push(r);
