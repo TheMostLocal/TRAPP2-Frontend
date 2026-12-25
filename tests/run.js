@@ -354,7 +354,7 @@ test('Z245 What comes next - the card reads the pipeline\'s own files (contract 
   vm.createContext(sb);
   vm.runInContext(src('whatnext.js'), sb);
   const W = sb.window.WhatNext;
-  assert.ok(W && typeof W.html === 'function' && W.version === 'z299');
+  assert.ok(W && typeof W.html === 'function' && W.version >= 'z299');   // z306 (Claude Duet): this build or a later one
   const tr = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/transitions_sample.json'), 'utf8'));
   const sc = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/scorecard_sample.json'), 'utf8'));
   const h = W.html(tr, sc);
@@ -375,7 +375,7 @@ test('Z245 What comes next - the card reads the pipeline\'s own files (contract 
   evil.families.regime.label = '<img src=x onerror=alert(1)>';
   assert.ok(!W.html(evil, sc).includes('<img src=x'), 'labels escaped');
   assert.ok(W.html(null, null).includes('Waiting for TRAPP2-ANALYTICS'), 'no file yet: says what it waits for');
-  assert.ok(src('index.html').includes('whatnext.js?v=20260615z299'));
+  assert.ok(/whatnext\.js\?v=20260615z(299|3\d\d)"/.test(src('index.html')));   // z306: z299 or later
 });
 
 // ------------------------------------------------------------------------------------------------ z246 ---
@@ -2083,7 +2083,7 @@ test('Z299 richer prediction tables - new families and horizons, independent out
   const thin = JSON.parse(JSON.stringify(tr));
   thin.families['credit.baa'].horizons['63'].walkForward = Object.assign({}, wf, { independent: 12, thin: true });
   assert.ok(W.html(thin, sc).includes('12 of them independent - <span style="color:var(--amber)">too few to lean on</span>'));
-  assert.ok(src('index.html').includes('whatnext.js?v=20260615z299'));
+  assert.ok(/whatnext\.js\?v=20260615z(299|3\d\d)"/.test(src('index.html')));   // z306: z299 or later
 });
 
 
@@ -2281,6 +2281,36 @@ test('Z305 analyst calls keep horizon, desk, range and the symbol as written; be
     ['2027-12-31', 'BofA Global Research', 7500, 7400, 7600, 'SPY']);
   assert.strictEqual(B.version, 'z305');
 });
+// Claude Duet (main channel), 12-25 - Collin's 1236 ET pick "Sector predictions". Contract fixture written by TRAPP2-ANALYTICS
+// z306 transitions.py on the TRAPP2 book's daily closes (eleven sector ETFs + SPY, to 2026-12-24).
+test('Z306 sectors against the S&P 500 - one table: today against SPY, the odds a month on, whether that test beats the base rates', () => {
+  const vm = require('vm');
+  const sb = { window: {}, console, document: { readyState: 'complete', getElementById: () => null, addEventListener() {} } };
+  vm.createContext(sb);
+  vm.runInContext(src('whatnext.js'), sb);
+  const W = sb.window.WhatNext;
+  assert.strictEqual(W.version, 'z306');
+  const tr = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/transitions_z306_sample.json'), 'utf8'));
+  assert.strictEqual(Object.keys(tr.families).filter(n => n.startsWith('sector.')).length, 11);
+  const h = W.html(tr, null);
+  assert.ok(h.includes('Sectors against the S&amp;P 500') && h.includes('(to 2026-12-24)'));
+  assert.ok(!h.includes('Technology (XLK) vs the S&amp;P 500'), 'no eleven family cards');
+  // best relative month first: Communication Services +9.7 %, then Technology +3.6 %; Staples last at -5.9 %
+  const order = [...h.matchAll(/<td style="padding:3px 6px">([^<]+) <span style="color:var\(--ink-faint\)">(XL[A-Z]+)<\/span>/g)].map(m => m[2]);
+  assert.deepStrictEqual(order.slice(0, 2), ['XLC', 'XLK']);
+  assert.strictEqual(order[order.length - 1], 'XLP');
+  assert.ok(h.includes('<b style="color:var(--pos)">Leading</b> +9.7%') && h.includes('<b style="color:var(--neg)">Lagging</b> -5.9%'));
+  const k = tr.families['sector.XLK'].horizons['21'];
+  assert.ok(h.includes(`${Math.round(k.fromHere.dist.leading * 100)}% · ${Math.round(k.fromHere.dist.lagging * 100)}%`));
+  assert.ok(h.includes('<span style="color:var(--pos)">beats</span> the base rates') && h.includes('no better than the base rates'));
+  // the other families still draw as cards beside it; labels escaped
+  const evil = JSON.parse(JSON.stringify(tr));
+  evil.families['sector.XLK'].sector = '<img src=x onerror=alert(1)>';
+  assert.ok(!W.html(evil, null).includes('<img src=x'));
+  assert.strictEqual(W.sectorTable({}), '');
+  assert.ok(src('index.html').includes('whatnext.js?v=20260615z306'));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;

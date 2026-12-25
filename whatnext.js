@@ -17,11 +17,14 @@
 //  month, a quarter) and families (Baa spread, the yield curve, the 10-year's move) show by themselves; each walk-forward
 //  line says how many of its outcomes are independent and warns when that is thin; the record splits each subject by
 //  horizon with a 95 % interval on the hit rate, and a month-by-month hit-rate line.
+//  z306 (Claude Duet, main channel, 12-25 - Collin's 1236 ET pick "Sector predictions"): the eleven sector families
+//  (sector.XLK ... - each sector against SPY over 21 sessions) show as one table, not eleven cards: how each did against
+//  the S&P 500, the odds it leads or lags a month on, and whether that month-on test beats the base rates.
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.WhatNext) return;
-  const VER = 'z299';
+  const VER = 'z306';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pct = (v, d = 0) => (v == null || !isFinite(v) ? '—' : (v * 100).toFixed(d) + '%');
@@ -31,6 +34,7 @@
     1: 'Quad 1 · growth↑ inflation↓', 2: 'Quad 2 · growth↑ inflation↑', 3: 'Quad 3 · growth↓ inflation↑', 4: 'Quad 4 · growth↓ inflation↓',
     inverted: 'Inverted (10y below 3m)', flat: 'Flat (0-1 pt)', steep: 'Steep (2.5 pt+)', falling: 'Falling (-0.25 pt+ in 21 sessions)',
     steady: 'Steady', rising: 'Rising (+0.25 pt+ in 21 sessions)',
+    lagging: 'Lagging', inline: 'In line', leading: 'Leading',
   };
   const nm = s => NAMES[s] || String(s);
   const short = s => (/^[1-4]$/.test(String(s)) ? 'Q' + s : nm(s));
@@ -121,16 +125,45 @@
     }).join('');
   }
 
+  // z306: the sectors against the S&P 500, one row each, best relative month first
+  function sectorTable(fams) {
+    const keys = Object.keys(fams).filter(n => /^sector\./.test(n));
+    if (!keys.length) return '';
+    const rows = keys.map(n => fams[n]).sort((a, b) => (+b.relative21 || 0) - (+a.relative21 || 0));
+    const col = st => (st === 'leading' ? 'var(--pos)' : st === 'lagging' ? 'var(--neg)' : 'var(--ink-dim)');
+    const sgn = v => (v == null || !isFinite(v) ? '—' : (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + '%');
+    const body = rows.map(f => {
+      const cur = f.current || {}, h = (f.horizons || {})['21'] || {}, fh = h.fromHere || {}, d = fh.dist || {}, wf = h.walkForward || {};
+      const test = wf.beatsBaseRates == null ? '—'
+        : (wf.beatsBaseRates ? '<span style="color:var(--pos)">beats</span>' : 'no better than') + ` the base rates · ${esc(wf.independent)} independent`
+          + (wf.thin ? ' <span style="color:var(--amber)">(thin)</span>' : '');
+      return `<tr>
+          <td style="padding:3px 6px">${esc(f.sector || f.ticker || '')} <span style="color:var(--ink-faint)">${esc(f.ticker || '')}</span></td>
+          <td style="padding:3px 6px;font-variant-numeric:tabular-nums"><b style="color:${col(cur.state)}">${esc(nm(cur.state))}</b> ${esc(sgn(f.relative21))}</td>
+          <td style="padding:3px 6px;font-variant-numeric:tabular-nums">${pct(d.leading)} · ${pct(d.lagging)}</td>
+          <td style="padding:3px 6px;color:var(--ink-faint)">${test}</td></tr>`;
+    }).join('');
+    const asOf = rows[0] && rows[0].relativeAsOf;
+    return `<div style="padding:10px 0;border-top:1px solid var(--rule)">
+        <strong style="font-size:12px">Sectors against the S&amp;P 500</strong>
+        <div style="font-size:9.5px;color:var(--ink-dim);line-height:1.5;margin:3px 0 6px">Each sector ETF's last 21 sessions against SPY${asOf ? ` (to ${esc(asOf)})` : ''}: leading at +2 % or more, lagging at -2 % or less. The odds are for 21 sessions on - the next month's own move, no overlap with today's - from how often each state was followed by each other one. A week on mostly repeats today's window, so it is in the matrices, not here.</div>
+        <div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:10.5px;width:100%">
+          <thead><tr style="color:var(--ink-faint);font-size:9px;text-transform:uppercase;letter-spacing:.06em;text-align:left">
+            <th style="padding:3px 6px">Sector</th><th style="padding:3px 6px">Last 21 sessions vs SPY</th><th style="padding:3px 6px">A month on: leading · lagging</th><th style="padding:3px 6px">Tested</th></tr></thead>
+          <tbody>${body}</tbody></table></div>
+      </div>`;
+  }
+
   // The whole card from the two documents (pure - tests call it directly).
   function html(tr, sc) {
     if (!tr || !tr.families) {
       return `<div class="home-section-title">What comes next</div><div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">Waiting for TRAPP2-ANALYTICS → Today's Trends (pipeline/transitions.py, z245) to write data/derived/transitions.json.</div>`;
     }
     const fams = tr.families || {};
-    const order = ['regime', 'quad.official'].filter(n => fams[n]).concat(Object.keys(fams).filter(n => n !== 'regime' && n !== 'quad.official'));
+    const order = ['regime', 'quad.official'].filter(n => fams[n]).concat(Object.keys(fams).filter(n => n !== 'regime' && n !== 'quad.official' && !/^sector\./.test(n)));
     return `<div class="home-section-title">What comes next · transition matrices + the prediction table</div>
       <div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-dim);line-height:1.5;margin-bottom:4px">How often each state was followed by each other one, from the history so far, and what that says from today's state. A read, not a signal - it is scored against "it stays" before anything uses it.${(tr.missing || []).length ? ` <span style="color:var(--amber)">No history this run: ${esc(tr.missing.join(', '))}.</span>` : ''}</div>
-      <div style="font-family:var(--mono)">${order.map(n => family(n, fams[n])).join('')}</div>
+      <div style="font-family:var(--mono)">${order.map(n => family(n, fams[n])).join('')}${sectorTable(fams)}</div>
       <div style="padding-top:10px;border-top:1px solid var(--rule);font-family:var(--mono)">
         <div style="font-size:10px;color:var(--ink-faint);letter-spacing:.08em;text-transform:uppercase;margin-bottom:3px">The prediction table · every prediction kept (append-only), scored when its outcome is known</div>
         ${scoreBlock(sc)}
@@ -167,7 +200,7 @@
     } finally { busy = false; }
   }
 
-  window.WhatNext = { version: VER, html, render };
+  window.WhatNext = { version: VER, html, render, sectorTable };
 
   // The Macro tab fills #macro-content when it loads; the card follows whenever the tab is shown.
   function watch() {
