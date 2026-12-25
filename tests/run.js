@@ -1935,6 +1935,65 @@ test('Z297 thesis reader - "under $100" is a below thesis even when the stock is
   assert.ok(src('app.js').includes("document.getElementById('prob-import-dir')?.addEventListener('change'"));
 });
 
+
+// ------------------------------------------------------------------------------------------------ z298 ---
+// Claude Duet (main channel), 12-25 - the 12-24 daily check (TRAPP2-FIRM STATUS §1r entry 85).
+test('Z298 SR-85 a ticker with no shares cancels the last ticker\'s Monte Carlo and empties the valuation', () => {
+  const els = {};
+  const el = id => (els[id] = els[id] || { id, textContent: 'OLD', innerHTML: 'OLD', style: { color: 'x' }, className: 'sub pos', width: 10, height: 10, getContext: () => ({ clearRect: () => { els[id].cleared = true; } }) });
+  const timers = [];
+  const globals = {
+    state: { inputs: null, stock: null, results: {}, mcResults: null, mcTimer: null },
+    document: { getElementById: el },
+    setTimeout: (fn) => { timers.push({ fn, live: true }); return timers.length; },
+    clearTimeout: (h) => { if (h && timers[h - 1]) timers[h - 1].live = false; },
+    performance: { now: () => 0 },
+    dcfValue: () => ({ perShare: 89 }), relativeValue: () => ({ blended: 60 }), capmJustified: () => ({ perShare: 50 }),
+    costOfEquity: () => ({}), wacc: () => 0.08, monteCarlo: () => [80, 89, 95], renderMonteCarlo: () => { globals.mcDrawn = (globals.mcDrawn || 0) + 1; },
+    renderResults: () => {}, renderProjection: () => {}, escapeHtml: s => s,
+  };
+  const { recalculate } = load(['clearValuationView', 'recalculate'], { globals });
+  const S = globals.state;
+  // 7203.T: a valuation with a Monte Carlo pending
+  S.stock = { ticker: '7203.T' }; S.inputs = { sharesOutstanding: 1.3e10, currentPrice: 21.94, ticker: '7203.T' };
+  recalculate();
+  assert.strictEqual(timers.filter(t => t.live).length, 1);
+  // switch to SOL-USD (no shares) before it fires: the run is cancelled, nothing of Toyota's stays
+  S.stock = { ticker: 'SOL-USD' }; S.inputs = { sharesOutstanding: null, currentPrice: 124.5, ticker: 'SOL-USD' };
+  recalculate();
+  assert.strictEqual(timers.filter(t => t.live).length, 0);
+  for (const t of timers) t.fn();                                     // even a stray timer lands nowhere
+  assert.ok(!globals.mcDrawn);
+  assert.deepStrictEqual(S.mcResults, []);
+  assert.deepStrictEqual(S.results, {});
+  assert.strictEqual(els['v-fair'].textContent, '—');
+  assert.strictEqual(els['v-mos'].textContent, '—');
+  assert.ok(/SOL-USD has no shares outstanding/.test(els['v-fair-sub'].textContent));
+  assert.ok(/no shares outstanding/.test(els['methods'].innerHTML));
+  assert.ok(els['mc-canvas'].cleared);
+  // the page's other readers don't trip on the emptied results
+  const { getBlendedFairValue } = load(['getBlendedFairValue'], { globals });
+  assert.strictEqual(getBlendedFairValue(), null);
+  assert.ok(extract('renderResults').includes("if (!(blended && price)) {"));
+});
+test('Z298 SR-86 the TA chart prints a foreign listing in its own currency (yen), not with a dollar sign', () => {
+  const ta = src('tachart.js');
+  const m = /function localCcy\(T\) \{[\s\S]*?\n  \}\n/.exec(ta);
+  assert.ok(m, 'localCcy in tachart.js');
+  const localCcy = new Function('CCY_SYMBOL', '_tickerLocalCurrency', m[0] + '\nreturn localCcy;')(
+    { JPY: '¥', KRW: '₩' }, t => ({ T: 'JPY', KS: 'KRW' })[(String(t).match(/\.([A-Z]+)$/) || [])[1]] || null);
+  assert.deepStrictEqual(localCcy('7203.T'), { code: 'JPY', sym: '¥' });
+  assert.deepStrictEqual(localCcy('005930.KS'), { code: 'KRW', sym: '₩' });
+  assert.strictEqual(localCcy('AAPL'), null);
+  assert.ok(ta.includes("if (LOCAL) { const a = Math.abs(v);") && ta.includes('LOCAL = U ? null : localCcy(T);'));
+  assert.ok(src('index.html').includes('tachart.js?v=20260615z298'));
+});
+test('Z298 SR-88 the Food & Agriculture chain names Ingredion by its own ticker (INGR), not Inter Parfums (IPAR)', () => {
+  const a = src('app.js');
+  assert.ok(a.includes("{ ticker: 'INGR', role: 'Ingredion — starches/sweeteners'"));
+  assert.ok(!/ticker: 'IPAR', role: 'Ingredion/.test(a));
+});
+
 const only = process.argv[2];
 let ok = 0, fail = 0;
 (async () => {                                // z243: a test may return a promise - it is awaited
