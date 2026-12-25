@@ -68,9 +68,21 @@
     const N = window.Numeraire;
     return N && N.fmtUnits ? N.fmtUnits(a, axis) : num(a, a >= 1 ? 2 : 4);
   }
+  // z298 (Claude Duet, 12-25; SR-86): with UNITS off, a foreign listing's history is in ITS OWN currency (7203.T in yen) -
+  // the chart printed it with a '$' ("$3,551" beside a $21.94 quote). LOCAL holds that currency while a render runs.
+  let LOCAL = null;
+  function localCcy(T) {
+    try {
+      const c = typeof _tickerLocalCurrency === 'function' ? _tickerLocalCurrency(T) : null;
+      if (!c || c === 'USD') return null;
+      const sym = (typeof CCY_SYMBOL !== 'undefined' && CCY_SYMBOL[c]) || (c + ' ');
+      return { code: c, sym };
+    } catch (e) { return null; }
+  }
   function usd(v, d) {
     if (!fin(v)) return '—';
     if (UNIT) return (v < 0 ? '−' : '') + UNIT.sym + uNum(Math.abs(v)) + UNIT.suf;
+    if (LOCAL) { const a = Math.abs(v); if (d == null) d = a >= 1000 ? 0 : a >= 1 ? 2 : a >= 0.01 ? 3 : 4; return (v < 0 ? '−' : '') + LOCAL.sym + num(a, d); }
     return usdRaw(v, d);
   }
   const pct = (v, d = 1) => !fin(v) ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + num(Math.abs(v), d) + '%';
@@ -531,6 +543,8 @@
     // ---- z227: the UNITS switch - the series in the unit, day by day (null = USD)
     const U = unitCtx(P);
     UNIT = U ? { sym: U.sym, suf: U.suf } : null;
+    LOCAL = U ? null : localCcy(T);            // z298: no UNITS - a foreign listing's prices in its own currency, said so
+    if (LOCAL) hints.push(`<span class="h">Prices in ${esc(LOCAL.code)}, the listing's own currency (the quote above is in US dollars)</span>`);
     if (U && U.pend.length) Promise.all(U.pend).then(scheduleRender).catch(() => {});
     const nat = U ? U.nat : P.closes;          // what the line and the indicators are in: the unit per bar, or the listing price
     const indN = key => (U ? indU(P, U, key) : ind(P, key));

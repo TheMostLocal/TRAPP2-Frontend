@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z297';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z298';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -6185,9 +6185,33 @@ function percentile(sorted, p) {
 // ============================================================
 //   MAIN RECALCULATION
 // ============================================================
+// z298 (Claude Duet, 12-25; SR-85, the 12-24 daily check): a ticker with no shares outstanding or no price (a future, a
+// coin, an FX pair - SOL-USD, NG=F) returned here before the Monte Carlo timer was cleared, so the LAST ticker's run
+// (7203.T's) landed on its page 200 ms later, and the fair value / margin of safety / method cards kept the last ticker's
+// numbers ("+203.6 % undervalued"). Now the pending run is cancelled, the results are emptied and the page says why.
+function clearValuationView(i) {
+  clearTimeout(state.mcTimer);
+  state.mcRunFor = null;
+  state.results = {};
+  state.mcResults = [];
+  const t = (state.stock && state.stock.ticker) || (i && i.ticker) || 'This ticker';
+  const why = !i || !i.currentPrice ? `${t}: no price yet - no valuation`
+    : `${t} has no shares outstanding (a future, a coin, a currency or a fund) - DCF, CAPM, multiples and Monte Carlo don't apply`;
+  const set = (id, v) => { const el = typeof document !== 'undefined' ? document.getElementById(id) : null; if (el) el.textContent = v; return el; };
+  set('v-fair', '—'); set('v-fair-sub', why);
+  const mos = set('v-mos', '—'); if (mos) mos.style.color = '';
+  const sub = set('v-mos-sub', ''); if (sub) sub.className = 'sub';
+  set('mc-status', why);
+  const st = typeof document !== 'undefined' ? document.getElementById('mc-stats') : null; if (st) st.innerHTML = '';
+  const cv = typeof document !== 'undefined' ? document.getElementById('mc-canvas') : null;
+  if (cv && cv.getContext) { const c = cv.getContext('2d'); if (c) c.clearRect(0, 0, cv.width, cv.height); }
+  const m = typeof document !== 'undefined' ? document.getElementById('methods') : null; if (m) m.innerHTML = `<div class="empty">${typeof escapeHtml === 'function' ? escapeHtml(why) : why}</div>`;
+  const pw = typeof document !== 'undefined' ? document.getElementById('projection-table-wrap') : null; if (pw) pw.innerHTML = '<div class="empty">DCF unavailable for this instrument</div>';
+}
+
 function recalculate() {
   const i = state.inputs;
-  if (!i.sharesOutstanding || !i.currentPrice) return;
+  if (!i.sharesOutstanding || !i.currentPrice) { clearValuationView(i); return; }   // z298 (SR-85)
 
   const dcf = dcfValue(i);
   const rel = relativeValue(i);
@@ -6201,7 +6225,9 @@ function recalculate() {
   clearTimeout(state.mcTimer);
   const mcStatus = document.getElementById('mc-status');
   if (mcStatus) mcStatus.textContent = 'Computing 10,000 simulations…';
+  const _mcFor = state.mcRunFor = (state.stock && state.stock.ticker) || i.ticker || null;   // z298: a run lands on its own ticker only
   state.mcTimer = setTimeout(() => {
+    if (state.mcRunFor !== _mcFor) return;
     const t0 = performance.now();
     state.mcResults = monteCarlo(i, 10000);
     const elapsed = performance.now() - t0;
@@ -6894,6 +6920,11 @@ function renderResults() {
   document.getElementById('v-fair-sub').textContent =
     `DCF ${fmt$(dcf?.perShare)} · Relative ${fmt$(rel.blended)} · CAPM ${fmt$(capm.perShare)}`;
 
+  if (!(blended && price)) {                                    // z298 (SR-85): nothing to compare - not the last ticker's
+    const el0 = document.getElementById('v-mos'), sub0 = document.getElementById('v-mos-sub');
+    if (el0) { el0.textContent = '—'; el0.style.color = ''; }
+    if (sub0) { sub0.textContent = ''; sub0.className = 'sub'; }
+  }
   if (blended && price) {
     const mos = (blended - price) / price;
     const el = document.getElementById('v-mos');
@@ -7179,7 +7210,7 @@ function renderValuationConfidenceAudit() {
   const i = state.inputs;
   const s = state.stock;
   const r = state.results;
-  if (!i || !s || !r) return;
+  if (!i || !s || !r || !r.rel) return;                        // z298: no valuation for this ticker
 
   // Tag every input that fed the model
   const taggedInputs = [];
@@ -7288,6 +7319,7 @@ function saveCurrent() {
 }
 
 function getBlendedFairValue() {
+  if (!state.results || !state.results.rel) return null;      // z298: no valuation for this ticker (clearValuationView)
   const { dcf, rel, capm } = state.results;
   const cands = [];
   if (dcf?.perShare > 0) cands.push({ v: dcf.perShare, w: 2 });
@@ -44701,7 +44733,7 @@ const SUPPLY_CHAINS = [
       { ticker: 'PPC',  role: 'Pilgrim\'s Pride — chicken', confidence: 'disclosed', audit: 'pending' },
       { ticker: 'HRL',  role: 'Hormel — pork + branded foods', confidence: 'disclosed', audit: 'pending' },
       // Dairy/Sugar
-      { ticker: 'IPAR', role: 'Ingredion — starches/sweeteners', confidence: 'disclosed', audit: 'pending' },
+      { ticker: 'INGR', role: 'Ingredion — starches/sweeteners', confidence: 'disclosed', audit: 'pending' },   // z298 (SR-88): was 'IPAR' - that is Inter Parfums
     ],
     downstream: [
       // CPG brands
