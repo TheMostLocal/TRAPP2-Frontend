@@ -354,7 +354,7 @@ test('Z245 What comes next - the card reads the pipeline\'s own files (contract 
   vm.createContext(sb);
   vm.runInContext(src('whatnext.js'), sb);
   const W = sb.window.WhatNext;
-  assert.ok(W && typeof W.html === 'function' && W.version === 'z245');
+  assert.ok(W && typeof W.html === 'function' && W.version === 'z299');
   const tr = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/transitions_sample.json'), 'utf8'));
   const sc = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/scorecard_sample.json'), 'utf8'));
   const h = W.html(tr, sc);
@@ -375,7 +375,7 @@ test('Z245 What comes next - the card reads the pipeline\'s own files (contract 
   evil.families.regime.label = '<img src=x onerror=alert(1)>';
   assert.ok(!W.html(evil, sc).includes('<img src=x'), 'labels escaped');
   assert.ok(W.html(null, null).includes('Waiting for TRAPP2-ANALYTICS'), 'no file yet: says what it waits for');
-  assert.ok(src('index.html').includes('whatnext.js?v=20260615z245'));
+  assert.ok(src('index.html').includes('whatnext.js?v=20260615z299'));
 });
 
 // ------------------------------------------------------------------------------------------------ z246 ---
@@ -510,7 +510,7 @@ test('Z246 analyst calls - the app record, the backend rows (owner only, insert-
   const page = src('pages/probability.js');
   assert.ok(page.includes('_analystPasteCard(today)') && page.includes('_wireAnalystPaste(host)'));
   assert.ok(page.includes('AC.pushToBackend(mine)'), 'Sync also catches the backend copy up (insert-only)');
-  assert.ok(src('index.html').includes('analystcalls.js?v=20260615z297'));
+  assert.ok(/analystcalls\.js\?v=20260615z(2\d\d|3\d\d)/.test(src('index.html')));
   const { scoreCall } = load(['scoreCall'], { globals: { _callPriceAt: (t, d) => (String(d).slice(0, 10) === '2026-12-18' ? 100 : 110) } });
   const { callsBySource } = load(['callsBySource'], { globals: { window: { AnalystCalls: A }, callsScorecard: list => ({ n: list.length, pending: 0, winRate: null }) } });
   const board = callsBySource([{ source: 'Evercore ISI' }, { source: 'Evercore' }, { source: 'Me' }], '1M');
@@ -1057,7 +1057,7 @@ test('Z261 a Wikidata profile is used only when it is the company (12-22: UNH = 
   assert.strictEqual(globalThis.__z261state.company._factsRejected.UNH.name, 'University of New Hampshire');
   const ibm = await fetchTrapp2CompanyFacts('IBM');
   assert.ok(ibm && ibm.name === 'IBM' && ibm._identity === 'same website');
-  assert.ok(/app\.js\?v=20260615z2(6[1-9]|[7-9]\d)/.test(src('index.html')) && /var APP_JS_BUILD = '20260615z2(6[1-9]|[7-9]\d)';/.test(a));   // z261 or later
+  assert.ok(/app\.js\?v=20260615z(2(6[1-9]|[7-9]\d)|[3-9]\d\d)/.test(src('index.html')) && /var APP_JS_BUILD = '20260615z(2(6[1-9]|[7-9]\d)|[3-9]\d\d)';/.test(a));   // z300: three-digit builds too   // z261 or later
 });
 
 test('Z263 the careers come only with a profile that is the company (12-22: BA showed British Airways\' Sean Doyle as its CEO)', async () => {
@@ -1996,6 +1996,170 @@ test('Z297 thesis reader - "under $100" is a below thesis even when the stock is
   assert.ok(page.includes("for (const snap of (t.settle === 'close' ? [] : snapshots))"));
   assert.ok(page.includes('holds now · price'));
   assert.ok(src('app.js').includes("document.getElementById('prob-import-dir')?.addEventListener('change'"));
+});
+
+
+// ------------------------------------------------------------------------------------------------ z298 ---
+// Claude Duet (main channel), 12-25 - the 12-24 daily check (TRAPP2-FIRM STATUS §1r entry 85).
+test('Z298 SR-85 a ticker with no shares cancels the last ticker\'s Monte Carlo and empties the valuation', () => {
+  const els = {};
+  const el = id => (els[id] = els[id] || { id, textContent: 'OLD', innerHTML: 'OLD', style: { color: 'x' }, className: 'sub pos', width: 10, height: 10, getContext: () => ({ clearRect: () => { els[id].cleared = true; } }) });
+  const timers = [];
+  const globals = {
+    state: { inputs: null, stock: null, results: {}, mcResults: null, mcTimer: null },
+    document: { getElementById: el },
+    setTimeout: (fn) => { timers.push({ fn, live: true }); return timers.length; },
+    clearTimeout: (h) => { if (h && timers[h - 1]) timers[h - 1].live = false; },
+    performance: { now: () => 0 },
+    dcfValue: () => ({ perShare: 89 }), relativeValue: () => ({ blended: 60 }), capmJustified: () => ({ perShare: 50 }),
+    costOfEquity: () => ({}), wacc: () => 0.08, monteCarlo: () => [80, 89, 95], renderMonteCarlo: () => { globals.mcDrawn = (globals.mcDrawn || 0) + 1; },
+    renderResults: () => {}, renderProjection: () => {}, escapeHtml: s => s,
+  };
+  const { recalculate } = load(['clearValuationView', 'recalculate'], { globals });
+  const S = globals.state;
+  // 7203.T: a valuation with a Monte Carlo pending
+  S.stock = { ticker: '7203.T' }; S.inputs = { sharesOutstanding: 1.3e10, currentPrice: 21.94, ticker: '7203.T' };
+  recalculate();
+  assert.strictEqual(timers.filter(t => t.live).length, 1);
+  // switch to SOL-USD (no shares) before it fires: the run is cancelled, nothing of Toyota's stays
+  S.stock = { ticker: 'SOL-USD' }; S.inputs = { sharesOutstanding: null, currentPrice: 124.5, ticker: 'SOL-USD' };
+  recalculate();
+  assert.strictEqual(timers.filter(t => t.live).length, 0);
+  for (const t of timers) t.fn();                                     // even a stray timer lands nowhere
+  assert.ok(!globals.mcDrawn);
+  assert.deepStrictEqual(S.mcResults, []);
+  assert.deepStrictEqual(S.results, {});
+  assert.strictEqual(els['v-fair'].textContent, '—');
+  assert.strictEqual(els['v-mos'].textContent, '—');
+  assert.ok(/SOL-USD has no shares outstanding/.test(els['v-fair-sub'].textContent));
+  assert.ok(/no shares outstanding/.test(els['methods'].innerHTML));
+  assert.ok(els['mc-canvas'].cleared);
+  // the page's other readers don't trip on the emptied results
+  const { getBlendedFairValue } = load(['getBlendedFairValue'], { globals });
+  assert.strictEqual(getBlendedFairValue(), null);
+  assert.ok(extract('renderResults').includes("if (!(blended && price)) {"));
+});
+test('Z298 SR-86 the TA chart prints a foreign listing in its own currency (yen), not with a dollar sign', () => {
+  const ta = src('tachart.js');
+  const m = /function localCcy\(T\) \{[\s\S]*?\n  \}\n/.exec(ta);
+  assert.ok(m, 'localCcy in tachart.js');
+  const localCcy = new Function('CCY_SYMBOL', '_tickerLocalCurrency', m[0] + '\nreturn localCcy;')(
+    { JPY: '¥', KRW: '₩' }, t => ({ T: 'JPY', KS: 'KRW' })[(String(t).match(/\.([A-Z]+)$/) || [])[1]] || null);
+  assert.deepStrictEqual(localCcy('7203.T'), { code: 'JPY', sym: '¥' });
+  assert.deepStrictEqual(localCcy('005930.KS'), { code: 'KRW', sym: '₩' });
+  assert.strictEqual(localCcy('AAPL'), null);
+  assert.ok(ta.includes("if (LOCAL) { const a = Math.abs(v);") && ta.includes('LOCAL = U ? null : localCcy(T);'));
+  assert.ok(src('index.html').includes('tachart.js?v=20260615z298'));
+});
+test('Z298 SR-88 the Food & Agriculture chain names Ingredion by its own ticker (INGR), not Inter Parfums (IPAR)', () => {
+  const a = src('app.js');
+  assert.ok(a.includes("{ ticker: 'INGR', role: 'Ingredion — starches/sweeteners'"));
+  assert.ok(!/ticker: 'IPAR', role: 'Ingredion/.test(a));
+});
+
+
+// ------------------------------------------------------------------------------------------------ z299 ---
+// Claude Duet (main channel), 12-25 - STATUS §1r entry 81. Contract fixtures written by TRAPP2-ANALYTICS z299 transitions.py
+// on its own FRED copies (Baa - 10y, 10y - 3m, the 10-year), run once at 2026-09-30 and again at 12-24.
+test('Z299 richer prediction tables - new families and horizons, independent outcomes, the record by horizon', () => {
+  const vm = require('vm');
+  const sb = { window: {}, console, document: { readyState: 'complete', getElementById: () => null, addEventListener() {} } };
+  vm.createContext(sb);
+  vm.runInContext(src('whatnext.js'), sb);
+  const W = sb.window.WhatNext;
+  const tr = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/transitions_z299_sample.json'), 'utf8'));
+  const sc = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/scorecard_z299_sample.json'), 'utf8'));
+  assert.deepStrictEqual(Object.keys(tr.families).sort(), ['credit.baa', 'rates.10y', 'rates.curve']);
+  const h = W.html(tr, sc);
+  for (const label of ["Baa corporate spread band", 'Yield curve band', '10-year yield, its move']) assert.ok(h.includes(label), label);
+  assert.ok(h.includes('From here · 21 sessions on') && h.includes('From here · 63 sessions on'), 'a month and a quarter');
+  // a 63-session test counts every 63rd window as independent
+  const wf = tr.families['credit.baa'].horizons['63'].walkForward;
+  assert.ok(h.includes(`${wf.independent} of them independent`));
+  // the record by horizon, with the hit rate's 95 % interval, and the month-by-month line
+  assert.ok(/1-step: 2 made · 1 resolved · hit 100% \(95 %: 21%-100%\)/.test(h), 'by horizon with its interval');
+  assert.ok(h.includes('hit rate by month resolved: 2026-12'), 'the history line');
+  // a thin test says so
+  const thin = JSON.parse(JSON.stringify(tr));
+  thin.families['credit.baa'].horizons['63'].walkForward = Object.assign({}, wf, { independent: 12, thin: true });
+  assert.ok(W.html(thin, sc).includes('12 of them independent - <span style="color:var(--amber)">too few to lean on</span>'));
+  assert.ok(src('index.html').includes('whatnext.js?v=20260615z299'));
+});
+
+
+// ------------------------------------------------------------------------------------------------ z300 ---
+// Claude Duet (main channel), 12-25 - STATUS §1r entry 82's addition (Collin 12-23 2157 ET: "add names and keep a log").
+function fakeBackend() {
+  const db = { firms: [], analysts: [], analyst_firm_tenure: [], analyst_calls: [] };
+  let nextId = 1;
+  const fetch = async (url, opt) => {
+    const u = new URL(url), table = u.pathname.split('/').pop();
+    if (opt && opt.method === 'POST') {
+      const rows = JSON.parse(opt.body);
+      const out = [];
+      for (const r0 of rows) {
+        const r = Object.assign({ added_at: new Date(Date.now() + nextId * 1000).toISOString() }, r0);
+        if (table === 'analysts' || table === 'analyst_firm_tenure') r.id = nextId++;
+        if (r.id != null && db[table].some(x => x.id === r.id)) continue;   // ignore-duplicates, insert-only
+        db[table].push(r); out.push(r);
+      }
+      return { ok: true, status: 201, json: async () => out };
+    }
+    let rows = db[table].slice();
+    const ab = u.searchParams.get('added_by');
+    if (ab && ab.startsWith('like.')) { const p = ab.slice(5).replace('*', ''); rows = rows.filter(x => String(x.added_by || '').startsWith(p)); }
+    return { ok: true, status: 200, json: async () => rows };
+  };
+  return { db, deps: { url: 'https://port.example', signedIn: true, fetch, headers: { apikey: 'k' } } };
+}
+test('Z300 a hand-logged call reaches analyst_calls with its firm (Bank of America, SPY, 12-18 - the one call that never did)', async () => {
+  const A = analystSandbox();
+  const { db, deps } = fakeBackend();
+  assert.strictEqual(A.firmFor('Bank of America').id, 'bank-of-america');
+  assert.strictEqual(A.firmFor('BofA').id, 'bank-of-america');
+  assert.deepStrictEqual(plain(A.firmFor('Fundstrat')), { id: 'fundstrat', name: 'Fundstrat', tier: null, kind: null, country: null, ticker: null, aliases: [], home: null, isNew: true });
+  // the record as 'Log a call' saved it on 12-19 (analytics_kv call:SPY-2026-12-18-…): no firmId
+  const hand = { id: 'SPY-2026-12-18-1797693406265', source: 'Bank of America', ticker: 'SPY', direction: 'bullish', date: '2026-12-18', note: 'Triggered buy for stocks', priceAtCall: 727.39 };
+  const r = await A.pushToBackend([hand, { id: 'x', source: 'Me', ticker: '' }], deps);
+  assert.deepStrictEqual(plain(r), { sent: 1, why: null });
+  assert.strictEqual(db.analyst_calls[0].firm_id, 'bank-of-america');
+  assert.strictEqual(db.analyst_calls[0].ticker, 'SPY');
+  // the page now sends hand-logged calls and gives a new one its firm
+  const page = src('pages/probability.js');
+  assert.ok(page.includes("firmId: firm ? firm.id : null") && page.includes('AC.pushToBackend([call])'));
+  assert.ok(page.includes("loadCalls().filter(c => c.ticker && (c.firmId || (c.source && String(c.source).toLowerCase() !== 'me')))"));
+});
+test('Z300 add a firm (a desk too) or an analyst - insert-only, the reader knows the new name, the log lists who added what', async () => {
+  const A = analystSandbox();
+  const { db, deps } = fakeBackend();
+  // a desk of a bank, as its own firm record (the desk rule for calls is still Collin's - this only adds the name)
+  let r = plain(await A.addName({ kind: 'firm', name: 'Wells Fargo Investment Institute', aliases: ['WFII', ' '] }, deps));
+  assert.deepStrictEqual(r, { sent: true, why: null, firmId: 'wells-fargo-investment-institute' });
+  assert.deepStrictEqual(plain(db.firms[0].aliases), ['WFII']);
+  assert.strictEqual(db.firms[0].added_by, 'app z300');
+  // a name already on the list is not added twice
+  r = plain(await A.addName({ kind: 'firm', name: 'BofA' }, deps));
+  assert.strictEqual(r.sent, false);
+  assert.ok(/already on the list/.test(r.why));
+  // the reader now finds the new firm by its alias
+  const p = plain(A.parse('WFII raises $SPY target to $800', { postedAt: '2026-12-24' }));
+  assert.strictEqual(p.calls[0].firmId, 'wells-fargo-investment-institute');
+  // an analyst at a firm: the analyst row + a dated tenure row
+  r = plain(await A.addName({ kind: 'analyst', name: 'Savita Subramanian', firmId: 'bank-of-america', since: '2026-12-25' }, deps));
+  assert.strictEqual(r.sent, true);
+  assert.deepStrictEqual([db.analysts[0].name, db.analyst_firm_tenure[0].firm_id, db.analyst_firm_tenure[0].started_on], ['Savita Subramanian', 'bank-of-america', '2026-12-25']);
+  // not signed in: nothing is sent
+  assert.strictEqual((await A.addName({ kind: 'firm', name: 'Fundstrat' }, Object.assign({}, deps, { signedIn: false }))).sent, false);
+  // the log: newest first, firms added from the app (not the z246 seed) and analysts with their firm
+  db.firms.push({ id: 'ubs', name: 'UBS', added_by: 'postgres (seed z246)', added_at: '2026-12-22T09:50:00Z' });
+  const log = plain(await A.namesLog(deps));
+  assert.strictEqual(log.why, null);
+  assert.deepStrictEqual(log.rows.map(x => [x.kind, x.name, x.firmId]), [['analyst', 'Savita Subramanian', 'bank-of-america'], ['firm', 'Wells Fargo Investment Institute', 'wells-fargo-investment-institute']]);
+  // firms another device added join the list
+  db.firms.push({ id: 'fundstrat', name: 'Fundstrat', aliases: ['Fundstrat Global'], added_by: 'app z300', added_at: '2026-12-25T12:00:00Z' });
+  assert.strictEqual(await A.loadBackendFirms(deps), 1);
+  assert.strictEqual(A.firmFor('Fundstrat Global').id, 'fundstrat');
+  assert.ok(src('pages/probability.js').includes('_namesCard()') && src('pages/probability.js').includes('_wireNames(host)'));
 });
 
 const only = process.argv[2];

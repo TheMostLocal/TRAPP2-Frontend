@@ -13,11 +13,15 @@
 //                                    when its outcome is known, scored by Brier against the two naive forecasts
 //  Read-only, probabilities only (unit-free - Units never touches it). Nothing here feeds the bot (§1b: only a read that
 //  has proven itself does).
+//  z299 (Claude Duet, main channel, 12-25 - STATUS §1r entry 81): the richer tables - the extra horizons (a week, a
+//  month, a quarter) and families (Baa spread, the yield curve, the 10-year's move) show by themselves; each walk-forward
+//  line says how many of its outcomes are independent and warns when that is thin; the record splits each subject by
+//  horizon with a 95 % interval on the hit rate, and a month-by-month hit-rate line.
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.WhatNext) return;
-  const VER = 'z245';
+  const VER = 'z299';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pct = (v, d = 0) => (v == null || !isFinite(v) ? '—' : (v * 100).toFixed(d) + '%');
@@ -25,6 +29,8 @@
   const NAMES = {
     risk_on_melt_up: 'Risk-on melt-up', expansion: 'Expansion', neutral: 'Neutral', risk_off: 'Risk-off',
     1: 'Quad 1 · growth↑ inflation↓', 2: 'Quad 2 · growth↑ inflation↑', 3: 'Quad 3 · growth↓ inflation↑', 4: 'Quad 4 · growth↓ inflation↓',
+    inverted: 'Inverted (10y below 3m)', flat: 'Flat (0-1 pt)', steep: 'Steep (2.5 pt+)', falling: 'Falling (-0.25 pt+ in 21 sessions)',
+    steady: 'Steady', rising: 'Rising (+0.25 pt+ in 21 sessions)',
   };
   const nm = s => NAMES[s] || String(s);
   const short = s => (/^[1-4]$/.test(String(s)) ? 'Q' + s : nm(s));
@@ -60,7 +66,11 @@
     const line = `tested on ${wf.tested} steps, each from the history before it: the matrix hit ${pct(m.hitRate)} (Brier ${num(m.brier)}) · `
       + `"it stays" hit ${pct(p.hitRate)} (Brier ${num(p.brier)}) · the base rates hit ${pct(b.hitRate)} (Brier ${num(b.brier)})`;
     const call = wf.beatsPersistence ? 'its probabilities beat "it stays"' : 'it does not beat "it stays" yet';
-    return `${line} - <strong style="color:${wf.beatsPersistence ? 'var(--pos)' : 'var(--amber)'}">${esc(call)}</strong> (lower Brier is better; 0 is perfect)`;
+    // z299: overlapping windows are not separate tests
+    const ind = wf.independent != null && wf.independent !== wf.tested
+      ? ` · ${wf.independent} of them independent${wf.thin ? ' - <span style="color:var(--amber)">too few to lean on</span>' : ''}`
+      : (wf.thin ? ' · <span style="color:var(--amber)">too few to lean on</span>' : '');
+    return `${line}${ind} - <strong style="color:${wf.beatsPersistence ? 'var(--pos)' : 'var(--amber)'}">${esc(call)}</strong> (lower Brier is better; 0 is perfect)`;
   }
 
   function family(name, f) {
@@ -83,6 +93,20 @@
     return `<div style="padding:10px 0;border-top:1px solid var(--rule)">${head}${blocks}${mix}</div>`;
   }
 
+  // z299: each subject by horizon - made / resolved, the hit rate with its 95 % interval against "it stays", skill
+  function byHorizon(s) {
+    const bh = s.byHorizon || {};
+    const ks = Object.keys(bh).sort((a, b) => a - b);
+    if (!ks.length) return '';
+    const rows = ks.map(k => {
+      const h = bh[k], iv = h.hitRate95;
+      const skill = h.skillVsPersistence == null ? '' : ` · skill vs "it stays" ${(h.skillVsPersistence > 0 ? '+' : '') + (h.skillVsPersistence * 100).toFixed(0)}%`;
+      return `<span style="white-space:nowrap">${esc(k)}-step: ${esc(h.made)} made · ${esc(h.resolved)} resolved${h.resolved ? ` · hit ${pct(h.hitRate)}${iv ? ` (95 %: ${pct(iv[0])}-${pct(iv[1])})` : ''} vs "it stays" ${pct(h.persistenceHitRate)}${skill}` : ''}</span>`;
+    }).join(' · ');
+    const hist = (s.history || []).slice(-6).map(m => `${esc(m.month)} ${pct(m.hitRate)} (${esc(m.resolved)})`).join(' · ');
+    return `<div style="color:var(--ink-dim);font-size:9.5px">${rows}</div>${hist ? `<div style="color:var(--ink-faint);font-size:9.5px">hit rate by month resolved: ${hist}</div>` : ''}`;
+  }
+
   function scoreBlock(sc) {
     const subs = (sc && sc.subjects) || {};
     const names = Object.keys(subs);
@@ -93,7 +117,7 @@
       const latest = (s.latest || []).slice(-5).reverse().map(x => `<span style="white-space:nowrap">${esc(String(x.id).split(':').slice(1).join(':'))} → ${esc(short(x.top))} ${pct(x.p)}${x.actual != null ? ` · was ${esc(short(x.actual))} ${x.hit ? '✓' : '✗'}` : ' · open'}</span>`).join(' · ');
       return `<div style="font-size:10px;margin:5px 0;line-height:1.55"><strong>${esc(n)}</strong> · ${esc(s.made)} made · ${esc(s.resolved)} resolved · ${esc(s.open)} open${s.void ? ` · ${esc(s.void)} void (a gap)` : ''}
         ${s.resolved ? ` · hit ${pct(s.hitRate)} ("it stays" ${pct(s.persistenceHitRate)}) · Brier ${num(s.brier)} vs ${num(s.brierPersistence)} / ${num(s.brierBaseRates)} · skill vs "it stays" ${skill(s.skillVsPersistence)}, vs base rates ${skill(s.skillVsBaseRates)}` : ''}
-        <div style="color:var(--ink-faint);font-size:9.5px">${latest}</div></div>`;
+        ${byHorizon(s)}<div style="color:var(--ink-faint);font-size:9.5px">${latest}</div></div>`;
     }).join('');
   }
 

@@ -39,11 +39,19 @@
 //                   against the price on the call's day (set at Add, where that price is known). The two rules are switches
 //                   already (opts.rangeRule = 'midpoint', opts.desksApart = true) - ON by default since Collin's 12-25
 //                   1212 ET 'Both yes' (pass rangeRule: 'none' / desksApart: false for z246's old behaviour).
+//  z300 (Claude Duet, main channel, 12-25 - STATUS §1r entry 82's 12-23 2157 ET addition: "please allow to add names and
+//                   keep a log of them"): ADD A NAME from the app - a firm (or a bank's desk / arm) or an analyst - into
+//                   the backend's own tables (firms; analysts + analyst_firm_tenure), insert-only, owner only, as z246's
+//                   rules already allow (no database change); the rows' added_by / added_at ARE the log, and nobody can
+//                   delete them. Firms added from the app join this list (loadBackendFirms) so the paste reader knows them.
+//                   FOUND 12-25: analyst_calls held 0 rows - the one logged call (Bank of America, SPY, 12-18) came from
+//                   'Log a call', which saves no firmId, and the Sync button sends only calls that have one. firmFor()
+//                   now gives every call its firm (a known one, or a new firm made from the source's name).
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.AnalystCalls) return;
-  const VER = 'z297';
+  const VER = 'z300';
 
   // tier: only for the firms on Collin's 12-21 list (his words, not checked facts); null = not on his list
   const T = { BB: 'bulge bracket', EB: 'elite boutique', GB: 'global bank', MM: 'middle market' };
@@ -455,6 +463,97 @@
     };
   }
 
+  // --------------------------------------------------------------------------------- z300: names and firms ---
+  const slugId = name => String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  // the firm a call's source names: a known firm (name or alias), else a new one made from the name
+  function firmFor(source) {
+    const f = firmByName(source);
+    if (f) return f;
+    const name = String(source || '').trim();
+    return name ? { id: slugId(name), name, tier: null, kind: null, country: null, ticker: null, aliases: [], home: null, isNew: true } : null;
+  }
+  // firms the backend holds that this list doesn't (added from the app): they join FIRMS, so the reader knows them
+  function addFirms(rows) {
+    let n = 0;
+    for (const r of rows || []) {
+      if (!r || !r.id || !r.name || FIRMS.some(f => f.id === r.id)) continue;
+      FIRMS.push(F(r.id, r.name, r.tier, r.kind, r.country, r.ticker, Array.isArray(r.aliases) ? r.aliases : [], r.home_listing));
+      n++;
+    }
+    if (n) _index = null;                                       // the matcher is rebuilt with the new names
+    return n;
+  }
+  function _deps(deps) {
+    deps = deps || {};
+    return {
+      url: deps.url || (typeof getPortSupabaseUrl === 'function' ? getPortSupabaseUrl() : ''),
+      signed: deps.signedIn != null ? deps.signedIn : (typeof portAuthSignedIn === 'function' && portAuthSignedIn()),
+      fetchFn: deps.fetch || (typeof fetch === 'function' ? fetch : null),
+      headers: x => deps.headers ? Object.assign({}, deps.headers, x || {}) : (typeof _portSupabaseHeaders === 'function' ? _portSupabaseHeaders(x) : null),
+    };
+  }
+  async function loadBackendFirms(deps) {
+    const d = _deps(deps);
+    if (!d.url || !d.fetchFn) return 0;
+    try {
+      const r = await d.fetchFn(`${d.url}/rest/v1/firms?select=id,name,tier,kind,country,ticker,home_listing,aliases,added_by,added_at&order=added_at.desc`, { headers: d.headers() });
+      if (!r.ok) return 0;
+      return addFirms(await r.json());
+    } catch (e) { return 0; }
+  }
+  // the log of names added from the app (newest first): firms and analysts with who added them and when
+  async function namesLog(deps) {
+    const d = _deps(deps);
+    if (!d.url || !d.fetchFn) return { rows: [], why: 'no backend configured on this device' };
+    try {
+      const get = async q => { const r = await d.fetchFn(`${d.url}/rest/v1/${q}`, { headers: d.headers() }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+      const firms = await get('firms?select=id,name,kind,country,aliases,added_by,added_at&added_by=like.app*&order=added_at.desc&limit=200');
+      const ans = await get('analysts?select=id,name,note,added_by,added_at&order=added_at.desc&limit=200');
+      const ten = await get('analyst_firm_tenure?select=analyst_id,firm_id,started_on&order=added_at.desc&limit=500');
+      const at = new Map(ten.map(t => [t.analyst_id, t.firm_id]));
+      const rows = firms.map(f => ({ kind: 'firm', name: f.name, firmId: f.id, detail: [f.kind, f.country, (f.aliases || []).join(', ')].filter(Boolean).join(' · '), addedBy: f.added_by, addedAt: f.added_at }))
+        .concat(ans.map(a => ({ kind: 'analyst', name: a.name, firmId: at.get(a.id) || null, detail: a.note || '', addedBy: a.added_by, addedAt: a.added_at })))
+        .sort((x, y) => String(y.addedAt).localeCompare(String(x.addedAt)));
+      return { rows, why: null };
+    } catch (e) { return { rows: [], why: e.message }; }
+  }
+  // add a firm (or a desk / arm of one) or an analyst - insert-only; an existing firm id is left as it is
+  async function addName(n, deps) {
+    const d = _deps(deps);
+    if (!d.url || !d.signed || !d.fetchFn) return { sent: false, why: 'not signed in as the owner on this device' };
+    const by = 'app ' + VER;
+    const name = String((n && n.name) || '').trim();
+    if (!name) return { sent: false, why: 'a name is needed' };
+    try {
+      if (n.kind === 'firm') {
+        const aliases = (n.aliases || []).map(a => String(a).trim()).filter(Boolean);
+        const id = slugId(name);
+        if (FIRMS.some(f => f.id === id) || firmByName(name)) return { sent: false, why: `${name} is already on the list`, firmId: (firmByName(name) || {}).id || id };
+        const row = { id, name, tier: null, kind: n.firmKind || null, country: n.country || null, ticker: n.ticker || null, home_listing: null, aliases, added_by: by };
+        const r = await d.fetchFn(`${d.url}/rest/v1/firms?on_conflict=id`, { method: 'POST', headers: d.headers({ 'Prefer': 'resolution=ignore-duplicates,return=minimal' }), body: JSON.stringify([row]) });
+        if (!r.ok) return { sent: false, why: 'firms HTTP ' + r.status };
+        addFirms([row]);
+        return { sent: true, why: null, firmId: id };
+      }
+      if (n.kind === 'analyst') {
+        const firm = n.firmId ? FIRMS.find(f => f.id === n.firmId) : null;
+        const r = await d.fetchFn(`${d.url}/rest/v1/analysts`, { method: 'POST', headers: d.headers({ 'Prefer': 'return=representation' }),
+          body: JSON.stringify([{ name, source_key: firm ? `${firm.id}:${slugId(name)}` : slugId(name), note: n.note || null, added_by: by }]) });
+        if (!r.ok) return { sent: false, why: 'analysts HTTP ' + r.status };
+        const made = await r.json();
+        const aid = made && made[0] && made[0].id;
+        if (firm && aid != null) {
+          const t = await d.fetchFn(`${d.url}/rest/v1/analyst_firm_tenure`, { method: 'POST', headers: d.headers({ 'Prefer': 'return=minimal' }),
+            body: JSON.stringify([{ analyst_id: aid, firm_id: firm.id, started_on: n.since || null, source: 'added in the app', added_by: by }]) });
+          if (!t.ok) return { sent: true, why: 'analyst added; their firm not recorded (tenure HTTP ' + t.status + ')', analystId: aid };
+        }
+        return { sent: true, why: null, analystId: aid };
+      }
+      return { sent: false, why: 'kind must be firm or analyst' };
+    } catch (e) { return { sent: false, why: e.message }; }
+  }
+
   // ------------------------------------------------------------------------------- the backend (owner only) ---
   async function pushToBackend(appCalls, deps) {
     deps = deps || {};
@@ -465,6 +564,8 @@
     try { if (typeof portAuthEnsureFresh === 'function' && !deps.headers) await portAuthEnsureFresh(); } catch (e) {}
     const headers = deps.headers || (typeof _portSupabaseHeaders === 'function' ? _portSupabaseHeaders({ 'Prefer': 'resolution=ignore-duplicates,return=minimal' }) : null);
     if (!headers) return { sent: 0, why: 'no session headers' };
+    appCalls = appCalls.map(c => { if (c.firmId || !c.source) return c; const f = firmFor(c.source); return f ? Object.assign({}, c, { firmId: f.id }) : c; });   // z300
+    appCalls = appCalls.filter(c => c.firmId && c.ticker);
     const firms = Array.from(new Map(appCalls.map(c => [c.firmId, FIRMS.find(f => f.id === c.firmId) || { id: c.firmId, name: c.source }])).values())
       .map(f => ({ id: f.id, name: f.name, tier: f.tier || null, kind: f.kind || null, country: f.country || null, ticker: f.ticker || null, home_listing: f.home || null, aliases: f.aliases || [], added_by: 'app ' + VER }));
     const rows = appCalls.map(c => ({
@@ -486,5 +587,7 @@
     return { sent, why: null };
   }
 
-  window.AnalystCalls = { version: VER, FIRMS, parse, horizonIn, lastWeekday, listTarget, indexTicker, callKey, dupKey, sameCall, toAppCall, firmByName, findFirms, weekdayDate, pushToBackend };
+  window.AnalystCalls = { version: VER, FIRMS, parse, slugId, firmFor, addFirms, loadBackendFirms, namesLog, addName, horizonIn, lastWeekday, listTarget, indexTicker, callKey, dupKey, sameCall, toAppCall, firmByName, findFirms, weekdayDate, pushToBackend };
+  // z300: firms added from the app (the backend's firms table) join the list once the page has loaded
+  if (typeof setTimeout === 'function' && typeof document !== 'undefined') setTimeout(() => { loadBackendFirms().catch(() => {}); }, 1500);
 })();
