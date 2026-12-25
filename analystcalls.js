@@ -37,7 +37,8 @@
 //                   (UBS Global Research / UBS Global Wealth Management) keep their desk name, and still fold into one call per
 //                   firm as z246 built it until he picks the desk rule (item 3). A target call's lean comes from the target
 //                   against the price on the call's day (set at Add, where that price is known). The two rules are switches
-//                   already (opts.rangeRule = 'midpoint', opts.desksApart = true), off until Collin answers.
+//                   already (opts.rangeRule = 'midpoint', opts.desksApart = true) - ON by default since Collin's 12-25
+//                   1212 ET 'Both yes' (pass rangeRule: 'none' / desksApart: false for z246's old behaviour).
 //  z300 (Claude Duet, main channel, 12-25 - STATUS §1r entry 82's 12-23 2157 ET addition: "please allow to add names and
 //                   keep a log of them"): ADD A NAME from the app - a firm (or a bank's desk / arm) or an analyst - into
 //                   the backend's own tables (firms; analysts + analyst_firm_tenure), insert-only, owner only, as z246's
@@ -329,7 +330,8 @@
 
   // -------------------------------------------------------------------------------------------------- parse ---
   function parse(text, opts) {
-    opts = opts || {};
+    // z297: both rules on (Collin 12-25 1212 ET 'Both yes'): a range scores on its midpoint, a bank's desks stay two calls
+    opts = Object.assign({ rangeRule: 'midpoint', desksApart: true }, opts || {});
     const postedAt = String(opts.postedAt || new Date().toISOString()).slice(0, 10);
     const lines = String(text || '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-')
       .replace(/\u00a0/g, ' ').split(/\r?\n|\s·\s|\s\|\s(?=[A-Z])/).map(s => s.trim()).filter(Boolean);
