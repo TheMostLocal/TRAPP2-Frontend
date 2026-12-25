@@ -510,7 +510,7 @@ test('Z246 analyst calls - the app record, the backend rows (owner only, insert-
   const page = src('pages/probability.js');
   assert.ok(page.includes('_analystPasteCard(today)') && page.includes('_wireAnalystPaste(host)'));
   assert.ok(page.includes('AC.pushToBackend(mine)'), 'Sync also catches the backend copy up (insert-only)');
-  assert.ok(src('index.html').includes('analystcalls.js?v=20260615z297'));
+  assert.ok(/analystcalls\.js\?v=20260615z(2\d\d|3\d\d)/.test(src('index.html')));
   const { scoreCall } = load(['scoreCall'], { globals: { _callPriceAt: (t, d) => (String(d).slice(0, 10) === '2026-12-18' ? 100 : 110) } });
   const { callsBySource } = load(['callsBySource'], { globals: { window: { AnalystCalls: A }, callsScorecard: list => ({ n: list.length, pending: 0, winRate: null }) } });
   const board = callsBySource([{ source: 'Evercore ISI' }, { source: 'Evercore' }, { source: 'Me' }], '1M');
@@ -1057,7 +1057,7 @@ test('Z261 a Wikidata profile is used only when it is the company (12-22: UNH = 
   assert.strictEqual(globalThis.__z261state.company._factsRejected.UNH.name, 'University of New Hampshire');
   const ibm = await fetchTrapp2CompanyFacts('IBM');
   assert.ok(ibm && ibm.name === 'IBM' && ibm._identity === 'same website');
-  assert.ok(/app\.js\?v=20260615z2(6[1-9]|[7-9]\d)/.test(src('index.html')) && /var APP_JS_BUILD = '20260615z2(6[1-9]|[7-9]\d)';/.test(a));   // z261 or later
+  assert.ok(/app\.js\?v=20260615z(2(6[1-9]|[7-9]\d)|[3-9]\d\d)/.test(src('index.html')) && /var APP_JS_BUILD = '20260615z(2(6[1-9]|[7-9]\d)|[3-9]\d\d)';/.test(a));   // z300: three-digit builds too   // z261 or later
 });
 
 test('Z263 the careers come only with a profile that is the company (12-22: BA showed British Airways\' Sean Doyle as its CEO)', async () => {
@@ -2021,6 +2021,82 @@ test('Z299 richer prediction tables - new families and horizons, independent out
   thin.families['credit.baa'].horizons['63'].walkForward = Object.assign({}, wf, { independent: 12, thin: true });
   assert.ok(W.html(thin, sc).includes('12 of them independent - <span style="color:var(--amber)">too few to lean on</span>'));
   assert.ok(src('index.html').includes('whatnext.js?v=20260615z299'));
+});
+
+
+// ------------------------------------------------------------------------------------------------ z300 ---
+// Claude Duet (main channel), 12-25 - STATUS §1r entry 82's addition (Collin 12-23 2157 ET: "add names and keep a log").
+function fakeBackend() {
+  const db = { firms: [], analysts: [], analyst_firm_tenure: [], analyst_calls: [] };
+  let nextId = 1;
+  const fetch = async (url, opt) => {
+    const u = new URL(url), table = u.pathname.split('/').pop();
+    if (opt && opt.method === 'POST') {
+      const rows = JSON.parse(opt.body);
+      const out = [];
+      for (const r0 of rows) {
+        const r = Object.assign({ added_at: new Date(Date.now() + nextId * 1000).toISOString() }, r0);
+        if (table === 'analysts' || table === 'analyst_firm_tenure') r.id = nextId++;
+        if (r.id != null && db[table].some(x => x.id === r.id)) continue;   // ignore-duplicates, insert-only
+        db[table].push(r); out.push(r);
+      }
+      return { ok: true, status: 201, json: async () => out };
+    }
+    let rows = db[table].slice();
+    const ab = u.searchParams.get('added_by');
+    if (ab && ab.startsWith('like.')) { const p = ab.slice(5).replace('*', ''); rows = rows.filter(x => String(x.added_by || '').startsWith(p)); }
+    return { ok: true, status: 200, json: async () => rows };
+  };
+  return { db, deps: { url: 'https://port.example', signedIn: true, fetch, headers: { apikey: 'k' } } };
+}
+test('Z300 a hand-logged call reaches analyst_calls with its firm (Bank of America, SPY, 12-18 - the one call that never did)', async () => {
+  const A = analystSandbox();
+  const { db, deps } = fakeBackend();
+  assert.strictEqual(A.firmFor('Bank of America').id, 'bank-of-america');
+  assert.strictEqual(A.firmFor('BofA').id, 'bank-of-america');
+  assert.deepStrictEqual(plain(A.firmFor('Fundstrat')), { id: 'fundstrat', name: 'Fundstrat', tier: null, kind: null, country: null, ticker: null, aliases: [], home: null, isNew: true });
+  // the record as 'Log a call' saved it on 12-19 (analytics_kv call:SPY-2026-12-18-…): no firmId
+  const hand = { id: 'SPY-2026-12-18-1797693406265', source: 'Bank of America', ticker: 'SPY', direction: 'bullish', date: '2026-12-18', note: 'Triggered buy for stocks', priceAtCall: 727.39 };
+  const r = await A.pushToBackend([hand, { id: 'x', source: 'Me', ticker: '' }], deps);
+  assert.deepStrictEqual(plain(r), { sent: 1, why: null });
+  assert.strictEqual(db.analyst_calls[0].firm_id, 'bank-of-america');
+  assert.strictEqual(db.analyst_calls[0].ticker, 'SPY');
+  // the page now sends hand-logged calls and gives a new one its firm
+  const page = src('pages/probability.js');
+  assert.ok(page.includes("firmId: firm ? firm.id : null") && page.includes('AC.pushToBackend([call])'));
+  assert.ok(page.includes("loadCalls().filter(c => c.ticker && (c.firmId || (c.source && String(c.source).toLowerCase() !== 'me')))"));
+});
+test('Z300 add a firm (a desk too) or an analyst - insert-only, the reader knows the new name, the log lists who added what', async () => {
+  const A = analystSandbox();
+  const { db, deps } = fakeBackend();
+  // a desk of a bank, as its own firm record (the desk rule for calls is still Collin's - this only adds the name)
+  let r = plain(await A.addName({ kind: 'firm', name: 'Wells Fargo Investment Institute', aliases: ['WFII', ' '] }, deps));
+  assert.deepStrictEqual(r, { sent: true, why: null, firmId: 'wells-fargo-investment-institute' });
+  assert.deepStrictEqual(plain(db.firms[0].aliases), ['WFII']);
+  assert.strictEqual(db.firms[0].added_by, 'app z300');
+  // a name already on the list is not added twice
+  r = plain(await A.addName({ kind: 'firm', name: 'BofA' }, deps));
+  assert.strictEqual(r.sent, false);
+  assert.ok(/already on the list/.test(r.why));
+  // the reader now finds the new firm by its alias
+  const p = plain(A.parse('WFII raises $SPY target to $800', { postedAt: '2026-12-24' }));
+  assert.strictEqual(p.calls[0].firmId, 'wells-fargo-investment-institute');
+  // an analyst at a firm: the analyst row + a dated tenure row
+  r = plain(await A.addName({ kind: 'analyst', name: 'Savita Subramanian', firmId: 'bank-of-america', since: '2026-12-25' }, deps));
+  assert.strictEqual(r.sent, true);
+  assert.deepStrictEqual([db.analysts[0].name, db.analyst_firm_tenure[0].firm_id, db.analyst_firm_tenure[0].started_on], ['Savita Subramanian', 'bank-of-america', '2026-12-25']);
+  // not signed in: nothing is sent
+  assert.strictEqual((await A.addName({ kind: 'firm', name: 'Fundstrat' }, Object.assign({}, deps, { signedIn: false }))).sent, false);
+  // the log: newest first, firms added from the app (not the z246 seed) and analysts with their firm
+  db.firms.push({ id: 'ubs', name: 'UBS', added_by: 'postgres (seed z246)', added_at: '2026-12-22T09:50:00Z' });
+  const log = plain(await A.namesLog(deps));
+  assert.strictEqual(log.why, null);
+  assert.deepStrictEqual(log.rows.map(x => [x.kind, x.name, x.firmId]), [['analyst', 'Savita Subramanian', 'bank-of-america'], ['firm', 'Wells Fargo Investment Institute', 'wells-fargo-investment-institute']]);
+  // firms another device added join the list
+  db.firms.push({ id: 'fundstrat', name: 'Fundstrat', aliases: ['Fundstrat Global'], added_by: 'app z300', added_at: '2026-12-25T12:00:00Z' });
+  assert.strictEqual(await A.loadBackendFirms(deps), 1);
+  assert.strictEqual(A.firmFor('Fundstrat Global').id, 'fundstrat');
+  assert.ok(src('pages/probability.js').includes('_namesCard()') && src('pages/probability.js').includes('_wireNames(host)'));
 });
 
 const only = process.argv[2];

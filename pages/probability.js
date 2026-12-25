@@ -516,6 +516,60 @@ function _analystPasteCard(today) {
       <div id="ac-preview" style="margin-top:8px"></div>
     </div>`;
 }
+// z300 (Claude Duet, 12-25 - STATUS §1r entry 82, Collin 12-23 2157 ET: "please allow to add names and keep a log of them"):
+// add a firm (a bank's desk or arm too) or an analyst; the backend keeps each name with who added it and when (insert-only)
+function _namesCard() {
+  if (typeof window === 'undefined' || !window.AnalystCalls) return '';
+  const firms = window.AnalystCalls.FIRMS.slice().sort((a, b) => a.name.localeCompare(b.name));
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  return `
+    <div class="company-card">
+      <h4>Add a name <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· a firm, a bank's desk or an analyst · kept with who added it and when · nothing is ever deleted</span></h4>
+      <div class="call-form">
+        <label><span>Kind</span><select id="nm-kind"><option value="firm">Firm / desk</option><option value="analyst">Analyst</option></select></label>
+        <label><span>Name</span><input id="nm-name" placeholder="Wells Fargo Investment Institute"></label>
+        <label id="nm-alias-wrap"><span>Other names (comma)</span><input id="nm-aliases" placeholder="WFII"></label>
+        <label id="nm-firm-wrap" style="display:none"><span>At firm</span><select id="nm-firm">${firms.map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')}</select></label>
+        <button class="btn" id="nm-add" style="font-size:11px">+ Add name</button>
+      </div>
+      <div id="nm-msg" style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);margin-top:6px"></div>
+      <details id="nm-log-wrap" style="margin-top:6px"><summary style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);cursor:pointer">Names added (the log)</summary><div id="nm-log" style="font-family:var(--mono);font-size:10px"></div></details>
+    </div>`;
+}
+function _wireNames(host) {
+  const A = (typeof window !== 'undefined') ? window.AnalystCalls : null;
+  if (!A || !host.querySelector('#nm-add')) return;
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const kind = host.querySelector('#nm-kind');
+  kind.addEventListener('change', () => {
+    host.querySelector('#nm-firm-wrap').style.display = kind.value === 'analyst' ? '' : 'none';
+    host.querySelector('#nm-alias-wrap').style.display = kind.value === 'firm' ? '' : 'none';
+  });
+  const showLog = async () => {
+    const box = host.querySelector('#nm-log');
+    box.textContent = 'reading…';
+    const r = await A.namesLog();
+    box.innerHTML = r.why ? `<span style="color:var(--neg)">${esc(r.why)}</span>` : (r.rows.length
+      ? '<table class="calls-table"><thead><tr><th>Added</th><th>Kind</th><th>Name</th><th>Firm / details</th><th>By</th></tr></thead><tbody>'
+        + r.rows.map(x => `<tr><td>${esc(String(x.addedAt || '').slice(0, 16).replace('T', ' '))}</td><td>${esc(x.kind)}</td><td style="font-weight:700">${esc(x.name)}</td><td>${esc(x.kind === 'analyst' ? ((A.FIRMS.find(f => f.id === x.firmId) || {}).name || '') : x.detail)}</td><td>${esc(x.addedBy)}</td></tr>`).join('')
+        + '</tbody></table>'
+      : 'No names added from the app yet.');
+  };
+  host.querySelector('#nm-log-wrap').addEventListener('toggle', e => { if (e.target.open) showLog(); });
+  host.querySelector('#nm-add').addEventListener('click', async () => {
+    const msg = host.querySelector('#nm-msg');
+    const name = (host.querySelector('#nm-name').value || '').trim();
+    if (!name) { msg.textContent = 'a name is needed'; return; }
+    msg.textContent = 'adding…';
+    const r = kind.value === 'firm'
+      ? await A.addName({ kind: 'firm', name, aliases: (host.querySelector('#nm-aliases').value || '').split(',') })
+      : await A.addName({ kind: 'analyst', name, firmId: host.querySelector('#nm-firm').value, since: new Date().toISOString().slice(0, 10) });
+    if (kind.value === 'firm' && r.sent && typeof addCallSource === 'function') addCallSource(name);
+    msg.innerHTML = r.sent ? `✓ ${esc(name)} added${r.why ? ` · <span style="color:var(--amber)">${esc(r.why)}</span>` : ''}` : `<span style="color:var(--neg)">not added - ${esc(r.why)}</span>`;
+    if (r.sent && host.querySelector('#nm-log-wrap').open) showLog();
+  });
+}
+
 function _wireAnalystPaste(host) {
   const A = (typeof window !== 'undefined') ? window.AnalystCalls : null;
   const btn = host.querySelector('#ac-read');
@@ -599,7 +653,7 @@ function renderCallsView(host) {
       <td style="color:var(--ink-faint)">${c.days != null ? c.days + 'd' : '—'}</td>
       <td><button class="btn btn-ghost" data-callrm="${c.id}" style="font-size:9px;padding:2px 7px">✕</button></td>
     </tr>`).join('');
-  host.innerHTML = _callsSubNav() + _analystPasteCard(today) + `
+  host.innerHTML = _callsSubNav() + _analystPasteCard(today) + _namesCard() + `
     <div class="company-card">
       <h4>Log a call <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· who said it, what they said, when · tracked from that date forward</span></h4>
       <div class="call-form">
@@ -639,13 +693,20 @@ function renderCallsView(host) {
     const note = (host.querySelector('#call-note').value || '').trim();
     if (!source || !ticker) { host.querySelector('#calls-msg').textContent = 'source + ticker required'; return; }
     const all = loadCalls();
-    all.push({ id: `${ticker}-${date}-${Date.now()}`, source, ticker, direction, date, note,
-      priceAtCall: _callPriceAt(ticker, date), createdAt: new Date().toISOString() });
+    // z300: every call gets its firm (a known one, or a new firm from the source's name) and goes to the backend's
+    // analyst_calls too - before, 'Log a call' saved no firm and the Sync button skipped it (analyst_calls held 0 rows)
+    const AC = (typeof window !== 'undefined') ? window.AnalystCalls : null;
+    const firm = AC && source.toLowerCase() !== 'me' ? AC.firmFor(source) : null;
+    const call = { id: `${ticker}-${date}-${Date.now()}`, source, firmId: firm ? firm.id : null, ticker, direction, date, note,
+      priceAtCall: _callPriceAt(ticker, date), createdAt: new Date().toISOString() };
+    all.push(call);
     saveCalls(all);
     if (typeof flashStatus === 'function') flashStatus(`Logged ${source} · ${direction} ${ticker}`, 'success');
+    if (AC && call.firmId) AC.pushToBackend([call]).catch(() => {});
     renderProbabilityTab();
   });
   _wireAnalystPaste(host);
+  _wireNames(host);
   host.querySelectorAll('[data-callrm]').forEach(b => b.addEventListener('click', () => {
     const id = b.getAttribute('data-callrm');
     // z241 keep-forever: removing a call is the owner's decision - asked once, then recorded (a tombstone that travels in
@@ -665,7 +726,7 @@ function renderCallsView(host) {
       // already there are left as they are (e.g. calls added before migration analyst_records_z246 was applied)
       let extra = '';
       try {
-        const AC = window.AnalystCalls, mine = loadCalls().filter(c => c.firmId && c.ticker);
+        const AC = window.AnalystCalls, mine = loadCalls().filter(c => c.ticker && (c.firmId || (c.source && String(c.source).toLowerCase() !== 'me')));   // z300: hand-logged calls too
         if (AC && mine.length) { const b = await AC.pushToBackend(mine); extra = b.why ? ` · analyst records: ${b.why}` : ` · analyst records: ${b.sent} sent (ones already there kept as they were)`; }
       } catch (e) {}
       // z244: only the owner's device writes the shared record (GitHub token or the owner sign-in)
