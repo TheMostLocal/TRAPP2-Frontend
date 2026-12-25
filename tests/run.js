@@ -1737,6 +1737,7 @@ test('z288 the company card lists the customers its 10-K names; the description 
   const fresh = await enrichTicker('ZZ', 'Zed');
   assert.strictEqual(fresh.description, 'Polygon text about ZZ.');                        // no 10-K: the chain as before
   assert.ok(+((src('index.html').match(/app\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 288 && /var want = '20260615z(29\d|2[89]\d|[3-9]\d\d)'/.test(src('index.html')) && +((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 288);   // z289 bumped businessweb.js
+  assert.ok(+((src('index.html').match(/app\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 288 && +((src('index.html').match(/var want = '20260615z(\d+)'/) || [])[1] || 0) >= 288 && +((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 288);   // z295 bumped app.js   // z289 bumped businessweb.js
 });
 
 test('z289 segments: parts under their parent on the filings card; revenue by place on the company card and in the Companies view', async () => {
@@ -1868,7 +1869,69 @@ test('z291 the Trading Floor on the Bets strip: the nine with their books, the f
   assert.ok(info2 && !info2.floor);
   sb2.BotMirror.badge();
   assert.ok(!el.innerHTML.includes('data-floor'));
-  assert.ok(src('index.html').includes('botmirror.js?v=20260615z291'));
+  assert.ok(+((src('index.html').match(/botmirror\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 291);   // z295 bumped botmirror.js
+});
+
+test('z295 the decision log on the trade receipt: the desk\'s record as first written, its review against the market', async () => {
+  const vm = require('vm');
+  const calls = [];
+  const DOC = { asOf: '2026-12-24T17:40:00Z', build: 'z295', exitNote: 'asStood = …', reviewBasis: 'daily closes …', records: {
+    'PLTR-1': { id: 'PLTR-1', ticker: 'PLTR', desk: 'VAL', recordedAt: '2026-12-24T15:07:29Z', atEntry: true, instrument: 'shares', status: 'open',
+      thesis: { text: 'CORE · conf 0.79 · score 0.31. Triggers: trend +0.54', more: ['LONG horizon (~180 sessions, min hold 15)'], kind: 'opinion' },
+      evidence: [{ signal: 'trend', value: 0.539, leaned: 'its way', kind: 'model estimate' }, { signal: 'meanReversion', value: -0.02, leaned: 'against', kind: 'model estimate' }],
+      context: [{ what: 'price', value: '208.55 USD', kind: 'fact', asOf: '2026-12-24T15:00:06+00:00' }, { what: 'credit', value: 'A stable (model)', kind: 'model estimate', asOf: '2026-12-23' }],
+      conviction: { score: 0.309, confidence: 0.789, longTermLean: 0.709, note: 'confidence in the call - not a probability of winning' },
+      sizing: { notional: 893.45, allocationPct: 0.84, riskPct: 0.209, sizedBy: 'risk budget', stopDistPct: 25 },
+      exit: { entryPrice: 208.55, stop: 156.4125, target: null, minHoldDays: 15, plannedExitBy: '2027-09-02', horizon: 'long', asStood: false },
+      knew: { decided: '2026-12-24T15:05:00+00:00', quote: '2026-12-24T15:00:06+00:00', web: '2026-12-24T14:22:30Z' }, review: null },
+    'XOM-1': { id: 'XOM-1', ticker: 'XOM', desk: 'VAL', recordedAt: '2026-12-24T17:40:00Z', atEntry: false, instrument: 'option', status: 'closed',
+      thesis: { text: 'SWING · conf 0.70' }, evidence: [], context: [], conviction: {}, sizing: {}, exit: { asStood: true }, knew: {},
+      review: { holdDays: 10, tradePct: 68.3, stockPct: 0.6, stockFrom: 'prices', marketPct: -1.55, sectorEtf: 'XLE', sectorPct: -0.47,
+                vsMarketPts: 2.15, vsSectorPts: 1.07, won: true, read: 'won and beat the market', lesson: { verdict: 'win', validated: ['trend'], misled: ['meanReversion'] } } } } };
+  const mk = fetch => {
+    const sb = { console, Date, JSON, Math, String, Number, Array, Object, Promise, isFinite, Set, Map, Intl,
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      document: { getElementById: () => null, createElement: () => ({}), querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, hidden: false },
+      setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, fetch };
+    sb.window = sb;
+    vm.createContext(sb);
+    vm.runInContext(src('botmirror.js'), sb);
+    return sb;
+  };
+  const sb = mk(async u => { calls.push(u); return u.includes('/TRAPP2-BOT/main/data/floor/decisions.json') ? { ok: true, json: async () => DOC } : { ok: false, json: async () => null }; });
+  const rec = await sb.BotMirror.decision('PLTR-1');
+  assert.strictEqual(rec.ticker, 'PLTR');
+  assert.strictEqual(rec._file.asOf, '2026-12-24T17:40:00Z');
+  assert.strictEqual(await sb.BotMirror.decision('nope'), null);
+  assert.strictEqual(calls.filter(u => u.includes('decisions.json')).length, 1);           // kept 5 minutes
+  const n404 = [];
+  const sb2 = mk(async u => { n404.push(u); return { ok: false, json: async () => null }; });
+  assert.strictEqual(await sb2.BotMirror.decision('PLTR-1'), null);
+  assert.strictEqual(await sb2.BotMirror.decision('PLTR-1'), null);
+  assert.strictEqual(n404.length, 2);                                                       // a miss is never cached
+  // the receipt's section, with app.js's own code
+  const { botDecisionHtml } = load(['botDecisionHtml'], { globals: { escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;') } });
+  const h = botDecisionHtml(rec);
+  assert.ok(h.includes("Decision log · the desk's record") && h.includes('recorded 2026-12-24 15:07 UTC · at the entry'), h.slice(0, 600));
+  assert.ok(h.includes('CORE · conf 0.79') && h.includes('>opinion</span>') && h.includes('LONG horizon (~180 sessions, min hold 15)'));
+  assert.ok(h.includes('trend +0.54') && h.includes('meanReversion -0.02') && h.includes("green leaned the trade's way, red against"));
+  assert.ok(h.includes('price: <strong style="color:var(--ink)">208.55 USD</strong>') && h.includes('as of 2026-12-24 15:00 UTC') && h.includes('>model estimate</span>'));
+  assert.ok(h.includes('confidence in the call - not a probability of winning'));
+  assert.ok(h.includes('$893.45 · 0.84 % of the bankroll · risk 0.209 % · stop 25 % away') && h.includes('sized by: risk budget'), h);
+  assert.ok(h.includes('entry 208.55 · stop 156.4125 · target — · min hold 15 sessions · planned exit by 2027-09-02 · long horizon') && !h.includes('as they stood'));
+  assert.ok(h.includes('decided 2026-12-24 15:05 UTC · its quote 2026-12-24 15:00 UTC · Business Web as of 2026-12-24 14:22 UTC'));
+  assert.ok(!h.includes('Against the market'));                                            // open: no review yet
+  const x = botDecisionHtml(await sb.BotMirror.decision('XOM-1'));
+  assert.ok(x.includes('the stock +0.60 % its way (the option +68.3 %) · SPY −1.55 % · XLE −0.47 % over 10 days'), x);
+  assert.ok(x.includes('+2.15 pts vs SPY</strong> · +1.07 pts vs XLE - won and beat the market') && x.includes('validated: trend') && x.includes('misled by: meanReversion'));
+  assert.ok(x.includes("later, from the trade's entry fields") && x.includes('as they stood when this record was first written'));
+  assert.ok(botDecisionHtml(null).includes('No record for this trade yet'));
+  assert.ok(botDecisionHtml(Object.assign({}, rec, { status: 'closed' })).includes("the review is added at the bot's next pass"));
+  // wired into the receipt; the versions moved together
+  const a = src('app.js');
+  assert.ok(a.includes('<div id="bot-receipt-decision">') && a.includes('BM.decision(bet.id).then(rec => { if (decEl) decEl.innerHTML = botDecisionHtml(rec); })'));
+  assert.ok(+((/var APP_JS_BUILD = '20260615z(\d+)'/.exec(a) || [])[1] || 0) >= 295 && /app\.js\?v=20260615z(29[5-9]|[3-9]\d\d)/.test(src('index.html')) && /var want = '20260615z(29[5-9]|[3-9]\d\d)'/.test(src('index.html')))   // z297 merge: z295 or a later build;
+  assert.ok(src('index.html').includes('botmirror.js?v=20260615z295'));
 });
 
 

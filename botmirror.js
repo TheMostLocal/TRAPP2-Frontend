@@ -25,6 +25,8 @@
 
    z186 — the strip also shows the runner's RISK BOOK (drawdown throttle, exposures, sector caps, shorts).
 
+   z295 — BotMirror.decision(id): the trade's decision log record (TRAPP2-BOT data/floor/decisions.json) for its receipt.
+
    z122 — the bot is AUTONOMOUS: the Bets tab offers nothing that runs, trades or
    sends. Removed there: Run Scan, Rebalance Cash, Retrain, Import Repo / File,
    Commit, the editable cash card, Run now, Send to runner / Discard. Nothing is
@@ -141,6 +143,31 @@
       return { asOf: d.asOf || null, floor: d.floor || null, bankroll: d.bankroll,
                members: d.members.map(m => ({ id: m.id, role: m.role || '', trading: !!m.trading, status: m.status || '', score: m.score || null })) };
     } catch (e) { return null; }
+  }
+  // z295: THE DECISION LOG (build #10, §1o chip 4) - TRAPP2-BOT data/floor/decisions.json: one record per trade as the bot
+  // first wrote it (thesis, evidence, context, conviction, sizing, the exit plan, what it knew when) and a closed trade's
+  // review against SPY and its sector's ETF. Read when a trade's receipt opens; kept 5 minutes; a miss is never cached.
+  const DEC = { at: 0, doc: null, p: null };
+  function fetchDecisions() {
+    const now = Date.now();
+    if (DEC.doc && now - DEC.at < 300000) return Promise.resolve(DEC.doc);
+    if (DEC.p) return DEC.p;
+    DEC.p = (async () => {
+      try {
+        const r = await fetch(`${RAW()}/TRAPP2-BOT/main/data/floor/decisions.json?_v=${Math.floor(now / 300000)}`, { cache: 'no-store' });
+        if (!r.ok) return null;
+        const d = await r.json();
+        if (!d || !d.records || typeof d.records !== 'object' || Array.isArray(d.records)) return null;
+        DEC.doc = d; DEC.at = Date.now();
+        return d;
+      } catch (e) { return null; } finally { DEC.p = null; }
+    })();
+    return DEC.p;
+  }
+  async function decision(id) {
+    const d = await fetchDecisions();
+    const r = d && id ? d.records[id] : null;
+    return r && typeof r === 'object' ? Object.assign({}, r, { _file: { asOf: d.asOf || null, exitNote: d.exitNote || '', reviewBasis: d.reviewBasis || '' } }) : null;
   }
   function mirrorFrom(J) {
     if (typeof window.loadBotState !== 'function' || typeof window.saveBotState !== 'function') return null;
@@ -392,5 +419,5 @@
   setInterval(() => { if (ON() && betsVisible()) sync('timer'); }, 120000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && ON() && betsVisible()) sync('resume'); });
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('.tab-btn[data-tab="bets"]')) setTimeout(() => sync('tab'), 300); }, true);
-  window.BotMirror = { sync, session, mirrorFrom, holidays, earlyCloses, strip, on: ON, fetchFloor };
+  window.BotMirror = { sync, session, mirrorFrom, holidays, earlyCloses, strip, on: ON, fetchFloor, fetchDecisions, decision };
 })();
