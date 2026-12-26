@@ -20696,19 +20696,21 @@ function _tapeQuote(ticker, row, nowMs) {
     }
     return { price, pct, closeLabel };
   }
-  // Closed: a close from the book row and / or the backend tape; the newer wins (a tie keeps the book's)
+  // Closed: a close from the book row and / or the backend tape; the newer wins (a tie keeps the book's). The % is that
+  // same close's own day or nothing: _tapeChangePct's price-history fallback can hand back another day's move (AMZN
+  // +1.91 %, GLD -1.53 % - Dec 18's - beside Dec 24 closes, entry 110), so it isn't used here.
+  pct = null;
   const rp = (row && row.price != null && isFinite(row.price) && row.price > 0) ? +row.price : null;
   const rd = rp != null ? _tapeRowDate(row, nowMs) : null;
   let tc = null;
   try { tc = typeof vTapeCloseOf === 'function' ? vTapeCloseOf(ticker, nowMs) : null; } catch (e) {}
   if (tc && (rp == null || (rd && tc.date > rd) || (!rd))) {
     price = tc.price;
-    pct = tc.changePct != null && isFinite(tc.changePct) ? tc.changePct / 100 : pct;
+    pct = tc.changePct != null && isFinite(tc.changePct) ? tc.changePct / 100 : null;
     closeLabel = tc.label;
   } else if (rp != null) {
     price = rp;
-    const dp = _tapeRowDayPct(row);
-    if (dp != null) pct = dp;
+    pct = _tapeRowDayPct(row);
     const d = rd || _tapeFallbackCloseDate(nowMs);
     closeLabel = d ? _closeLabelFor(d) : null;
   }

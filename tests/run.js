@@ -2740,7 +2740,7 @@ test('Z313 books for every visitor: a browser with nothing stored seeds the five
   assert.ok(now.stored.includes('https://raw.githubusercontent.com/TheMostLocal/TRAPP2-4/main/data/master.csv'));
   assert.strictEqual(now.warns.length, 0);
 });
-function z313Tape({ now, row, tape } = {}) {
+function z313Tape({ tape, stalePct } = {}) {   // stalePct: what the price-history fallback would say (another day's move)
   const a = src('app.js');
   const pre = 'const V_TAPE_STALE_MAX_MIN = 24 * 60;\nconst V_TAPE_LAST_CLOSE_MAX_MIN = 7 * 24 * 60;\nvar _ET_PARTS_FMT = null;\n'
             + a.slice(a.indexOf('\nconst MKT_OPEN_MIN'), a.indexOf('\n// Kept for back-compat with every existing call site'));   // the market clock: constants, holidays, marketSession, lastTradingDate
@@ -2752,7 +2752,7 @@ function z313Tape({ now, row, tape } = {}) {
   const VTAPE = { byTicker: tape || {} };
   const vTapePrice = () => null;                              // a weekend: the backend tape is past its 24 h limit
   return load(names.concat(['_tapeChangePctStub']).filter(n => n !== '_tapeChangePctStub'), {
-    pre: pre + 'const _tapeChangePct = () => null;\n', globals: { VTAPE, vTapePrice } });
+    pre: pre + 'const _tapeChangePct = () => (typeof STALE_PCT === "number" ? STALE_PCT : null);\n', globals: { VTAPE, vTapePrice, STALE_PCT: stalePct } });
 }
 test('Z313 SR-76 after a reload the tape still dates every old price and shows its %, from the book or the tape', () => {
   const sat = Date.parse('2026-12-26T18:30:00Z');                  // Saturday 1:30 PM ET, the site check
@@ -2772,6 +2772,17 @@ test('Z313 SR-76 after a reload the tape still dates every old price and shows i
   q = f._tapeQuote('MSFT', { ticker: 'MSFT', price: 450, rawRow: { date: '2026-12-22' } }, sat);
   assert.strictEqual(q.price, 466.10);
   // an index or currency row with no date and no tape point: the last trading day (Dec 25 is a holiday)
+  // the % belongs to the close shown or is left off: a price-history fallback can give another day's move (entry 110:
+  // AMZN +1.91 % and GLD -1.53 %, Dec 18's, beside Dec 24 closes)
+  const g = z313Tape({ tape: { GLD: { price: 412.4, currency: 'USD', converted: true, asOf: '2026-12-25T00:59:00Z', date: '2026-12-24' } }, stalePct: -0.0153 });
+  q = g._tapeQuote('GLD', { ticker: 'GLD', price: null }, sat);
+  assert.strictEqual(q.closeLabel, 'Dec 24 close'); assert.strictEqual(q.pct, null, 'no prevClose on the tape point: no %, not Dec 18');
+  q = g._tapeQuote('AMZN', { ticker: 'AMZN', price: 231.2, rawRow: { date: '2026-12-24' } }, sat);
+  assert.strictEqual(q.pct, null, 'a book row with no move of its own: no %');
+  q = g._tapeQuote('AMZN', { ticker: 'AMZN', price: 231.2, rawRow: { date: '2026-12-24', changepct: '0.35' } }, sat);
+  near(q.pct, 0.0035, 1e-9);
+  // in a session the history fallback still counts (it guards its own date there)
+  assert.strictEqual(g._tapeQuote('AMZN', { ticker: 'AMZN', price: 231.2 }, Date.parse('2026-12-29T16:00:00Z')).pct, -0.0153);
   q = f._tapeQuote('^GSPC', { ticker: '^GSPC', price: 7400.12, rawRow: { changepct: '0.3' } }, sat);
   assert.strictEqual(q.closeLabel, 'Dec 24 close'); near(q.pct, 0.003, 1e-9);
   // a weekday before the open: yesterday's close, not today's
