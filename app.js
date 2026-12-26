@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z320';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z322';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -8515,7 +8515,7 @@ function openSourcesModal() {
   const anAnonEl = document.getElementById('analytics-supabase-anon-input');
   if (anAnonEl && typeof getAnalyticsSupabaseAnon === 'function') anAnonEl.value = getAnalyticsSupabaseAnon();
   const anStatus = document.getElementById('analytics-supabase-status');
-  if (anStatus) anStatus.textContent = (typeof analyticsSupabaseConfigured === 'function' && analyticsSupabaseConfigured()) ? '● connected' : '';
+  if (anStatus) { anStatus.textContent = (typeof analyticsSupabaseConfigured === 'function' && analyticsSupabaseConfigured()) ? '● connected' : ''; anStatus.style.color = 'var(--ink-faint)'; }   // z322: a sync's answer may have coloured it
   document.getElementById('sheet-url-input').value = getSheetUrls().join('\n');
   const macroBaseEl = document.getElementById('macro-base-input');
   if (macroBaseEl) macroBaseEl.value = (typeof getMacroBaseOverride === 'function' ? getMacroBaseOverride() : '');
@@ -8617,7 +8617,7 @@ document.getElementById('analytics-supabase-save-btn')?.addEventListener('click'
   if (typeof setAnalyticsSupabaseConfig === 'function') setAnalyticsSupabaseConfig(url, anon);
   const st = document.getElementById('analytics-supabase-status');
   const ok = (typeof analyticsSupabaseConfigured === 'function' && analyticsSupabaseConfigured());
-  if (st) st.textContent = ok ? '● connected' : '';
+  if (st) { st.textContent = ok ? '● connected' : ''; st.style.color = 'var(--ink-faint)'; }
   // Force a re-pull of grades from the new source on next render.
   try { _backendResearchFetched = false; if (typeof loadBackendResearch === 'function') loadBackendResearch().catch(() => {}); } catch {}
   if (typeof flashStatus === 'function') flashStatus(ok ? 'Analytics Supabase connected — grades + regime will load from here' : 'Analytics Supabase config cleared', 'success');
@@ -19551,8 +19551,8 @@ document.getElementById('prob-sync-supabase-btn')?.addEventListener('click', asy
   try {
     const n = await analyticsSupabasePushKV();
     const why = n ? '' : analyticsPushWhy();                                        // z318: say why nothing was sent
-    if (typeof flashStatus === 'function') flashStatus(why || `Pushed ${n} probability row(s) to Supabase analytics_kv`, why ? 'error' : n ? 'success' : '');
-  } catch { if (typeof flashStatus === 'function') flashStatus('Supabase push failed — check the Analytics config under Data Sources', 'error'); }
+    analyticsSyncSay('prob-status', why || (n ? `Pushed ${n} probability row(s) to Supabase analytics_kv` : 'Nothing to send yet - no theses or calls saved on this device.'), why ? 'error' : n ? 'success' : '');
+  } catch { analyticsSyncSay('prob-status', 'Supabase push failed — check the Analytics config under Data Sources', 'error'); }
   finally { if (btn) { btn.textContent = orig; btn.disabled = false; } }
 });
 
@@ -40111,6 +40111,14 @@ function analyticsPushWhy(code = _analyticsLastPushError) {
   return `Not sent: Supabase answered ${String(code).replace('http-', 'HTTP ')}.`;
 }
 if (typeof window !== 'undefined') window.analyticsPushWhy = analyticsPushWhy;
+// z322 (Claude Duet, 12-26, the live check after z318): flashStatus writes to #status, which sits in the Valuation page's
+// toolbar, so on Probability and in the Data Sources window a sync's answer - sent or not - was written where nobody could
+// see it. This also writes it beside the button that was pressed, where it stays until the next press.
+function analyticsSyncSay(id, msg, cls = '') {
+  const el = document.getElementById(id);
+  if (el) { el.textContent = msg; el.style.color = cls === 'error' ? 'var(--red)' : cls === 'success' ? 'var(--green)' : 'var(--ink-dim)'; }
+  if (typeof flashStatus === 'function') flashStatus(msg, cls);
+}
 
 // Push the research grades the app currently holds → research_grades table.
 async function analyticsSupabasePushGrades() {
@@ -40201,14 +40209,13 @@ async function analyticsSupabasePushAll() {
   // so the app no longer pushes them - a push from a browser overwrote the pipeline's rows (last writer won).
   const grades = 0, regime = 0;
   const kv = await analyticsSupabasePushKV();
-  if (typeof flashStatus === 'function') {
-    if (kv === 0 && _analyticsLastPushError) {
-      flashStatus(analyticsPushWhy(), 'error');                                       // z318
-    } else if (kv === 0) {
-      flashStatus('Nothing to push yet — no theses or calls saved.', 'warn');
-    } else {
-      flashStatus(`Pushed ${kv} analytics rows (theses + calls) to Supabase`, 'success');
-    }
+  // z322: said beside Sync Analytics Now too (Data Sources), not only in the Valuation page's toolbar
+  if (kv === 0 && _analyticsLastPushError) {
+    analyticsSyncSay('analytics-supabase-status', analyticsPushWhy(), 'error');       // z318
+  } else if (kv === 0) {
+    analyticsSyncSay('analytics-supabase-status', 'Nothing to push yet — no theses or calls saved.', 'warn');
+  } else {
+    analyticsSyncSay('analytics-supabase-status', `Pushed ${kv} analytics rows (theses + calls) to Supabase`, 'success');
   }
   return { grades, regime, kv, error: _analyticsLastPushError };
 }

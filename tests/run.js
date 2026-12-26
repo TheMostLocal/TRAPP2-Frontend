@@ -647,6 +647,50 @@ test('Z318 theses and calls go to the database only from the signed-in owner, an
   assert.ok(/analyticsPushWhy/.test(src('pages/probability.js')));
 });
 
+// ------------------------------------------------------------------------------------------------ z322 ---
+test('Z322 a sync\'s answer shows beside the button that was pressed, not only in the Valuation page\'s toolbar', async () => {
+  // the live check after z318: signed out, Sync to Supabase on Probability showed nothing - flashStatus writes to #status,
+  // which is inside the Valuation page
+  const html = src('index.html');
+  const panel = id => { const at = html.indexOf(`id="${id}"`); assert.ok(at > 0, id); const m = [...html.slice(0, at).matchAll(/data-panel="([a-z]+)"/g)]; return m[m.length - 1][1]; };
+  assert.strictEqual(panel('status'), 'valuation');
+  assert.strictEqual(panel('prob-status'), 'probability');
+  const beside = (btn, st) => { const a = html.indexOf(`id="${btn}"`), b = html.indexOf(`id="${st}"`); assert.ok(a > 0 && b > a && b - a < 700, `${st} sits just after ${btn}`); };
+  beside('prob-sync-supabase-btn', 'prob-status');
+  beside('analytics-supabase-sync-btn', 'analytics-supabase-status');
+
+  const run = async ({ kv = 0, err = null }) => {
+    const els = { 'prob-status': { style: {} }, 'analytics-supabase-status': { style: {} } }, flashed = [];
+    const app = src('app.js'), at = app.indexOf("document.getElementById('prob-sync-supabase-btn')?.addEventListener('click', async () => {");
+    assert.ok(at > 0);
+    const body = app.slice(app.indexOf('async () => {', at), app.indexOf('\n});', at) + 2).replace(/\r/g, '');
+    const btn = { textContent: 'Sync to Supabase', disabled: false };
+    const f = load(['analyticsPushWhy', 'analyticsSyncSay', 'analyticsSupabasePushAll'], {
+      pre: `let _analyticsLastPushError = null; box.setErr = v => { _analyticsLastPushError = v; }; const press = ${body}; box.press = () => press();`,
+      globals: {
+        box: run, document: { getElementById: id => (id === 'prob-sync-supabase-btn' ? btn : els[id] || null) }, flashStatus: (m, c) => flashed.push([m, c]),
+        analyticsSupabaseConfigured: () => true, analyticsSupabasePushKV: async () => { run.setErr(err); return kv; },
+      },
+    });
+    await run.press();
+    const all = await f.analyticsSupabasePushAll();
+    assert.strictEqual(btn.textContent, 'Sync to Supabase'); assert.strictEqual(btn.disabled, false);
+    return { prob: els['prob-status'], src: els['analytics-supabase-status'], flashed, all };
+  };
+  let r = await run({ err: 'not-owner' });                                    // a visitor, or his device signed out
+  for (const el of [r.prob, r.src]) {
+    assert.ok(/^Not sent: sign in under Data Sources/.test(el.textContent), el.textContent);
+    assert.strictEqual(el.style.color, 'var(--red)');
+  }
+  assert.strictEqual(r.flashed.length, 2);                                    // the Valuation toolbar still gets it
+  r = await run({ kv: 9 });
+  assert.ok(/^Pushed 9 /.test(r.prob.textContent) && /^Pushed 9 /.test(r.src.textContent));
+  assert.strictEqual(r.prob.style.color, 'var(--green)');
+  assert.strictEqual(r.all.kv, 9);
+  r = await run({});                                                          // signed in, nothing saved on this device
+  assert.ok(/^Nothing to send yet/.test(r.prob.textContent) && /^Nothing to push yet/.test(r.src.textContent));
+});
+
 // ------------------------------------------------------------------------------------------------ z243 ---
 // numeraire.js is one closure, so it is run whole in a small sandbox (no page) and read through window.Numeraire.
 function numeraireSandbox(loader) {
