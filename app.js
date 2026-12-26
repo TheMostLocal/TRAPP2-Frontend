@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z305';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z310';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -817,7 +817,8 @@ async function fxHistoryUsdPer(ccy) {
   if (ccy in _fxHistCache) return _fxHistCache[ccy];
   const fd = (typeof window !== 'undefined' && window.VChart && window.VChart.fetchDaily) || null;
   if (!fd) return null;
-  for (const [t, inv] of [[`${ccy}USD=X`, false], [`USD${ccy}=X`, true], [`${ccy}=X`, true]]) {
+  const own = typeof FX_OFFICIAL_FIRST !== 'undefined' && FX_OFFICIAL_FIRST[ccy];   // z310: the riyal's one series, units per dollar
+  for (const [t, inv] of own ? [[own.pair, true]] : [[`${ccy}USD=X`, false], [`USD${ccy}=X`, true], [`${ccy}=X`, true]]) {
     try { const h = await fd(t); if (h && h.length > 20) return (_fxHistCache[ccy] = h.map(b => ({ d: b.d, v: inv ? 1 / b.c : b.c }))); } catch (e) {}
   }
   return (_fxHistCache[ccy] = null);
@@ -871,7 +872,7 @@ const FX_USD_PER_FALLBACK = {
   NZD: 0.609, CNY: 0.1479, HKD: 0.1282, TWD: 0.0312, KRW: 0.000659, INR: 0.01052,
   SGD: 0.779, MYR: 0.227, THB: 0.0288, IDR: 0.0000615, PHP: 0.01776, // PHP added
   SEK: 0.1056, NOK: 0.0985, DKK: 0.1551, PLN: 0.273, HUF: 0.00292,   // HUF added
-  CZK: 0.0461, RUB: 0.01205, TRY: 0.0252, ILS: 0.272, SAR: 0.2666,
+  CZK: 0.0461, RUB: 0.01205, TRY: 0.0252, ILS: 0.272, SAR: 1 / 3.75,   // SAR: the peg (z310; was 0.2666)
   AED: 0.2723, EGP: 0.0202, ZAR: 0.0553, BRL: 0.1795, MXN: 0.0581,
   CLP: 0.001065, COP: 0.000246, ARS: 0.000855, PEN: 0.266,           // CLP added
 };
@@ -885,6 +886,14 @@ const FX_SUBUNIT = { GBP_FROM: ['GBP', 0.01], };
 // rates (14:15 CET each working day; FRED H.10 as the check, TWD from it). TRAPP2-1's rates.json runs on the owner's
 // computer: when it's off, the file on the mirror ages and a currency it lacks fell to the hard-coded June-2026 table.
 // fxRatePick takes whichever DATED rate is newer - TRAPP2-1's (updatedAt) or the fixing (fixedAt) - per currency.
+// z310 (Claude Duet, Collin 12-26 "Please add Saudi riyal exchange rate in currencies"): currencies whose OFFICIAL rate goes
+// first, live quote or not. The riyal is pegged at 3.75 per dollar, and Yahoo's daily closes for it read 3.62-3.79 from
+// spring 2026 (3.6375 on 12-24) - as a quote that would also misprice every riyal listing (2222.SR). The rate is the IMF's
+// representative rate, reported by the Saudi Central Bank. `pair` is its Stock Book row, made here because no book lists
+// it (withOfficialFxRows); `peg` stands in until the official file has been read once.
+const FX_OFFICIAL_FIRST = {
+  SAR: { pair: 'USDSAR=X', name: 'USD/SAR', peg: 3.75, src: 'Saudi Central Bank rate (IMF)' },
+};
 const FX_OFFICIAL_URL = GH_RAW + '/TRAPP2-ANALYTICS/main/data/fx/official.json';
 const FX_OFFICIAL_KEY = 'valuatio.fxOfficial.v1';
 let _fxOfficialMem = null;
@@ -898,7 +907,10 @@ function _fxOfficialSlim(j) {
   const rates = {};
   for (const [c, v] of Object.entries(j.rates)) {
     const u = v ? +v.usdPer : NaN;
-    if (isFinite(u) && u > 0) rates[String(c).toUpperCase()] = { usdPer: u, date: v.date || null, fixedAt: v.fixedAt || null };
+    if (isFinite(u) && u > 0) {
+      const e = rates[String(c).toUpperCase()] = { usdPer: u, date: v.date || null, fixedAt: v.fixedAt || null };
+      if (v.prev && +v.prev.perUsd > 0) e.prev = { date: v.prev.date || null, perUsd: +v.prev.perUsd };   // z310: the day before (the riyal)
+    }
   }
   return { rates, latestDate: j.latestDate || null, fetchedAt: Date.now() };
 }
@@ -939,8 +951,44 @@ function fxRatePick(currency, liveCache, official) {
   const f = o?.rates?.[C];
   const off = (f && isFinite(+f.usdPer) && +f.usdPer > 0)
     ? { usdPer: +f.usdPer, at: Date.parse(f.fixedAt || f.date || '') || 0, src: 'ECB reference rate ' + (f.date || '') } : null;
+  const first = typeof FX_OFFICIAL_FIRST !== 'undefined' ? FX_OFFICIAL_FIRST[C] : null;   // z310: the riyal - its central bank's rate, never the quote
+  if (first) return off ? { usdPer: off.usdPer, at: off.at, src: `${first.src} ${f.date || ''}` } : { usdPer: 1 / first.peg, at: 0, src: `the ${first.peg} peg` };
   if (live && (!off || live.at >= off.at)) return live;
   return off || live;
+}
+// z310: the Stock Book row of each FX_OFFICIAL_FIRST pair, in the books' own CSV shape - so the Currencies tab, the
+// Valuation page, search and the Units picker read it like any other pair. One rate a day: no open, high, low or tape.
+function officialFxRows(official) {
+  return Object.entries(FX_OFFICIAL_FIRST).map(([ccy, o]) => {
+    const f = official && official.rates && official.rates[ccy];
+    const per = f && +f.usdPer > 0 ? +(1 / f.usdPer).toFixed(6) : o.peg;
+    const prev = f && f.prev && +f.prev.perUsd > 0 ? +f.prev.perUsd : null;
+    return {
+      ticker: o.pair, name: o.name, sector: 'Currencies', 'sub-sector': 'Foreign Exchange', industry: 'Foreign Exchange', currency: ccy,
+      price: String(per), closeyest: prev != null ? String(prev) : '',
+      change: prev != null ? String(+(per - prev).toFixed(6)) : '', changepct: prev != null ? String(+((per / prev - 1) * 100).toFixed(4)) : '',
+      date: (f && f.date) || '', fetched_at: (f && f.fixedAt) || '',
+      rate_source: f ? o.src + (f.date ? ', ' + f.date : '') : `the ${o.peg} peg (official rate not read yet)`,
+    };
+  });
+}
+// The books' merged rows + those pairs. A book that lists one keeps its row, at the official rate.
+async function withOfficialFxRows(sheet) {
+  if (!sheet || !Array.isArray(sheet.rows)) return sheet;
+  try {
+    let off = loadFxOfficial();
+    const age = off ? Date.now() - (off.fetchedAt || 0) : Infinity;
+    const lacks = off && Object.keys(FX_OFFICIAL_FIRST).some(c => !(off.rates || {})[c]);
+    // hourly; a copy without the riyal is asked again after 5 minutes. The books never wait more than 4 s for it.
+    if (age > (lacks ? 5 : 60) * 60 * 1000) off = (await Promise.race([fetchFxOfficialFile(), new Promise(r => setTimeout(() => r(null), 4000))])) || loadFxOfficial() || off;
+    const headers = Array.isArray(sheet.headers) ? sheet.headers : (sheet.headers = []);
+    for (const row of officialFxRows(off)) {
+      for (const h of Object.keys(row)) if (!headers.includes(h)) headers.push(h);
+      const own = sheet.rows.find(r => String(r.ticker || r.symbol || '').toUpperCase().trim() === row.ticker);
+      if (own) Object.assign(own, row); else sheet.rows.push(row);
+    }
+  } catch (e) { console.warn('[fx] official rows not added:', e.message); }
+  return sheet;
 }
 
 function fxRatesUsdPer(currency, liveOnly) {
@@ -4468,7 +4516,7 @@ async function fetchSheetData() {
   // 'auto' and 'av' leave URL order as-is (user controls precedence by line order)
 
   if (urls.length === 1) {
-    return fetchAnyDataSource(urls[0]);
+    return withOfficialFxRows(await fetchAnyDataSource(urls[0]));   // z310: + the riyal
   }
 
   const results = await Promise.all(urls.map(u =>
@@ -4546,13 +4594,13 @@ async function fetchSheetData() {
 
   console.log(`✓ Merged ${valid.length} sheets · ${rowsByTicker.size} unique tickers · ${Object.keys(mergedHistory).length} with price history`);
 
-  return {
+  return withOfficialFxRows({                               // z310: + the riyal
     headers: mergedHeaders,
     rows: Array.from(rowsByTicker.values()),
     priceHistory: mergedHistory,
     sourceCount: valid.length,
     tabs: valid.flatMap(r => r.tabs || []),
-  };
+  });
 }
 
 // Sort history ascending by date and dedupe duplicate dates.
@@ -8507,6 +8555,7 @@ const PRIMED_REFERENCE_TICKERS = [
   // EM + commodity currencies
   'USDMXN=X','USDBRL=X','USDINR=X','USDCNY=X','USDKRW=X','USDZAR=X','USDTRY=X',
   'USDSGD=X','USDHKD=X','USDSEK=X','USDNOK=X','USDPLN=X','USDTHB=X','USDIDR=X',
+  'USDSAR=X',   // z310: at its official rate (FX_OFFICIAL_FIRST)
   // Dollar index proxy + crypto FX
   'DX-Y.NYB','BTC-USD','ETH-USD','SOL-USD','XRP-USD','ADA-USD','DOGE-USD',
   // Foreign equity indices — these were misrouting to Currencies in the old
@@ -12879,7 +12928,7 @@ async function loadStockBook(forceRefresh = false) {
         chartLink:   sheetStr(row, 'chart_link', 'chartlink'),
         status: sheetStr(row, 'status') || row['column 1'] || null,
         priceHistory: sheet.priceHistory?.[tic] || null,
-        source: 'sheet',
+        source: row.rate_source ? 'official' : 'sheet',   // z310: a pair at its official rate (the riyal)
         rawRow: row,
       });
     });
@@ -13341,7 +13390,7 @@ function renderStockBook() {
               ${tdIf('marketCap', mcapCell)}
               ${hidePE ? '' : tdIf('pe', `<td>${r.pe != null ? r.pe.toFixed(2) : '—'}</td>`)}
               ${hideBeta ? '' : tdIf('beta', `<td>${r.beta != null ? r.beta.toFixed(2) : '—'}</td>`)}
-              ${tdIf('source', `<td><span class="sb-source-tag ${r.source.includes('sheet') ? 'sheet' : r.source.includes('av') ? 'av' : 'manual'}">${r.source}</span></td>`)}
+              ${tdIf('source', `<td><span class="sb-source-tag ${/sheet|official/.test(r.source) ? 'sheet' : r.source.includes('av') ? 'av' : 'manual'}"${r.rawRow && r.rawRow.rate_source ? ` title="${escapeHtml(r.rawRow.rate_source)}"` : ''}>${r.source}</span></td>`)}
               <td class="sb-action-cell">
                 <button class="sb-icon-btn" data-act="value" data-tic="${r.ticker}">Value</button>
                 ${r.isDerivative ? `<button class="sb-icon-btn" data-act="holdings" data-tic="${r.ticker}" title="View ETF holdings">Holdings</button>` : ''}
@@ -23009,6 +23058,8 @@ function _histBases(ticker, manifestBase) {
   // z251: a currency pair TRAPP2-1 doesn't publish (EURGBP=X, AUDJPY=X, USDKRW=X ... - the 12-22 report's misses) comes
   // from TRAPP2-ANALYTICS data/fx/history/: the ECB's daily reference rates from 2016, crosses from one fixing
   const fxPair = /^[A-Z]{6}=X$/.test(T);
+  // z310: the riyal's official series only - never a book's Yahoo closes
+  if (typeof FX_OFFICIAL_FIRST !== 'undefined' && Object.values(FX_OFFICIAL_FIRST).some(o => o.pair === T)) return [FX_OFFICIAL_HIST];
   books.forEach(r => { add(book(r)); if (fxPair && r === 'TRAPP2-1') add(FX_OFFICIAL_HIST); });
   return out;
 }

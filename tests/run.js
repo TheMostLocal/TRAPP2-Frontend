@@ -648,7 +648,7 @@ test('Z243 Units picker - it loads the books itself: "gold" read "No asset in th
   const code = src('numeraire.js');
   assert.ok(/place\(\);\s*\n\s*ensureBooks\(\);/.test(code), 'openPop asks for the books');
   assert.ok(/if \(saved && saved !== 'USD'\) \{[\s\S]{0,200}ensureBooks\(\);/.test(code), 'a unit saved from an earlier visit asks too');
-  assert.ok(/numeraire\.js\?v=20260615z2(4[3-9]|[5-9]\d)/.test(src('index.html')))   // z258: z243 or later;
+  assert.ok(/numeraire\.js\?v=20260615z(2(4[3-9]|[5-9]\d)|[3-9]\d\d)/.test(src('index.html')));   // z243 or later (z310: past z299 too)
 });
 
 // ------------------------------------------------------------------------------------------------ z242 ---
@@ -994,7 +994,7 @@ test('Z258 a foreign listing\'s valuation runs in USD (7203.T): the stock conver
   assert.ok(extract('renderTodayStrip').includes("const open = _kv(parseNum(raw['priceopen']"), 'the strip\'s sheet cells in dollars');
   const nm = src('numeraire.js');
   assert.ok(nm.includes('const px = rowUsd != null ? rowUsd : stUsd;') && !nm.includes(': (stock && +stock.price);   // USD'), 'the Units card takes dollars only');
-  assert.ok(src('index.html').includes('numeraire.js?v=20260615z258'));
+  assert.ok(/numeraire\.js\?v=20260615z(25[89]|2[6-9]\d|[3-9]\d\d)/.test(src('index.html')));   // z258 or later
 });
 test('Z258 live check #886 - the IPO check reads the FULL daily file (the sheet history is a year long)', async () => {
   const { ipoDateView } = load(['ipoDateView'], { pre: `
@@ -2309,6 +2309,92 @@ test('Z306 sectors against the S&P 500 - one table: today against SPY, the odds 
   assert.ok(!W.html(evil, null).includes('<img src=x'));
   assert.strictEqual(W.sectorTable({}), '');
   assert.ok(src('index.html').includes('whatnext.js?v=20260615z306'));
+});
+// Claude Duet (main channel), 12-26 - Collin's 1100 ET ask "Please add Saudi riyal exchange rate in currencies". The rate is the
+// IMF's representative rate (TRAPP2-ANALYTICS z310 fx_official.py); Yahoo's daily closes for the pegged riyal read 3.62-3.79.
+const Z310_FIRST = () => /\nconst FX_OFFICIAL_FIRST = \{[\s\S]*?\n\};\n/.exec(src('app.js'))[0];
+const Z310_OFF = { latestDate: '2026-12-24', fetchedAt: Date.now(), rates: {
+  EUR: { usdPer: 1.0449, date: '2026-12-24', fixedAt: '2026-12-24T13:15:00Z' },
+  SAR: { usdPer: 0.2666666667, date: '2026-12-24', fixedAt: '2026-12-24T09:00:00Z', prev: { date: '2026-12-23', perUsd: 3.75 } } } };
+test('Z310 Saudi riyal - its central bank rate goes before any quote; the 3.75 peg until it is read; the others keep the newer-wins rule', () => {
+  const { fxRatePick, _fxOfficialSlim } = load(['fxRatePick', '_fxOfficialSlim'], { pre: Z310_FIRST() + 'const loadFxRatesCache = () => null, loadFxOfficial = () => null;' });
+  // a newer live quote of 3.6375 (Yahoo's 12-24 close) is not used
+  const live = { updatedAt: '2026-12-26T16:00:00Z', rates: { SAR: { usdPer: 1 / 3.6375 }, EUR: { usdPer: 1.0451 } } };
+  const p = fxRatePick('SAR', live, Z310_OFF);
+  near(p.usdPer, 1 / 3.75, 1e-9); assert.strictEqual(p.src, 'Saudi Central Bank rate (IMF) 2026-12-24');
+  assert.strictEqual(fxRatePick('EUR', live, Z310_OFF).src, 'TRAPP2-1 rates.json');
+  const peg = fxRatePick('sar', live, { rates: {} });
+  near(peg.usdPer, 1 / 3.75, 1e-12); assert.strictEqual(peg.src, 'the 3.75 peg');
+  // the browser's copy keeps the day before; a currency without one stays as z251 stores it
+  const slim = _fxOfficialSlim({ rates: { SAR: Object.assign({ perUsd: 3.75, pair: 'USDSAR=X' }, Z310_OFF.rates.SAR), EUR: Z310_OFF.rates.EUR } });
+  assert.deepStrictEqual(plain(slim.rates.SAR.prev), { date: '2026-12-23', perUsd: 3.75 });
+  assert.ok(!('prev' in slim.rates.EUR));
+  // the hard-coded table agrees with the peg
+  assert.ok(src('app.js').includes('SAR: 1 / 3.75,'));
+});
+test('Z310 Saudi riyal - a Stock Book row like the other pairs: Currencies tab, USD/SAR 3.7500, change against the day before, never converted', async () => {
+  const names = ['officialFxRows', 'withOfficialFxRows', 'sheetNum', 'sheetStr', 'fxPairQuote', 'fmtFxRate', 'fmtRowPrice', 'rowUnitKind', 'ensureRowNormalized'];
+  const deps = names.filter(n => { try { extract(n); return true; } catch (e) { return false; } });
+  assert.deepStrictEqual(deps, names);
+  let asked = 0, store = Z310_OFF, file = Z310_OFF;
+  const F = load(names, { pre: Z310_FIRST() + "const NEAR_PARITY_CCY = new Set(['EUR', 'USD', 'CHF', 'GBP', 'CAD', 'AUD']); function _restoreLocalRow() { throw new Error('converted'); } function normalizeRowToUSD() { throw new Error('converted'); } const US_INDEX_PATTERN = /^\\^/; const _isCnIndexCode = () => false; const fmt$ = v => '$' + v;",
+    globals: { loadFxOfficial: () => store, fetchFxOfficialFile: async () => { asked++; return file; } } });
+  const book = () => ({ headers: ['ticker', 'price'], rows: [{ ticker: 'SAR', price: '22.10', sector: 'Financials' }, { ticker: 'USDJPY=X', price: '157.2', sector: 'Currencies' }] });
+  let s = await F.withOfficialFxRows(book());
+  assert.strictEqual(asked, 0, 'a fresh copy is not asked for again');
+  assert.deepStrictEqual(s.rows.map(r => r.ticker), ['SAR', 'USDJPY=X', 'USDSAR=X'], 'Saratoga Investment (SAR) stays its own row');
+  assert.strictEqual(s.rows[0].price, '22.10');
+  const r = s.rows[2];
+  assert.ok(s.headers.includes('sector') && s.headers.includes('changepct'));
+  assert.deepStrictEqual([r.sector, r.name, r.currency, r.date], ['Currencies', 'USD/SAR', 'SAR', '2026-12-24']);
+  assert.strictEqual(F.sheetNum(r, 'price'), 3.75); assert.strictEqual(F.sheetNum(r, 'closeyest'), 3.75);
+  assert.strictEqual(F.sheetNum(r, 'changepct'), 0); assert.strictEqual(r.rate_source, 'Saudi Central Bank rate (IMF), 2026-12-24');
+  const row = { ticker: 'USDSAR=X', sector: 'Currencies', currency: 'SAR', price: 3.75 };
+  assert.strictEqual(F.rowUnitKind(row), 'fx'); F.ensureRowNormalized(row); assert.strictEqual(row.price, 3.75);
+  assert.strictEqual(F.fmtRowPrice(row, 3.75), '3.7500 SAR');
+  // a change, should the peg ever move: against the reported day before
+  const moved = F.officialFxRows({ rates: { SAR: { usdPer: 1 / 3.8, date: '2027-01-04', prev: { date: '2027-01-03', perUsd: 3.75 } } } })[0];
+  assert.deepStrictEqual([moved.price, moved.change, moved.changepct], ['3.8', '0.05', '1.3333']);
+  // a book that lists it one day: one row, at the official rate
+  const b2 = book(); b2.rows.push({ ticker: 'USDSAR=X', price: '3.6375', exchange: 'CCY' });
+  s = await F.withOfficialFxRows(b2);
+  const own = s.rows.filter(x => x.ticker === 'USDSAR=X');
+  assert.strictEqual(own.length, 1); assert.deepStrictEqual([own[0].price, own[0].exchange], ['3.75', 'CCY']);
+  // before the first official file: the peg, and it says so; a refused read never costs the books their rows
+  store = null; file = null;
+  s = await F.withOfficialFxRows(book());
+  assert.strictEqual(asked, 1); assert.deepStrictEqual([s.rows[2].price, s.rows[2].changepct], ['3.75', '']);
+  assert.ok(/peg/.test(s.rows[2].rate_source));
+  assert.strictEqual(await F.withOfficialFxRows(null), null);
+  // both ways out of the book loader add it
+  const f = extract('fetchSheetData');
+  assert.ok(f.includes('return withOfficialFxRows(await fetchAnyDataSource(urls[0]));') && f.includes('return withOfficialFxRows({'));
+  assert.ok(/PRIMED_REFERENCE_TICKERS = \[[\s\S]*?'USDSAR=X'[\s\S]*?\];/.test(src('app.js')));
+});
+test('Z310 Saudi riyal - its history is the official series in every chart, and the Units picker lists it by name', async () => {
+  const { _histBases } = load(['_histBases'], { pre: Z310_FIRST() + "const GH_RAW = 'R'; const FX_OFFICIAL_HIST = 'R/TRAPP2-ANALYTICS/main/data/fx/history/'; const _histBookGet = () => null; const window = {};" });
+  assert.deepStrictEqual(_histBases('USDSAR=X'), ['R/TRAPP2-ANALYTICS/main/data/fx/history/']);
+  assert.strictEqual(_histBases('USDJPY=X')[0], 'R/TRAPP2-1/main/data/history/');
+  // charts.js: the same file, read as closes; nothing else is asked for
+  const asked = [];
+  const vm = require('vm');
+  const el = () => ({ style: {}, classList: { add() {}, remove() {} }, appendChild() {}, setAttribute() {}, addEventListener() {} });
+  const sb = { console, setTimeout, clearTimeout, location: { search: '' }, navigator: {}, localStorage: { getItem: () => null, setItem() {} },
+    document: { readyState: 'complete', getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], createElement: el, head: el(), body: el(), addEventListener() {} },
+    fetch: async u => { asked.push(String(u)); return { ok: true, status: 200, json: async () => ({ ticker: 'USDSAR=X', src: 'IMF', history: [['2026-12-23', 3.75], ['2026-12-24', 3.75], ['bad', 1], ['2026-12-25', 0]] }) }; } };
+  sb.window = sb; sb.addEventListener = () => {};
+  vm.createContext(sb);
+  vm.runInContext(Z310_FIRST() + src('charts.js'), sb);
+  const h = await sb.VChart.fetchDaily('USDSAR=X');
+  assert.deepStrictEqual(plain(h), [{ d: '2026-12-23', c: 3.75 }, { d: '2026-12-24', c: 3.75 }]);
+  assert.strictEqual(asked.length, 1); assert.ok(/\/TRAPP2-ANALYTICS\/main\/data\/fx\/history\/USDSAR(=|%3D)X\.json/.test(asked[0]), asked[0]);
+  // units per riyal for the converted charts: 1 / 3.75 from that one series
+  const { fxHistoryUsdPer } = load(['fxHistoryUsdPer'], { pre: Z310_FIRST() + 'const _fxHistCache = {};',
+    globals: { window: { VChart: { fetchDaily: async t => (t === 'USDSAR=X' ? Array.from({ length: 30 }, (_, i) => ({ d: `2026-11-${String(i + 1).padStart(2, '0')}`, c: 3.75 })) : [{ d: 'x', c: 99 }]) } } } });
+  const u = await fxHistoryUsdPer('SAR');
+  assert.strictEqual(u.length, 30); near(u[0].v, 1 / 3.75, 1e-12);
+  assert.ok(src('numeraire.js').includes("SAR: 'Saudi riyal'"));
+  for (const f of ['app.js', 'charts.js', 'numeraire.js']) assert.ok(new RegExp(f.replace('.', '\\.') + '\\?v=20260615z(31\\d|3[2-9]\\d|[4-9]\\d\\d)').test(src('index.html')), f);
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
