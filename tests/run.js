@@ -2314,7 +2314,7 @@ test('Z306 sectors against the S&P 500 - one table: today against SPY, the odds 
 // Claude Duet (main channel), 12-26 - SR-92 (the 12-25 daily check + audit runs): no price reached the Valuation page.
 // A browser whose sources weren't seeded yet (the five books are added only when the Stock Book loads) had nothing
 // behind Stooq / Yahoo / Alpha Vantage, so every ticker went to "All data sources failed - manual mode".
-function z307Harness({ seeded = false, csvOk = true } = {}) {
+function z308Harness({ seeded = false, csvOk = true } = {}) {
   const store = {};
   const localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
   const fetched = [];
@@ -2343,8 +2343,8 @@ function z307Harness({ seeded = false, csvOk = true } = {}) {
   if (seeded) f.ensureDefaultDataSources();
   return { f, store, fetched };
 }
-test('Z307 SR-92 Valuation in a browser that never opened the Stock Book: the books are read, COST gets its saved price (no manual mode)', async () => {
-  const { f, store } = z307Harness();
+test('Z308 SR-92 Valuation in a browser that never opened the Stock Book: the books are read, COST gets its saved price (no manual mode)', async () => {
+  const { f, store } = z308Harness();
   const env = await f.fetchStock('COST');
   assert.ok(env.sheetRow, 'the books were read');
   assert.strictEqual(env.sheetRow.price, '1051.810059');
@@ -2353,12 +2353,12 @@ test('Z307 SR-92 Valuation in a browser that never opened the Stock Book: the bo
   await f.fetchStock('COST');
   assert.strictEqual(store['valuatio.sheet.url'].split('\n').length, 10, 'not added twice');
   // when even the books can't be read, it still says so (manual mode stays the last resort)
-  const bad = z307Harness({ csvOk: false });
+  const bad = z308Harness({ csvOk: false });
   await assert.rejects(() => bad.f.fetchStock('COST'), /All data sources failed/);
-  // the code before z307, for the record: the same browser had no sheet URL, so nothing stood behind the quotes
+  // the code before z308, for the record: the same browser had no sheet URL, so nothing stood behind the quotes
   assert.ok(extract('fetchStock').indexOf('ensureDefaultDataSources()') < extract('fetchStock').indexOf('const sheetUrl = getSheetUrl()'));
 });
-test('Z307 SR-92 the books\' saved price is labelled as saved, not live - with the time the pipeline saved it', () => {
+test('Z308 SR-92 the books\' saved price is labelled as saved, not live - with the time the pipeline saved it', () => {
   const a = src('app.js');
   const ns = extract('normalizeStock');
   assert.ok(ns.includes(`priceSource = "Books' last saved price";`), 'the last-resort branch names the books');
@@ -2371,7 +2371,7 @@ test('Z307 SR-92 the books\' saved price is labelled as saved, not live - with t
   assert.ok(rs.includes("s.priceSaved ? 'last saved price (books, not live) · ' : ''"));
   // the build stamp moves with app.js (z223)
   const b = /var APP_JS_BUILD = '(20260615z\d+)'/.exec(a)[1];
-  assert.ok(+b.slice(9) >= 307 && src('index.html').includes(`app.js?v=${b}`) && src('index.html').includes(`var want = '${b}'`));
+  assert.ok(+b.slice(9) >= 308 && src('index.html').includes(`app.js?v=${b}`) && src('index.html').includes(`var want = '${b}'`));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
