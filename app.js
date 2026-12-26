@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z311';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z312';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -8413,7 +8413,7 @@ document.getElementById('port-auth-password')?.addEventListener('keydown', e => 
 document.getElementById('port-auth-signout-btn')?.addEventListener('click', async () => {
   await portAuthSignOut();
   portAuthRender();
-  if (typeof flashStatus === 'function') flashStatus('Signed out · the portfolio stays in this browser only', 'success');
+  if (typeof flashStatus === 'function') flashStatus('Signed out on this device · your other devices stay signed in · the portfolio copy stays in this browser', 'success');
 });
 
 // Analytics Supabase (read-only — pipeline writes, app reads).
@@ -38796,10 +38796,16 @@ async function portAuthSignUp(email, password) {
   if (res.j && res.j.access_token && _portAuthSave(res.j)) return { ok: true, signedIn: true };
   return { ok: true, signedIn: false };
 }
+// z312 (Claude Duet, 12-26 - Collin's 'Fix the Sign out button'; SR-128): ends THIS browser's session only. Supabase Auth
+// reads the scope from the query string, and without one it ends every session of the account (his phone's too).
+// Only the session key is touched: the portfolio, its Supabase rows, the sheet links and the settings stay as they are.
 async function portAuthSignOut() {
-  const x = _portAuthGet();
-  try { localStorage.removeItem(PORT_AUTH_STORAGE); } catch {}
-  if (x) { try { await _portAuthPost('logout', {}, x.access_token); } catch {} }
+  let x = _portAuthGet();
+  const forget = () => { try { localStorage.removeItem(PORT_AUTH_STORAGE); } catch {} };
+  forget();
+  // a token refresh already under way saves a new session when it lands, which would sign this browser back in
+  if (_portAuthRefreshing) { await _portAuthRefreshing; x = _portAuthGet() || x; forget(); }
+  if (x) { try { await _portAuthPost('logout?scope=local', {}, x.access_token); } catch {} }
 }
 // Show the signed-in state in the Data Sources modal (Portfolio section).
 function portAuthRender() {
