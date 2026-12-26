@@ -345,7 +345,7 @@ test('Z247 + Z248 Credit in context - the Credit page reads credit_context.json,
   assert.ok(C._contextHtml(null).includes("arrives with TRAPP2-ANALYTICS' next Today's Trends run"), 'no file yet: says what it waits for');
   const bare = { series: { hy: doc.series.hy }, now: { asOf: '2026-12-18', episodeOn: [] } };
   assert.ok(C._contextHtml(bare).includes('No credit-stress episode on'), 'a partial file still renders');
-  assert.ok(src('index.html').includes('credit.js?v=20260615z248'));
+  assert.ok(/credit\.js\?v=20260615z(248|3\d\d)"/.test(src('index.html')));   // z309 (Claude Duet): z248 or later
 });
 
 test('Z245 What comes next - the card reads the pipeline\'s own files (contract fixtures from transitions.py on the real regime read)', () => {
@@ -2279,7 +2279,101 @@ test('Z305 analyst calls keep horizon, desk, range and the symbol as written; be
   const spx = fb.db.analyst_calls.find(r => r.ticker === '^GSPC');
   assert.deepStrictEqual([spx.horizon, spx.desk, spx.target, spx.target_low, spx.target_high, spx.ticker_as_written],
     ['2027-12-31', 'BofA Global Research', 7500, 7400, 7600, 'SPY']);
-  assert.strictEqual(B.version, 'z305');
+  assert.ok(/^z3\d\d$/.test(B.version) && B.version >= 'z305', B.version);   // z307: z305 or a later build
+});
+// Claude Duet (main channel), 12-26 - z307 range calls (TRAPP2-FIRM STATUS §1r entry 97). Collin 12-26 1024 ET: "It should still
+// be considered a call, they're saying price of gold will stay within these two prices". Fixture: the text of his screenshot
+// (unusual_whales on X, 12-26 10:01 - a third-party post).
+const UBS_METALS = () => fs.readFileSync(path.join(ROOT, 'tests/fixtures/analyst_range_ubs_metals.txt'), 'utf8');
+// the live analyst_calls checks (read 12-26 from Supabase PORT + ANALYTICS), so a row the app sends is one the table takes
+function liveCallRowOk(r) {
+  const acts = ['upgrade', 'downgrade', 'initiate', 'raise', 'cut', 'reiterate', 'affirm', 'maintain'];
+  return (r.action == null || acts.includes(r.action)) && ['bullish', 'bearish', 'neutral'].includes(r.direction)
+    && /^\^?[A-Z0-9][A-Z0-9.=-]{0,14}$/.test(r.ticker) && (r.target == null || r.target > 0)
+    && (r.target_low == null || r.target_low > 0) && (r.target_high == null || r.target_high > 0)
+    && (r.target_low == null || r.target_high == null || r.target_low <= r.target_high) && r.id.length >= 3 && r.id.length <= 200;
+}
+test('Z307 range calls - UBS gold $3,500-$6,000 and silver $50-$120 in 2027 are two range calls; a target written as a range stays a target', () => {
+  const A = analystSandbox();
+  const r = plain(A.parse(UBS_METALS(), { postedAt: '2026-12-26' }));
+  assert.deepStrictEqual(r.warnings, []);
+  assert.deepStrictEqual(r.calls.map(c => [c.kind, c.firm, c.ticker, c.targetLow, c.targetHigh, c.target, c.action, c.direction, c.periodStart, c.horizon]), [
+    ['range', 'UBS', 'GC=F', 3500, 6000, null, null, 'neutral', '2027-01-01', '2027-12-31'],
+    ['range', 'UBS', 'SI=F', 50, 120, null, null, 'neutral', '2027-01-01', '2027-12-31'],   // "Its range for silver": UBS, 2027 from the line before
+  ]);
+  assert.strictEqual(r.calls[1].firmFrom, 'the line before');
+  const app = r.calls.map(c => plain(A.toAppCall(c, { postedAt: '2026-12-26' })));
+  assert.deepStrictEqual(app.map(a => a.id), ['GC=F-2026-12-26-ubs-range-3500-6000', 'SI=F-2026-12-26-ubs-range-50-120']);
+  assert.ok(app[0].kind === 'range' && app[0].rangeRule === 'close' && app[0].note.includes('stays $3,500-$6,000') && app[0].note.includes('2027-01-01 to 2027-12-31'));
+  // the wording decides: z297's list line is still one target on its midpoint; a price target range stays a target
+  const wf = plain(A.parse('Wells Fargo Investment Institute 8,200-8,400', { postedAt: '2026-12-24', ticker: 'SPY' })).calls[0];
+  assert.deepStrictEqual([wf.kind, wf.target, wf.targetLow, wf.targetHigh], [undefined, 8300, 8200, 8400]);
+  assert.ok(plain(A.parse('Goldman sets $NVDA price target range of $200-$220', { postedAt: '2026-12-26' })).calls.every(c => c.kind !== 'range'));
+  assert.strictEqual(A.rangeCallIn('sees $NVDA between 2026 and 2027'), null);           // two years, not a band
+  // an index band by a month: from the post date; S&P 500 levels on ^GSPC
+  const jp = plain(A.parse('JPMorgan sees the S&P 500 trading between 6,800 and 8,000 by June 2027', { postedAt: '2026-12-26' })).calls[0];
+  assert.deepStrictEqual([jp.kind, jp.ticker, jp.periodStart, jp.horizon], ['range', '^GSPC', '2026-12-26', '2027-06-30']);
+  // no period in the text: a year from the post date, and a warning says so
+  const br = plain(A.parse('Citi sees Brent in a $60-$80 range', { postedAt: '2026-12-26' }));
+  assert.deepStrictEqual([br.calls[0].ticker, br.calls[0].periodStart, br.calls[0].horizon], ['BZ=F', '2026-12-26', '2027-12-26']);
+  assert.ok(/no period in the text/.test(br.warnings.join(' ')));
+  // a range call is only the same call as a range call with the same band
+  assert.ok(A.sameCall(r.calls[0], Object.assign({}, r.calls[0], { date: '2026-12-29' })));
+  assert.ok(!A.sameCall(r.calls[0], Object.assign({}, r.calls[0], { targetHigh: 6500 })));
+  assert.ok(!A.sameCall(r.calls[0], { firmId: 'ubs', ticker: 'GC=F', target: null, date: '2026-12-26' }));
+  assert.ok(A.version >= 'z307', A.version);   // z307 or a later build (z309 merged in)
+});
+test('Z307 range call scoring - lost on the first close outside the band, won when the period ends inside; edges count as inside', () => {
+  const { rangeCallOutcome } = load(['rangeCallOutcome']);
+  const call = { kind: 'range', targetLow: 3500, targetHigh: 6000, periodStart: '2027-01-01', horizon: '2027-12-31', date: '2026-12-26' };
+  const s = [['2026-12-24', 7000], ['2027-01-04', 4400], ['2027-03-01', 6000], ['2027-06-01', 5900]];   // Dec 24 is before the period
+  let o = rangeCallOutcome(call, s, '2026-12-28');
+  assert.deepStrictEqual([o.status, o.win], ['not started', null]);
+  o = rangeCallOutcome(call, s, '2027-07-01');
+  assert.deepStrictEqual([o.status, o.win, o.sessions, o.lastClose], ['inside so far', null, 3, 5900]);   // $6,000 on the edge is inside
+  o = rangeCallOutcome(call, s.concat([{ date: '2027-07-02', close: 6000.5 }]), '2027-07-10');
+  assert.deepStrictEqual([o.status, o.win, o.brokeOn, o.brokeAt, o.side], ['broken', false, '2027-07-02', 6000.5, 'above']);
+  // today's ticks are not a close yet
+  assert.strictEqual(rangeCallOutcome(call, s.concat([['2027-07-02', 3400]]), '2027-07-02').status, 'inside so far');
+  // over: held with a close near the end; with the last close months before the end, not settled
+  assert.deepStrictEqual([rangeCallOutcome(call, s.concat([['2027-12-31', 4100]]), '2028-01-03').status, rangeCallOutcome(call, s.concat([['2027-12-31', 4100]]), '2028-01-03').win], ['held', true]);
+  assert.strictEqual(rangeCallOutcome(call, s, '2028-01-03').status, 'no prices to the end');
+  // closes after the period's end are not counted
+  assert.strictEqual(rangeCallOutcome(call, s.concat([['2027-12-31', 4100], ['2028-01-02', 9000]]), '2028-01-05').win, true);
+  // rule 'end': only the close at the period's end counts
+  const end = Object.assign({}, call, { rangeRule: 'end' });
+  const wild = s.concat([['2027-07-02', 7000], ['2027-12-31', 5000]]);
+  assert.deepStrictEqual([rangeCallOutcome(end, wild, '2027-08-01').status, rangeCallOutcome(end, wild, '2028-01-03').win], ['outside now', true]);
+  assert.strictEqual(rangeCallOutcome(call, wild, '2028-01-03').win, false);
+});
+test('Z307 a settled range call counts as a win or a loss on the scorecard, with no return; the average uses returns only', () => {
+  const hist = { 'GC=F': [['2025-01-02', 2650], ['2025-06-02', 3300], ['2025-12-31', 4300]], 'SI=F': [['2025-01-02', 29], ['2025-12-31', 71]], MU: [['2025-01-02', 100], ['2025-12-31', 110]] };
+  const L = load(['_callPriceAt', 'rangeCallOutcome', 'scoreCall', 'callsScorecard'], { globals: { getHistoryForTicker: t => (hist[t] || []).map(([date, close]) => ({ date, close })), getStockbookRow: () => null } });
+  const calls = [
+    { id: 'g', kind: 'range', ticker: 'GC=F', targetLow: 2500, targetHigh: 4500, periodStart: '2025-01-01', horizon: '2025-12-31', date: '2024-12-20', direction: 'neutral' },   // held
+    { id: 's', kind: 'range', ticker: 'SI=F', targetLow: 25, targetHigh: 40, periodStart: '2025-01-01', horizon: '2025-12-31', date: '2024-12-20', direction: 'neutral' },      // broke above $40
+    { id: 'm', ticker: 'MU', direction: 'bullish', date: '2025-01-02' },
+  ];
+  const g = L.scoreCall(calls[0]), sv = L.scoreCall(calls[1]);
+  assert.deepStrictEqual([g.win, g.retPct, g.range.status], [true, null, 'held']);
+  assert.deepStrictEqual([sv.win, sv.range.status, sv.range.brokeOn, sv.range.side], [false, 'broken', '2025-12-31', 'above']);
+  const sc = L.callsScorecard(calls, 'all');
+  assert.deepStrictEqual([sc.n, sc.wins, sc.losses, sc.winRate, sc.avgReturn, sc.pending], [3, 2, 1, 66.7, 10, 0]);
+});
+test('Z307 a range call goes to the backend as one row the live table takes: its band, no target, no action', async () => {
+  const A = analystSandbox();
+  const r = plain(A.parse(UBS_METALS(), { postedAt: '2026-12-26' }));
+  const app = r.calls.map(c => A.toAppCall(c, { postedAt: '2026-12-26' }));
+  const { db, deps } = fakeBackend();
+  const out = plain(await A.pushToBackend(app, deps));
+  assert.deepStrictEqual(out, { sent: 2, held: 0, why: null });
+  const g = db.analyst_calls.find(x => x.ticker === 'GC=F');
+  assert.deepStrictEqual([g.id, g.firm_id, g.target, g.action, g.direction, g.target_low, g.target_high, g.horizon, g.call_date],
+    ['ubs|GC=F|2026-12-26|3500-6000|range', 'ubs', null, null, 'neutral', 3500, 6000, '2027-12-31', '2026-12-26']);
+  assert.ok(db.analyst_calls.every(liveCallRowOk), JSON.stringify(db.analyst_calls.map(x => [x.id, x.action, x.ticker])));
+  // sent twice: still two rows (insert-only, the same id)
+  await A.pushToBackend(app, deps);
+  assert.strictEqual(db.analyst_calls.length, 2);
 });
 // Claude Duet (main channel), 12-25 - Collin's 1236 ET pick "Sector predictions". Contract fixture written by TRAPP2-ANALYTICS
 // z306 transitions.py on the TRAPP2 book's daily closes (eleven sector ETFs + SPY, to 2026-12-24).
@@ -2395,6 +2489,149 @@ test('Z310 Saudi riyal - its history is the official series in every chart, and 
   assert.strictEqual(u.length, 30); near(u[0].v, 1 / 3.75, 1e-12);
   assert.ok(src('numeraire.js').includes("SAR: 'Saudi riyal'"));
   for (const f of ['app.js', 'charts.js', 'numeraire.js']) assert.ok(new RegExp(f.replace('.', '\\.') + '\\?v=20260615z(31\\d|3[2-9]\\d|[4-9]\\d\\d)').test(src('index.html')), f);
+});
+
+// ------------------------------------------------------------------------------- z309 (Claude Duet, 12-26) ---
+test('Z309 (1) every visitor loads the books at start-up; the tape shows the backend tape\'s price when the book has none; DES waits for the books', () => {
+  const app = src('app.js');
+  assert.ok(!app.includes('if (getSheetUrls().length > 0) {\n  loadStockBook(false).catch(() => {});\n}'), 'no longer only for browsers that already had sources');
+  assert.ok(app.includes("the bond ETFs read '—'. loadStockBook seeds the five books' public files, so it runs for all.\nloadStockBook(false).catch(() => {});"));
+  const { _tapePriceOf } = load(['_tapePriceOf'], { globals: { vTapePrice: t => (t === 'SPY' ? { price: 740.23, changePct: 0.4 } : null) } });
+  assert.strictEqual(_tapePriceOf('SPY', { ticker: 'SPY', price: null }), 740.23);   // SR-76: a % and no price before
+  assert.strictEqual(_tapePriceOf('SPY', { ticker: 'SPY', price: 741 }), 741);       // the book's row first
+  assert.strictEqual(_tapePriceOf('XYZ', { ticker: 'XYZ', price: null }), null);
+  assert.ok(app.includes('price: _tapePriceOf(ticker, row),'));
+  assert.ok(app.includes("if (!((state.stockbook && state.stockbook.rows) || []).length) { try { await loadStockBook(false); } catch (e) {} }"));
+});
+test('Z309 (2) analyst list calls save - a move the live table refuses ("target") goes as NULL, the call still goes', async () => {
+  const A = analystSandbox();
+  const { db, deps } = fakeBackend();
+  const f0 = deps.fetch;
+  const OK = new Set(['upgrade', 'downgrade', 'initiate', 'raise', 'cut', 'reiterate', 'affirm', 'maintain']);
+  deps.fetch = async (url, opt) => {   // analyst_calls_action_check, as live (z246)
+    if (/analyst_calls/.test(url) && opt && opt.method === 'POST' && JSON.parse(opt.body).some(r => r.action != null && !OK.has(r.action))) return { ok: false, status: 400, json: async () => ({}) };
+    return f0(url, opt);
+  };
+  const calls = [
+    { firmId: 'bank-of-america', source: 'Bank of America', ticker: '^GSPC', tickerAsWritten: 'SPY', target: 7100, horizon: '2027-12-31', date: '2026-12-23', direction: 'bullish', action: 'target' },
+    { firmId: 'bank-of-america', source: 'Bank of America', ticker: 'MU', target: 150, date: '2026-12-20', direction: 'bullish', action: 'raise' },
+  ];
+  const r = await A.pushToBackend(calls, deps);
+  assert.deepStrictEqual(plain(r), { sent: 2, held: 0, why: null });
+  assert.deepStrictEqual(db.analyst_calls.map(x => [x.ticker, x.action]), [['^GSPC', null], ['MU', 'raise']]);
+  assert.strictEqual(db.analyst_calls[0].id, 'bank-of-america|^GSPC|2026-12-23|7100|target');   // the id is unchanged
+  assert.strictEqual(A.version, 'z309');
+});
+test('Z309 (3) setup notes and the Review count show on the owner\'s device only', () => {
+  let signed = false, token = '';
+  const { isOwnerDevice } = load(['isOwnerDevice'], { globals: { portAuthSignedIn: () => signed, hasGitHubToken: () => !!token } });
+  assert.strictEqual(isOwnerDevice(), false);
+  token = 'x'; assert.strictEqual(isOwnerDevice(), true);
+  token = ''; signed = true; assert.strictEqual(isOwnerDevice(), true);
+  const app = src('app.js');
+  assert.ok(app.includes("(isOwnerDevice() ? 'No description available. Run the FMPDATA Apps Script") && app.includes("'No description available for this ticker yet.'"));
+  assert.ok(app.includes('This ticker has no price or 52-week range in the data yet.'));
+  assert.ok(app.includes('if (!isOwnerDevice()) count = 0;'));
+  assert.ok(app.includes("'No prices for these bond ETFs have loaded yet.'"));
+  const credit = src('credit.js');
+  assert.ok(credit.includes("isOwnerDevice()) ? 'TRACE breadth (FINRA): not connected. Add the free FINRA API credentials") && credit.includes("'TRACE breadth (FINRA): not available yet.'"));
+});
+test('Z309 (4) small fixes - ordinals, one Healthcare, the clock in New York time, a blank hold is no hold', () => {
+  const credit = src('credit.js');
+  const line = credit.split('\n').find(l => l.includes('const ordinal = n =>'));
+  const ordinal = new Function(line.trim().replace(/^const ordinal = /, 'return ').replace(/;$/, ''))();
+  assert.deepStrictEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 82, 83, 100, 101, 111].map(ordinal),
+    ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd', '82nd', '83rd', '100th', '101st', '111th']);
+  assert.ok(!/\+ 'th'|\}th percentile/.test(credit));
+  const { normalizeSectorName } = load(['normalizeSectorName']);
+  assert.deepStrictEqual(['Health Care', 'HEALTH CARE', 'healthcare', 'Consumer Defensive'].map(normalizeSectorName), ['Healthcare', 'Healthcare', 'Healthcare', 'Consumer Defensive']);
+  const app = src('app.js');
+  const fmtLine = app.slice(app.indexOf('const _clockFmtET'), app.indexOf('function clockTextET'));
+  const { clockTextET } = load(['clockTextET'], { pre: fmtLine });
+  assert.strictEqual(clockTextET(new Date('2026-12-26T15:23:07Z')), '2026-12-26 · 10:23:07 EST');   // SR-118: read 15:23 with no zone
+  assert.strictEqual(clockTextET(new Date('2026-07-01T16:00:00Z')), '2026-07-01 · 12:00:00 EDT');
+  const { betHoldDays } = load(['betHoldDays']);
+  assert.strictEqual(betHoldDays({ horizonDays: null, horizonDaysPlanned: '180' }), 180);   // PLTR 12-24
+  assert.strictEqual(betHoldDays({ horizonDays: '21' }), 21);
+  assert.strictEqual(betHoldDays({ horizonDays: null }), null);
+  assert.ok(app.includes('if (!exitReason && betHoldDays(bet) != null && ageDays >= betHoldDays(bet)) {') && !app.includes('ageDays >= bet.horizonDays'));
+});
+test('Z309 (5) a mistyped ticker gets "did you mean", and manual mode\'s Save waits for a price', () => {
+  const { suggestTicker } = load(['_editDistance', 'suggestTicker']);
+  const book = [{ ticker: 'AAPL', name: 'Apple Inc.', marketCap: 4e12 }, { ticker: 'NVDA', name: 'NVIDIA Corporation', marketCap: 5e12 },
+    { ticker: 'XOM', name: 'Exxon Mobil Corporation', marketCap: 5e11 }, { ticker: 'AAP', name: 'Advance Auto Parts', marketCap: 3e9 }, { ticker: 'ES=F', name: 'E-mini' }];
+  assert.strictEqual(suggestTicker('APPL', book).ticker, 'AAPL');      // two letters swapped (SR-101's "APPL")
+  assert.strictEqual(suggestTicker('NVIDA', book).ticker, 'NVDA');     // SR-101's "NVIDA"
+  assert.strictEqual(suggestTicker('AAPL', book), null);              // in the books: nothing to suggest
+  assert.strictEqual(suggestTicker('QWERTY', book), null);            // nothing close
+  assert.strictEqual(suggestTicker('XON', book).ticker, 'XOM');
+  assert.strictEqual(suggestTicker('APPL', []), null);                // the books not loaded: no guess
+  const app = src('app.js');
+  assert.ok(app.includes("document.getElementById('save-btn').disabled = true;\n  try {\n    const guess = suggestTicker(ticker,"));
+  assert.ok(app.includes("if (val > 0) { const sb = document.getElementById('save-btn'); if (sb) sb.disabled = false; }"));
+  assert.ok(app.includes("isn't in the books. Did you mean "));
+});
+// Claude Duet (main channel), 12-26 - SR-92 (the 12-25 daily check + audit runs): no price reached the Valuation page.
+// A browser whose sources weren't seeded yet (the five books are added only when the Stock Book loads) had nothing
+// behind Stooq / Yahoo / Alpha Vantage, so every ticker went to "All data sources failed - manual mode".
+function z308Harness({ seeded = false, csvOk = true } = {}) {
+  const store = {};
+  const localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+  const fetched = [];
+  const COST = { ticker: 'COST', price: '1051.810059', closeyest: '1046.569946', fetched_at: '2026-12-26T06:33:39+00:00' };
+  const globals = {
+    localStorage, window: {},
+    SHEET_URL_STORAGE: 'valuatio.sheet.url', SOURCE_PREF_STORAGE: 'valuatio.source.preference',
+    DEFAULT_DATA_REPOS: ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'],
+    GH_RAW: 'https://raw.githubusercontent.com/TheMostLocal',
+    getApiKey: () => 'via-proxy', getPolygonKey: () => '', getFcsKey: () => '',
+    fetchStooqPrice: () => Promise.reject(new Error('Stooq: no data')),
+    fetchYahooQuote: () => Promise.resolve(null),
+    fetchAlphaVantageOverview: () => Promise.reject(new Error('AV rate limit (free tier: 25/day)')),
+    fetchAlphaVantageIncomeStatement: () => Promise.reject(new Error('AV rate limit')),
+    fetchAlphaVantageCashFlow: () => Promise.reject(new Error('AV rate limit')),
+    fetchAlphaVantageBalanceSheet: () => Promise.reject(new Error('AV rate limit')),
+    fetchSheetData: async () => {
+      const urls = (localStorage.getItem('valuatio.sheet.url') || '').split('\n').filter(Boolean);
+      fetched.push(...urls);
+      if (!urls.length) return null;
+      if (!csvOk) throw new Error('network');
+      return { headers: ['ticker', 'price', 'closeyest', 'fetched_at'], rows: [COST] };
+    },
+  };
+  const f = load(['getSheetUrl', 'getSheetUrls', 'setSheetUrls', 'getSourcePref', 'ensureDefaultDataSources', 'findSheetRow', 'fetchStock'], { globals });
+  if (seeded) f.ensureDefaultDataSources();
+  return { f, store, fetched };
+}
+test('Z308 SR-92 Valuation in a browser that never opened the Stock Book: the books are read, COST gets its saved price (no manual mode)', async () => {
+  const { f, store } = z308Harness();
+  const env = await f.fetchStock('COST');
+  assert.ok(env.sheetRow, 'the books were read');
+  assert.strictEqual(env.sheetRow.price, '1051.810059');
+  assert.strictEqual(env.stooq, null); assert.strictEqual(env.yahooQuote, null); assert.strictEqual(env.overview, null);
+  assert.strictEqual(store['valuatio.sheet.url'].split('\n').length, 10, "the five books' master.csv + history manifest, once");
+  await f.fetchStock('COST');
+  assert.strictEqual(store['valuatio.sheet.url'].split('\n').length, 10, 'not added twice');
+  // when even the books can't be read, it still says so (manual mode stays the last resort)
+  const bad = z308Harness({ csvOk: false });
+  await assert.rejects(() => bad.f.fetchStock('COST'), /All data sources failed/);
+  // the code before z308, for the record: the same browser had no sheet URL, so nothing stood behind the quotes
+  assert.ok(extract('fetchStock').indexOf('ensureDefaultDataSources()') < extract('fetchStock').indexOf('const sheetUrl = getSheetUrl()'));
+});
+test('Z308 SR-92 the books\' saved price is labelled as saved, not live - with the time the pipeline saved it', () => {
+  const a = src('app.js');
+  const ns = extract('normalizeStock');
+  assert.ok(ns.includes(`priceSource = "Books' last saved price";`), 'the last-resort branch names the books');
+  assert.ok(ns.includes("priceSaved: priceSource === \"Books' last saved price\""));
+  assert.ok(ns.includes("fetched_at: priceSavedAt"));
+  // the cascade order is unchanged: a live quote still wins over the saved price
+  const iStooq = ns.indexOf("priceSource = 'Stooq (last close)'"), iYahoo = ns.indexOf("priceSource = 'Yahoo (live)'"), iBooks = ns.indexOf(`priceSource = "Books' last saved price"`);
+  assert.ok(iStooq > 0 && iYahoo > iStooq && iBooks > iYahoo);
+  const rs = extract('renderSummary');
+  assert.ok(rs.includes("s.priceSaved ? 'last saved price (books, not live) · ' : ''"));
+  // the build stamp moves with app.js (z223)
+  const b = /var APP_JS_BUILD = '(20260615z\d+)'/.exec(a)[1];
+  assert.ok(+b.slice(9) >= 308 && src('index.html').includes(`app.js?v=${b}`) && src('index.html').includes(`var want = '${b}'`));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

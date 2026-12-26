@@ -51,11 +51,28 @@
 //                   desk, range (target_low / target_high) and the symbol as written, once TRAPP2-ANALYTICS
 //                   supabase/analyst_calls_z305.sql is applied (only on Collin's yes). Until then a send that the backend
 //                   refuses goes again without them, and index calls (^GSPC, refused by the z246 ticker check) wait here.
+//  z307 (Claude Duet, 12-26 - TRAPP2-FIRM STATUS §1r entry 97; Collin 12-26 1024 ET: "Something I'd like to add for an analyst
+//                   call this is general range. It should still be considered a call, they're saying price of gold will stay
+//                   within these two prices"): a RANGE CALL - "UBS sees gold trading between $3,500 and $6,000 in 2027" -
+//                   is one call (kind 'range') with a low, a high and a period, won if the price stays inside the band.
+//                   Told apart from z297's point target written as a range ("8,200-8,400", scored on its midpoint) by its
+//                   wording: between / range / within / band / corridor, and not "target range" or "PT between".
+//                   The asset: a $cashtag, else a commodity named in the line (gold = GC=F, silver = SI=F, oil = CL=F ...).
+//                   The period: "in / for / during 2027" = the whole year (from the post date if that is later); "by June
+//                   2027" = from the post date; none = a year from the post date (a warning says so). A line with no firm
+//                   right after a range call's line ("Its range for silver: $50 to $120") is the same firm's call, with the
+//                   same period unless it names its own. Scored in app.js rangeCallOutcome (default: lost on the first daily
+//                   close outside the band; opt rangeRule 'end' = only the close at the period's end counts).
+//                   No database change: the backend row is target NULL + target_low / target_high + action NULL; the
+//                   call's kind and period start travel with the app record (this browser, XTRAPP, analytics_kv).
+//  z309 (Claude Duet, 12-26): a call's move goes to the backend only when the table takes it (raise, cut, upgrade ...);
+//                   z297's list targets ('target') went as 'target', which analyst_calls_action_check refuses - every
+//                   batch with one failed, and the z305 retry sent the same word (analyst_calls held 0 rows on 12-26).
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.AnalystCalls) return;
-  const VER = 'z305';
+  const VER = 'z309';
 
   // tier: only for the firms on Collin's 12-21 list (his words, not checked facts); null = not on his list
   const T = { BB: 'bulge bracket', EB: 'elite boutique', GB: 'global bank', MM: 'middle market' };
@@ -275,6 +292,13 @@
   const dayNo = d => Math.round(Date.parse(String(d || '').slice(0, 10) + 'T12:00:00Z') / 86400000);
   function sameCall(a, b) {
     if (!a || !b || a.firmId !== b.firmId || a.ticker !== b.ticker) return false;
+    // z307: a range call is only ever the same as a range call with the same band, within a week
+    if ((a.kind === 'range') !== (b.kind === 'range')) return false;
+    if (a.kind === 'range') {
+      if (+a.targetLow !== +b.targetLow || +a.targetHigh !== +b.targetHigh) return false;
+      const ra = dayNo(a.date), rb = dayNo(b.date);
+      return !(ra === ra && rb === rb) || Math.abs(ra - rb) <= 7;
+    }
     if (a.target == null || b.target == null) return a.target == null && b.target == null && String(a.date) === String(b.date);
     if (+a.target !== +b.target) return false;
     const da = dayNo(a.date), db = dayNo(b.date);
@@ -332,6 +356,71 @@
     return vals.length === 1 ? { target: vals[0], low: null, high: null } : null;
   }
 
+  // ------------------------------------------------------------------------------------- z307: range calls ---
+  // what a price is called in a line when the line has no $cashtag (front-month futures, as the app's numeraire uses)
+  const ASSETS = [
+    [/\bgold\b/i, 'GC=F'], [/\bsilver\b/i, 'SI=F'], [/\bplatinum\b/i, 'PL=F'], [/\bpalladium\b/i, 'PA=F'], [/\bcopper\b/i, 'HG=F'],
+    [/\bbrent\b/i, 'BZ=F'], [/\b(?:wti|crude|oil)\b/i, 'CL=F'], [/\bnat(?:ural)?\.?\s*gas\b/i, 'NG=F'],
+    [/\bbitcoin\b/i, 'BTC-USD'], [/\bether(?:eum)?\b/i, 'ETH-USD'],
+  ];
+  function assetIn(s) {
+    let best = null;
+    for (const [re, sym] of ASSETS) { const m = re.exec(s); if (m && (!best || m.index < best.at)) best = { sym, word: m[0].toLowerCase(), at: m.index }; }
+    return best;
+  }
+  const AMT = '((?:US)?\\$)?\\s?(\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.(\\d+))?(?:\\s?([kK])\\b)?';
+  const BAND_RE = new RegExp(AMT + '\\s*(?:and|to|-)\\s*' + AMT, 'i');
+  const RANGE_WORD_RE = /\b(?:between|range[sd]?|ranging|within|band|corridor)\b/i;
+  // a point target written as a range stays z297's (midpoint): "target range of $200-$220", "PT between $200 and $220"
+  const TARGET_RANGE_RE = /\b(?:price\s+targets?|targets?|PTs?)\b[^.;]{0,20}\b(?:range[sd]?|between|ranging)\b|\b(?:range|between)\b[^.;]{0,12}\b(?:price\s+targets?|targets?|PTs?)\b/i;
+  // the band of a range call in a line, or null
+  function rangeCallIn(s) {
+    const t = String(s);
+    if (!RANGE_WORD_RE.test(t) || TARGET_RANGE_RE.test(t)) return null;
+    const m = BAND_RE.exec(t);
+    if (!m) return null;
+    const lo = money(m[2], m[3], m[4]), hi = money(m[6], m[7], m[8]);
+    const yearLike = (w, v) => !w.includes(',') && v >= 1990 && v <= 2100;
+    if (!m[1] && !m[5] && (yearLike(m[2], lo) || yearLike(m[6], hi))) return null;   // "between 2026 and 2027" is two years
+    if (!(lo > 0) || !(hi > lo)) return null;
+    return { low: lo, high: hi };
+  }
+  // the period of a range call: "in 2027" is the whole year; "by June 2027" runs from the post date
+  function rangePeriod(s, postedAt, ctxHorizon) {
+    const t = String(s);
+    const h = horizonIn(t) || ctxHorizon;
+    if (!h) return null;
+    const whole = new RegExp('\\b(?:in|for|during|throughout|over|across)\\s+(?:calendar\\s+|the\\s+year\\s+)?' + h.year + '\\b', 'i').test(t) && h.month === 12
+      && !/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+20\d\d\b/i.test(t);
+    const yearStart = h.year + '-01-01';
+    return { start: whole && yearStart > postedAt ? yearStart : postedAt, end: lastWeekday(h.year, h.month), from: whole ? 'the whole of ' + h.year : 'the post date to ' + lastWeekday(h.year, h.month) };
+  }
+  // a line that carries on the line before it ("Its range for silver: …")
+  const CARRY_RE = /^(?:its|it|their|they|the\s+(?:bank|firm|team|strategists?|analysts?)|and|also|plus|for)\b/i;
+  function rangeCall(firm, part, line, ticker, postedAt, ctx, prev) {
+    const band = rangeCallIn(part);
+    const pt = tickersIn(part);
+    const as = assetIn(part);
+    const tk0 = (pt.length === 1 ? pt[0] : null) || (as ? as.sym : null) || indexIn(part) || ticker || ctx.index || null;
+    const tk = indexTicker(tk0, band.low);
+    let per = rangePeriod(part, postedAt, null);
+    const warn = [];
+    if (!per && prev && prev.kind === 'range' && prev.firmId === firm.id) per = { start: prev.periodStart, end: prev.horizon, from: prev.periodFrom };
+    if (!per && ctx.horizon) per = rangePeriod(String(ctx.horizon.year), postedAt, ctx.horizon);
+    if (!per) {
+      const end = iso(new Date(Date.parse(postedAt + 'T12:00:00Z') + 365 * 864e5));
+      per = { start: postedAt, end, from: 'a year from the post date (no period in the text)' };
+      warn.push(`${firm.name} ${tk || ''}: no period in the text - a year from the post date (to ${end})`);
+    }
+    return { c: {
+      kind: 'range', firmId: firm.id, firm: firm.name, tier: firm.tier, desk: null, ticker: tk, tickerAsWritten: tk0 !== tk ? tk0 : null,
+      assetWord: as && !(pt.length === 1) ? as.word : null, action: null, also: [],
+      target: null, targetLow: band.low, targetHigh: band.high, targetPrior: null, rating: null, ratingPrior: null,
+      periodStart: per.start, horizon: per.end, periodFrom: per.from, rangeRule: 'close',
+      date: postedAt, dateFrom: 'the post date', direction: 'neutral', history: [], analyst: null, line,
+    }, warn };
+  }
+
   // -------------------------------------------------------------------------------------------------- parse ---
   function parse(text, opts) {
     // z297: both rules on (Collin 12-25 1212 ET 'Both yes'): a range scores on its midpoint, a bank's desks stay two calls
@@ -344,10 +433,26 @@
     const calls = [], other = [], warnings = [];
     let dayWords = false;
     const ctx = { horizon: null, index: null };                        // z297: a header line's year / month / index
+    let prevLine = null;                                               // z307: the call the line before made (or null)
     for (const line of lines) {
       const hits = findFirms(line);
       const lt = tickersIn(line);
       const ticker = (lt.length === 1 ? lt[0] : null) || defaultTicker;
+      const lineCall = prevLine;
+      prevLine = null;
+      // z307: a range call with no firm, right after a range call's line, is the same firm's ("Its range for silver: $50 to $120")
+      if (!hits.length && lineCall && lineCall.kind === 'range' && rangeCallIn(line) && (CARRY_RE.test(line) || assetIn(line) || tickersIn(line).length === 1)) {
+        const firm = FIRMS.find(f => f.id === lineCall.firmId);
+        if (firm) {
+          const r = rangeCall(firm, line, line, (lt.length === 1 ? lt[0] : null) || null, postedAt, ctx, lineCall);
+          r.c.firmFrom = 'the line before';
+          if (!r.c.ticker) warnings.push(`no asset for ${firm.name}'s range - add $TICKER or name it (gold, silver, oil)`);
+          warnings.push(...r.warn);
+          calls.push(r.c);
+          prevLine = r.c;
+          continue;
+        }
+      }
       if (!hits.length) {
         const h = horizonIn(line), ix = indexIn(line);
         if (h) ctx.horizon = h;
@@ -360,6 +465,16 @@
       for (let h = 0; h < hits.length; h++) {
         const part = line.slice(hits[h].start, h + 1 < hits.length ? hits[h + 1].start : line.length);
         const pt = tickersIn(part);                                     // "Goldman upgrades $AMD; Barclays cuts $INTC": each its own
+        // z307: "UBS sees gold trading between $3,500 and $6,000 in 2027" - a range call, not a target
+        if (rangeCallIn(part)) {
+          used = true;
+          const r = rangeCall(hits[h].f, part, line, ticker, postedAt, ctx, lineCall);
+          if (!r.c.ticker) warnings.push(`no asset for ${r.c.firm}'s range - add $TICKER or name it (gold, silver, oil)`);
+          warnings.push(...r.warn);
+          calls.push(r.c);
+          prevLine = r.c;
+          continue;
+        }
         const p = parseLine(part, postedAt);
         if (!p.moves.length && p.target == null && !p.rating) {
           // z297: a list line - "Deutsche Bank 9,000", "Wells Fargo Investment Institute 8,200-8,400"
@@ -383,6 +498,7 @@
           if (c.target == null && opts.rangeRule === 'midpoint') { c.target = Math.round((c.targetLow + c.targetHigh) / 2 * 100) / 100; c.targetFrom = 'range midpoint'; }
           if (c.target == null) warnings.push(`${c.desk || c.firm}: a range (${lt2.low}-${lt2.high}) kept as low / high, no target until the range rule is set`);
           calls.push(c);
+          prevLine = c;
           continue;
         }
         used = true;
@@ -418,6 +534,7 @@
         };
         if (!c.ticker) warnings.push(`no ticker for ${c.firm} - add $TICKER to the paste`);
         calls.push(c);
+        prevLine = c;
       }
       if (!used) other.push(line);
     }
@@ -434,7 +551,7 @@
     // the same firm and ticker twice with different moves in one paste: the latest stays a call, the earlier joins its history
     const byFirm = new Map();
     for (const c of merged) {
-      const k = c.firmId + '|' + c.ticker + (opts.desksApart ? '|' + (c.desk || '') : ''), prev = byFirm.get(k);
+      const k = c.firmId + '|' + c.ticker + '|' + (c.kind || 'target') + (opts.desksApart ? '|' + (c.desk || '') : ''), prev = byFirm.get(k);
       if (!prev) { byFirm.set(k, c); continue; }
       const [older, newer] = (prev.date <= c.date) ? [prev, c] : [c, prev];
       newer.history = newer.history.concat([{ action: older.action, date: older.date, from: older.targetPrior, to: older.target }], older.history)
@@ -450,7 +567,20 @@
   }
 
   // the app's call record (loadCalls / saveCalls - kept in this browser, XTRAPP and Supabase, z241)
+  const usd = v => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
   function toAppCall(c, src) {
+    if (c.kind === 'range') {                                          // z307: a range call - one band, one period
+      return {
+        id: `${c.ticker}-${c.date}-${c.firmId}-range-${c.targetLow}-${c.targetHigh}`, kind: 'range', source: c.firm, firmId: c.firmId,
+        ticker: c.ticker, direction: 'neutral', date: c.date,
+        note: ['range call', `stays ${usd(c.targetLow)}-${usd(c.targetHigh)}`, `${c.periodStart} to ${c.horizon}`, c.assetWord, c.desk].filter(Boolean).join(' · '),
+        action: null, target: null, targetPrior: null, rating: null, ratingPrior: null, also: [], history: [], analyst: c.analyst || null,
+        writeup: c.writeup || null, raw: c.line, sourceAuthor: (src && src.author) || null, desk: c.desk || null,
+        horizon: c.horizon, periodStart: c.periodStart, periodFrom: c.periodFrom || null, rangeRule: c.rangeRule || 'close',
+        targetLow: c.targetLow, targetHigh: c.targetHigh, tickerAsWritten: c.tickerAsWritten || null, assetWord: c.assetWord || null,
+        leanFromTarget: false, postedAt: (src && src.postedAt) || null, imported: VER, createdAt: new Date().toISOString(),
+      };
+    }
     const id = `${c.ticker}-${c.date}-${c.firmId}-${c.target == null ? 'nt' : c.target}`;
     const bits = [c.action + ((c.also || []).length ? ' + ' + c.also.join(' + ') : ''), c.target != null ? `PT $${c.target}` + (c.targetPrior != null && c.targetPrior !== c.target ? ` (from $${c.targetPrior})` : '') : null, c.rating].filter(Boolean);
     if (c.target == null && c.targetLow != null) bits.push(`PT $${c.targetLow}-$${c.targetHigh}`);
@@ -573,8 +703,12 @@
     const firms = Array.from(new Map(appCalls.map(c => [c.firmId, FIRMS.find(f => f.id === c.firmId) || { id: c.firmId, name: c.source }])).values())
       .map(f => ({ id: f.id, name: f.name, tier: f.tier || null, kind: f.kind || null, country: f.country || null, ticker: f.ticker || null, home_listing: f.home || null, aliases: f.aliases || [], added_by: 'app ' + VER }));
     const rows = appCalls.map(c => ({
-      id: [c.firmId, c.ticker, c.date || '', c.target == null ? '' : c.target, c.action || ''].join('|'),
-      firm_id: c.firmId, analyst_name: c.analyst || null, ticker: c.ticker, call_date: c.date || null, action: c.action || null,
+      // z309 (Claude Duet, 12-26 - Collin's pick 'Analyst list calls save'): the live table takes only these moves; a list
+      // target (z297's 'target') or any other word goes as NULL - it was refused, and its whole batch with it (0 rows)
+      // z307: a range call's row: its band in the id, no target, no action (target_low / target_high hold the band)
+      id: c.kind === 'range' ? [c.firmId, c.ticker, c.date || '', `${c.targetLow}-${c.targetHigh}`, 'range'].join('|')
+        : [c.firmId, c.ticker, c.date || '', c.target == null ? '' : c.target, c.action || ''].join('|'),
+      firm_id: c.firmId, analyst_name: c.analyst || null, ticker: c.ticker, call_date: c.date || null, action: BACKEND_ACTIONS.has(c.action) ? c.action : null,
       rating: c.rating || null, rating_prior: c.ratingPrior || null, target: c.target, target_prior: c.targetPrior, direction: c.direction,
       source: c.sourceAuthor || null, source_posted_at: c.postedAt || null, raw: c.raw || null, writeup: c.writeup || null,
       also: c.also || [], history: c.history || [], build: VER,
@@ -614,9 +748,11 @@
   }
   // z305: the backend's columns are only known after the first send - null = not tried, true = there, false = not yet
   const Z305_COLS = ['horizon', 'desk', 'target_low', 'target_high', 'ticker_as_written'];
+  // z309: analyst_calls_action_check (z246) - the moves the backend takes
+  const BACKEND_ACTIONS = new Set(['upgrade', 'downgrade', 'initiate', 'raise', 'cut', 'reiterate', 'affirm', 'maintain']);
   let _z305Cols = null;
 
-  window.AnalystCalls = { version: VER, FIRMS, parse, slugId, firmFor, addFirms, loadBackendFirms, namesLog, addName, horizonIn, lastWeekday, listTarget, indexTicker, callKey, dupKey, sameCall, toAppCall, firmByName, findFirms, weekdayDate, pushToBackend };
+  window.AnalystCalls = { version: VER, FIRMS, parse, rangeCallIn, rangePeriod, assetIn, slugId, firmFor, addFirms, loadBackendFirms, namesLog, addName, horizonIn, lastWeekday, listTarget, indexTicker, callKey, dupKey, sameCall, toAppCall, firmByName, findFirms, weekdayDate, pushToBackend };
   // z300: firms added from the app (the backend's firms table) join the list once the page has loaded
   if (typeof setTimeout === 'function' && typeof document !== 'undefined') setTimeout(() => { loadBackendFirms().catch(() => {}); }, 1500);
 })();
