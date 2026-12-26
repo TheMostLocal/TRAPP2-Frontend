@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z312';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z313';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -8413,7 +8413,7 @@ document.getElementById('port-auth-password')?.addEventListener('keydown', e => 
 document.getElementById('port-auth-signout-btn')?.addEventListener('click', async () => {
   await portAuthSignOut();
   portAuthRender();
-  if (typeof flashStatus === 'function') flashStatus('Signed out · the portfolio stays in this browser only', 'success');
+  if (typeof flashStatus === 'function') flashStatus('Signed out on this device · your other devices stay signed in · the portfolio copy stays in this browser', 'success');
 });
 
 // Analytics Supabase (read-only — pipeline writes, app reads).
@@ -8602,16 +8602,16 @@ try {
 // when the browser already had data sources, and those are added only by loadStockBook() itself - so a first-time
 // visitor (and every look-only audit run) never loaded the books: the tape had % moves and no prices, DES key stats,
 // the chain strips and the bond ETFs read '—'. loadStockBook seeds the five books' public files, so it runs for all.
-// z312 (Claude Duet, 12-26 - the signed-out check still saw '0 tickers loaded' on a first visit): this line runs while
+// z313 (Claude Duet, 12-26 - the signed-out check still saw '0 tickers loaded' on a first visit): this line runs while
 // app.js is still being read, and loadStockBook's first step, ensureDefaultDataSources(), reads DEFAULT_DATA_REPOS - a
 // const declared ~4,000 lines further down, so not yet initialized ('Cannot access before initialization'). The seed's
 // own try/catch swallowed it, no book URL was stored, getSheetData() returned null and the Stock Book said 0 tickers.
 // A browser that already had the URLs (Collin's, any repeat visitor) never noticed. Now it waits for the whole script.
-function _z312LoadBooksAtStart() { loadStockBook(false).catch(() => {}); }
+function _z313LoadBooksAtStart() { loadStockBook(false).catch(() => {}); }
 if (typeof document !== 'undefined' && document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', _z312LoadBooksAtStart, { once: true });
+  document.addEventListener('DOMContentLoaded', _z313LoadBooksAtStart, { once: true });
 } else {
-  setTimeout(_z312LoadBooksAtStart, 0);
+  setTimeout(_z313LoadBooksAtStart, 0);
 }
 
 // Prime news from cache (if present) so the breaking-news banner can show
@@ -20639,7 +20639,7 @@ function _tapePriceOf(ticker, row) {
   } catch (e) {}
   return null;
 }
-// z312 (SR-76, Claude Duet): the tape's price, % and date under one rule. z311 dated only the backend tape's own close,
+// z313 (SR-76, Claude Duet): the tape's price, % and date under one rule. z311 dated only the backend tape's own close,
 // used when nothing else had a price - so once the books loaded (at once on a reload, from the 5-minute sheet cache) the
 // same Dec 24 closes showed with no date, and MSFT, GOOGL, indices and currencies lost their % (a book row keeps the day's
 // change only in rawRow.changepct / closeyest, which _tapeChangePct never read). On a closed market (weekend, holiday,
@@ -20835,7 +20835,7 @@ function buildTickerTapeContent() {
     if (!ticker || seen.has(ticker)) return;
     seen.add(ticker);
     const row = _tapeRow(ticker);
-    const { price, pct, closeLabel } = _tapeQuote(ticker, row);   // z312 (SR-76): one rule for the price, its % and its date
+    const { price, pct, closeLabel } = _tapeQuote(ticker, row);   // z313 (SR-76): one rule for the price, its % and its date
     out.push({
       ticker,
       name: row.name || displayNameForRow(row),
@@ -20881,9 +20881,9 @@ function buildTickerTapeContent() {
   // 1. Group: TOP MOVERS — compute from stockbook session %
   const sb = state.stockbook?.rows || [];
   const withMoves = sb
-    .map(r => ({ ...r, _pct: _tapeQuote(r.ticker, r).pct }))   // z312: the same % the item then shows
+    .map(r => ({ ...r, _pct: _tapeQuote(r.ticker, r).pct }))   // z313: the same % the item then shows
     .filter(r => r._pct != null && Math.abs(r._pct) > 0.005 && r.marketCap > 1e9);
-  // z312 (SR-NEW from the 12-26 site check): gainers rose and losers fell - before, the five lowest went in as
+  // z313 (SR-NEW from the 12-26 site check): gainers rose and losers fell - before, the five lowest went in as
   // 'TOP LOSERS' even when they rose (KO +0.51 %, XLY +0.52 % on Dec 24, an up day with few known losers)
   const topGainers = withMoves.filter(r => r._pct > 0).sort((a, b) => b._pct - a._pct).slice(0, 5);
   const topLosers  = withMoves.filter(r => r._pct < 0).sort((a, b) => a._pct - b._pct).slice(0, 5);
@@ -38876,10 +38876,16 @@ async function portAuthSignUp(email, password) {
   if (res.j && res.j.access_token && _portAuthSave(res.j)) return { ok: true, signedIn: true };
   return { ok: true, signedIn: false };
 }
+// z312 (Claude Duet, 12-26 - Collin's 'Fix the Sign out button'; SR-128): ends THIS browser's session only. Supabase Auth
+// reads the scope from the query string, and without one it ends every session of the account (his phone's too).
+// Only the session key is touched: the portfolio, its Supabase rows, the sheet links and the settings stay as they are.
 async function portAuthSignOut() {
-  const x = _portAuthGet();
-  try { localStorage.removeItem(PORT_AUTH_STORAGE); } catch {}
-  if (x) { try { await _portAuthPost('logout', {}, x.access_token); } catch {} }
+  let x = _portAuthGet();
+  const forget = () => { try { localStorage.removeItem(PORT_AUTH_STORAGE); } catch {} };
+  forget();
+  // a token refresh already under way saves a new session when it lands, which would sign this browser back in
+  if (_portAuthRefreshing) { await _portAuthRefreshing; x = _portAuthGet() || x; forget(); }
+  if (x) { try { await _portAuthPost('logout?scope=local', {}, x.access_token); } catch {} }
 }
 // Show the signed-in state in the Data Sources modal (Portfolio section).
 function portAuthRender() {
@@ -49037,12 +49043,12 @@ if (typeof window !== 'undefined') window.vTapePrice = vTapePrice;
 // close with its own trading date, for a label beside it, so it can never read as live. Up to 7 days old (a long
 // weekend plus a holiday); an unconverted foreign quote is withheld as in vTapePrice. Nothing else should call it.
 const V_TAPE_LAST_CLOSE_MAX_MIN = 7 * 24 * 60;
-// z312: 'Dec 24 close' for a YYYY-MM-DD trading date
+// z313: 'Dec 24 close' for a YYYY-MM-DD trading date
 function _closeLabelFor(date) {
   const [y, m, d] = String(date).split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) + ' close';
 }
-// z312: the backend tape's last point for a ticker with its trading date, any age up to 7 days (vTapeLastClose adds
+// z313: the backend tape's last point for a ticker with its trading date, any age up to 7 days (vTapeLastClose adds
 // the 24 h floor; on a closed evening the tape is hours old and is still the day's close).
 function vTapeCloseOf(ticker, nowMs) {
   const t = String(ticker || '').toUpperCase();
