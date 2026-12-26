@@ -2405,6 +2405,69 @@ test('Z306 sectors against the S&P 500 - one table: today against SPY, the odds 
   assert.ok(src('index.html').includes('whatnext.js?v=20260615z306'));
 });
 
+// Claude Duet (main channel), 12-26 - SR-92 (the 12-25 daily check + audit runs): no price reached the Valuation page.
+// A browser whose sources weren't seeded yet (the five books are added only when the Stock Book loads) had nothing
+// behind Stooq / Yahoo / Alpha Vantage, so every ticker went to "All data sources failed - manual mode".
+function z308Harness({ seeded = false, csvOk = true } = {}) {
+  const store = {};
+  const localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+  const fetched = [];
+  const COST = { ticker: 'COST', price: '1051.810059', closeyest: '1046.569946', fetched_at: '2026-12-26T06:33:39+00:00' };
+  const globals = {
+    localStorage, window: {},
+    SHEET_URL_STORAGE: 'valuatio.sheet.url', SOURCE_PREF_STORAGE: 'valuatio.source.preference',
+    DEFAULT_DATA_REPOS: ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'],
+    GH_RAW: 'https://raw.githubusercontent.com/TheMostLocal',
+    getApiKey: () => 'via-proxy', getPolygonKey: () => '', getFcsKey: () => '',
+    fetchStooqPrice: () => Promise.reject(new Error('Stooq: no data')),
+    fetchYahooQuote: () => Promise.resolve(null),
+    fetchAlphaVantageOverview: () => Promise.reject(new Error('AV rate limit (free tier: 25/day)')),
+    fetchAlphaVantageIncomeStatement: () => Promise.reject(new Error('AV rate limit')),
+    fetchAlphaVantageCashFlow: () => Promise.reject(new Error('AV rate limit')),
+    fetchAlphaVantageBalanceSheet: () => Promise.reject(new Error('AV rate limit')),
+    fetchSheetData: async () => {
+      const urls = (localStorage.getItem('valuatio.sheet.url') || '').split('\n').filter(Boolean);
+      fetched.push(...urls);
+      if (!urls.length) return null;
+      if (!csvOk) throw new Error('network');
+      return { headers: ['ticker', 'price', 'closeyest', 'fetched_at'], rows: [COST] };
+    },
+  };
+  const f = load(['getSheetUrl', 'getSheetUrls', 'setSheetUrls', 'getSourcePref', 'ensureDefaultDataSources', 'findSheetRow', 'fetchStock'], { globals });
+  if (seeded) f.ensureDefaultDataSources();
+  return { f, store, fetched };
+}
+test('Z308 SR-92 Valuation in a browser that never opened the Stock Book: the books are read, COST gets its saved price (no manual mode)', async () => {
+  const { f, store } = z308Harness();
+  const env = await f.fetchStock('COST');
+  assert.ok(env.sheetRow, 'the books were read');
+  assert.strictEqual(env.sheetRow.price, '1051.810059');
+  assert.strictEqual(env.stooq, null); assert.strictEqual(env.yahooQuote, null); assert.strictEqual(env.overview, null);
+  assert.strictEqual(store['valuatio.sheet.url'].split('\n').length, 10, "the five books' master.csv + history manifest, once");
+  await f.fetchStock('COST');
+  assert.strictEqual(store['valuatio.sheet.url'].split('\n').length, 10, 'not added twice');
+  // when even the books can't be read, it still says so (manual mode stays the last resort)
+  const bad = z308Harness({ csvOk: false });
+  await assert.rejects(() => bad.f.fetchStock('COST'), /All data sources failed/);
+  // the code before z308, for the record: the same browser had no sheet URL, so nothing stood behind the quotes
+  assert.ok(extract('fetchStock').indexOf('ensureDefaultDataSources()') < extract('fetchStock').indexOf('const sheetUrl = getSheetUrl()'));
+});
+test('Z308 SR-92 the books\' saved price is labelled as saved, not live - with the time the pipeline saved it', () => {
+  const a = src('app.js');
+  const ns = extract('normalizeStock');
+  assert.ok(ns.includes(`priceSource = "Books' last saved price";`), 'the last-resort branch names the books');
+  assert.ok(ns.includes("priceSaved: priceSource === \"Books' last saved price\""));
+  assert.ok(ns.includes("fetched_at: priceSavedAt"));
+  // the cascade order is unchanged: a live quote still wins over the saved price
+  const iStooq = ns.indexOf("priceSource = 'Stooq (last close)'"), iYahoo = ns.indexOf("priceSource = 'Yahoo (live)'"), iBooks = ns.indexOf(`priceSource = "Books' last saved price"`);
+  assert.ok(iStooq > 0 && iYahoo > iStooq && iBooks > iYahoo);
+  const rs = extract('renderSummary');
+  assert.ok(rs.includes("s.priceSaved ? 'last saved price (books, not live) · ' : ''"));
+  // the build stamp moves with app.js (z223)
+  const b = /var APP_JS_BUILD = '(20260615z\d+)'/.exec(a)[1];
+  assert.ok(+b.slice(9) >= 308 && src('index.html').includes(`app.js?v=${b}`) && src('index.html').includes(`var want = '${b}'`));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;

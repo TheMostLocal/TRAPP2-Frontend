@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z307';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z308';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -2207,6 +2207,12 @@ async function fetchStock(ticker) {
   ticker = ticker.toUpperCase().trim();
   if (!ticker) throw new Error('No ticker');
 
+  // z308 (Claude Duet, SR-92): the five books' master.csv files were only added to the sources when the Stock Book
+  // loaded (ensureDefaultDataSources), so a browser that opened Valuation first had no saved price to fall back on -
+  // and with Stooq, Yahoo (through public CORS proxies) and Alpha Vantage all failing, every ticker went to
+  // "All data sources failed - manual mode" (COST, XLE, SOL-USD, 7203.T, AAPL, XOM, QQQ, GOOG on 12-25). Seed them here
+  // too, so the books' last saved price is always there behind the live quote.
+  if (typeof ensureDefaultDataSources === 'function') ensureDefaultDataSources();
   const key = getApiKey();
   const sheetUrl = getSheetUrl();
   const sourcePref = getSourcePref(); // 'sheet' | 'av' | 'auto'
@@ -5499,8 +5505,11 @@ function normalizeStock(envelope) {
     priceSource = 'Yahoo (prev close)';
   } else if (sheetPrice && isFinite(sheetPrice)) {
     livePrice = sheetPrice;
-    priceSource = 'Sheet';
+    priceSource = "Books' last saved price";   // z308 (SR-92): no live quote answered - the books' saved price, labelled
   }
+  // z308 (SR-92): when the price is the books' (either branch), keep when the pipeline saved it - the summary shows it
+  const priceFromBooks = priceSource === 'Sheet (live)' || priceSource === "Books' last saved price";
+  const priceSavedAt = priceFromBooks ? sheetStr(sheetRow, 'fetched_at', 'fetchedat') : null;
 
   const country = ov.Country === 'USA' ? 'United States' : (ov.Country || 'United States');
 
@@ -5520,6 +5529,9 @@ function normalizeStock(envelope) {
     country,
     currency: pick(polygon?.currency, fcs?.currency, ov.Currency) || 'USD',
     dataSource,
+    priceSource,                                   // z308 (SR-92)
+    priceSaved: priceSource === "Books' last saved price",
+    fetched_at: priceSavedAt,                      // z308: renderSummary's 'pulled …' line reads it
     sheetRow,
     // Logo URLs from multiple sources — the renderer falls through if one 404s
     polygonLogo: polygon?.logo || null,
@@ -6449,10 +6461,13 @@ function renderSummary(s) {
       if (!isNaN(d)) {
         const ageMin = Math.round((Date.now() - d.getTime()) / 60000);
         const ageStr = ageMin < 1 ? 'just now' : ageMin < 60 ? `${ageMin}m ago` : ageMin < 1440 ? `${Math.round(ageMin / 60)}h ago` : `${Math.round(ageMin / 1440)}d ago`;
-        asofEl.textContent = `pulled ${d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })} · ${ageStr}`;
-        asofEl.title = `Exact time this price was fetched into the backend (data/master): ${d.toISOString()}. News articles are matched to the nearest price pull to estimate the price when each article was written.`;
-      } else { asofEl.textContent = ''; }
-    } else { asofEl.textContent = ''; }
+        // z308 (SR-92): no live quote answered - say plainly that this is the books' last saved price, not a live one
+        asofEl.textContent = (s.priceSaved ? 'last saved price (books, not live) · ' : '')
+          + `pulled ${d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })} · ${ageStr}`;
+        asofEl.title = (s.priceSaved ? 'No live quote answered (Stooq, Yahoo, Alpha Vantage), so this is the last price the books saved. ' : '')
+          + `Exact time this price was fetched into the backend (data/master): ${d.toISOString()}. News articles are matched to the nearest price pull to estimate the price when each article was written.`;
+      } else { asofEl.textContent = s.priceSaved ? 'last saved price (books, not live)' : ''; }
+    } else { asofEl.textContent = s.priceSaved ? 'last saved price (books, not live)' : ''; }
   }
 
   // Cross-source consensus rendering for P/E, Beta, EPS, Volume.
