@@ -836,7 +836,7 @@ test('Z251 official FX - the newer dated rate wins (TRAPP2-1 rates.json vs the E
   assert.ok(Array.isArray(h) && h.length === 2 && h[1].price === 98.2 && String(h[1].date).startsWith('2026-12-21'));
   // the Market Wrap report says which rates convert
   const w = src('wrap.js');
-  assert.ok(w.includes("add('app.fx', 'watch', 'App',") && w.includes("const VER = 'z251';"));
+  assert.ok(w.includes("add('app.fx', 'watch', 'App',") && /const VER = 'z(25[1-9]|2[6-9]\d|[3-9]\d\d)';/.test(w));
   const b = /var APP_JS_BUILD = '(\d+z\d+)'/.exec(src('app.js'))[1];       // the guard, whatever the build: app.js = index.html
   assert.ok(src('index.html').includes(`app.js?v=${b}`) && src('index.html').includes(`var want = '${b}'`), b);
 });
@@ -1022,6 +1022,51 @@ test('Z316 the page is reachable, and the Earnings pages say whose date it is', 
   assert.ok(h.includes('data-panel="calendar"') && h.includes('id="calendar-mount"') && n.includes("['calendar', 'Calendar']") && n.includes("tab === 'calendar'"));
   assert.ok(h.indexOf('calendar.js?v=') > h.indexOf('planning.js?v=') && /navgroups\.js\?v=20260615z316/.test(h) && /earnings\.js\?v=20260615z316/.test(h));
   assert.ok(e.includes('setBy(nx.status)') && e.includes("u.st === 'c' ? 'confirmed' : 'estimated'"));
+});
+
+// ------------------------------------------------------------------------------------------------ z317 ---
+// Market Wrap's Yearly tab: the live file of 12-26 (through the Dec 24 close).
+const YR = () => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'wrap_yearly_2026-12-24.json'), 'utf8'));
+const yearTab = () => { const win = {}; new Function('window', src('wrapyear.js'))(win); return win.WrapYear; };
+test('Z317 2026 to date against the S&P 500: indexes, sectors, bonds, commodities, crypto, world - each with its date', () => {
+  const t = words(yearTab().view(YR()));
+  assert.ok(t.startsWith('2026 (to date) Dec 31, 2025 close → Dec 24 · 247 sessions 2026 (to date): the S&P 500 +8.55%, Nasdaq +8.37%, Dow +5.15%, Russell 2000 +8.84%. Not final: 2026\'s last close is Thursday, December 31, 4 trading days away. If the year ended today, the S&P 500\'s +8.55% year-to-date would rank 41st best of 70 calendar years since 1957'), t.slice(0, 420));
+  assert.ok(/Main indexes US S&P 500 \+8\.55% — Dec 24 Nasdaq \+8\.37% −0\.18 Dec 24 Dow \+5\.15% −3\.40 Dec 24/.test(t));
+  assert.ok(/Sectors, best to worst US Energy \+38\.85% \+30\.30 Dec 24 Health ?[Cc]are .* Consumer Discretionary −0\.34% −8\.89 Dec 24 Volatility US VIX −0\.13 pts — Dec 24 Rates US 10-year yield \+87 bp — Dec 24 Bond funds US/.test(t));
+  assert.ok(/Japan Nikkei 225 JP \+19\.68% \+11\.13 Dec 25/.test(t) && /Germany DAX DE \+7\.41% −1\.14 Dec 23/.test(t), 'another market, another last close');
+  assert.ok(/10-year yield: 4\.16% to 5\.03% \(\+87 bp\)/.test(t), 'the sentence and the row agree');
+  assert.ok(t.includes("stock dividends and bond interest aren't counted"));
+  const y = YR().periods.yearly, spx = y.markets.find(r => r.sym === '^GSPC');
+  y.markets.filter(r => r.vs != null).forEach(r => near(r.vs, r.chg - spx.chg, 0.0051, r.sym));
+  assert.ok(y.markets.every(r => r.asOf && r.country) && y.markets.length === 41);
+  near(spx.chg, (spx.last / spx.base - 1) * 100, 0.001);
+});
+test('Z317 the last close and the new year: provisional on December 31, final after it, last year open in January', () => {
+  const W = yearTab(), w = YR(), y = w.periods.yearly;
+  assert.strictEqual(W.finalLine(Object.assign({}, y, { sessionsLeft: 1 })), "Not final: 2026's last close is Thursday, December 31, 1 trading day away.");
+  assert.strictEqual(W.finalLine(Object.assign({}, y, { sessionsLeft: 0, through: '2026-12-31' })), 'The last session of 2026 is Thursday, December 31: these become final after its close.');
+  const done = Object.assign({}, y, { label: '2026', complete: true, through: '2026-12-31', sessions: 251, sessionsLeft: 0 });
+  assert.strictEqual(W.finalLine(done), "Final: 2026's results run through its last close, Dec 31.");
+  assert.ok(!/<details class="wrap-details" open/.test(W.view(w)), 'in December last year stays folded');
+  const jan = { periods: { yearly: Object.assign({}, y, { label: '2027 (to date)', year: 2027, from: '2026-12-31', through: '2027-01-04', sessions: 1, finalClose: '2027-12-31', sessionsLeft: 250 }), prevYear: done } };
+  const h = W.view(jan), t = words(h);
+  assert.ok(/<details class="wrap-details" open><summary>2026: the year before/.test(h) && t.startsWith('2027 (to date) Dec 31, 2026 close → Jan 4 · 1 session') && t.includes("Final: 2026's results"));
+});
+test('Z317 what is missing is said: no yearly block yet, a market without a year, a gap in the daily path, nothing made up', () => {
+  const W = yearTab();
+  assert.ok(/come with the next Market Wrap run/.test(W.view({ periods: { daily: {} } })) && /come with the next/.test(W.view(null)) && W.lines({ periods: {} }).length === 0);
+  const t = words(W.view(YR()));
+  assert.ok(/No 2025 result on file for US bonds, all \(AGG\) , .*UK FTSE 100/.test(t), t.slice(-900));
+  const w = YR(), g = w.periods.yearly.markets.find(r => r.sym === 'GC=F');
+  g.chg = null; delete g.vs; g.missing = 'no close'; w.periods.yearly.path.sessions = 245;
+  const u = words(W.view(w));
+  assert.ok(!/Gold −/.test(u.split('2025: the year before')[0]) && u.includes('No 2026 result on file for Gold .') && u.includes('The daily path has 245 of 247 sessions.'));
+});
+test('Z317 the tab, the report and the versions', () => {
+  const s = src('wrap.js'), h = src('index.html'), L = yearTab().lines(YR());
+  assert.ok(s.includes("['yearly', 'Yearly']") && s.includes("window.WrapYear.view(w)") && s.includes('window.WrapYear.lines(w)'));
+  assert.ok(h.indexOf('wrapyear.js?v=') > 0 && h.indexOf('wrapyear.js?v=') < h.indexOf('"wrap.js?v=') && h.includes('"wrap.js?v=20260615z317"'));
+  assert.ok(L[1].startsWith('YEARLY - 2026 (to date) (2025-12-31 -> 2026-12-24, 247 sessions)') && L.some(x => x.startsWith('LAST YEAR - 2025: the S&P 500 +16.39%')));
 });
 
 test('Z252 health score growth (SR-F1) - the SEC TTM against the TTM a year earlier when the SEC revenue is trusted; every figure says its period', () => {
