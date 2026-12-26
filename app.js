@@ -7569,7 +7569,7 @@ function renderSaved() {
         <div class="s-name">${v.name}</div>
         <div class="s-val">
           ${fmt$(v.price, 2, v.savedAt)} → ${fmt$(v.fairValue, 2, v.savedAt)}
-          <span style="color:${mosColor}">(${mos >= 0 ? '+' : ''}${mos?.toFixed(1)}%)</span>
+          <span style="color:${mosColor}">(${mos == null ? 'no verdict' : `${mos >= 0 ? '+' : ''}${mos.toFixed(1)}%`})</span>
         </div>
         <div class="s-date">${new Date(v.savedAt).toLocaleString()}</div>
       </div>
@@ -18330,7 +18330,8 @@ function fnPORT() {
   const totalUpside = saved.reduce((sum, v) => {
     if (v.fairValue && v.price) return sum + (v.fairValue - v.price) / v.price;
     return sum;
-  }, 0) / saved.length;
+  }, 0) / (saved.filter(v => v.fairValue && v.price).length || 1);
+  const none = saved.filter(v => !v.fairValue).length;          // z314: saved with no verdict - in no count and not in the average
   setFnOverlayBody(`
     <div class="fn-section">
       <h3>Portfolio Summary · ${saved.length} saved valuations</h3>
@@ -18338,7 +18339,8 @@ function fnPORT() {
         <div><div class="l">Avg Margin of Safety</div><div class="v" style="color:${totalUpside > 0 ? 'var(--pos)' : 'var(--neg)'}">${(totalUpside * 100).toFixed(1)}%</div></div>
         <div><div class="l">Undervalued</div><div class="v up">${saved.filter(v => v.fairValue > v.price * 1.1).length}</div></div>
         <div><div class="l">Fair</div><div class="v">${saved.filter(v => v.fairValue && Math.abs(v.fairValue - v.price) <= v.price * 0.1).length}</div></div>
-        <div><div class="l">Overvalued</div><div class="v down">${saved.filter(v => v.fairValue < v.price * 0.9).length}</div></div>
+        <div><div class="l">Overvalued</div><div class="v down">${saved.filter(v => v.fairValue && v.fairValue < v.price * 0.9).length}</div></div>${none ? `
+        <div><div class="l">No verdict</div><div class="v">${none}</div></div>` : ''}
       </div>
     </div>
     <div class="fn-section">

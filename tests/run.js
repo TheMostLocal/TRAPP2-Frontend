@@ -3031,6 +3031,15 @@ test('Z314 two sources more than 10 % apart: a verdict only when both give the s
   // manual mode (no source on the stock): the page works as it did
   state.stock = { ticker: 'ZZZ' }; state.inputs = Object.assign({}, inputs); recalculate(); assert.ok(getBlendedFairValue() > 0 && state.results.noVerdict === null);
 });
+test('Z314 a valuation saved with no verdict: "no verdict" in the saved list, and counted neither over- nor undervalued', () => {
+  const saved = [{ id: 1, ticker: 'CAT', name: 'Caterpillar', price: 100, fairValue: null, savedAt: '2026-12-26T12:00:00Z' }, { id: 2, ticker: 'UNH', name: 'UnitedHealth', price: 100, fairValue: 120, savedAt: '2026-12-26T12:00:00Z' }];
+  let html = ''; const el = { innerHTML: '', querySelectorAll: () => [] };
+  const globals = { loadSaved: () => saved, setFnOverlayBody: h => { html = h; }, openFnOverlay: () => {}, fmt$: v => (v == null ? '—' : '$' + v), document: { getElementById: () => el } };
+  const { fnPORT, renderSaved } = load(['fnPORT', 'renderSaved'], { globals });
+  fnPORT(); const cell = l => (new RegExp(`<div class="l">${l}</div><div class="v[^>]*>([^<]*)<`).exec(html) || [])[1];
+  assert.deepStrictEqual(['Avg Margin of Safety', 'Undervalued', 'Fair', 'Overvalued', 'No verdict'].map(cell), ['20.0%', '1', '0', '0', '1']);
+  renderSaved(); assert.ok(/\(no verdict\)/.test(el.innerHTML) && /\(\+20\.0%\)/.test(el.innerHTML) && !/undefined|NaN/.test(el.innerHTML), el.innerHTML);
+});
 test('Z314 wiring - the page reads the statements, FMP no longer overwrites with a fiscal year, and the file loads before app.js', async () => {
   const a = src('app.js'), h = src('index.html');
   assert.ok(/<script src="finmerge\.js[^>]*><\/script>[\s\S]*<script src="dcfcash\.js\?v=\d+z\d+"><\/script>\s*<script src="app\.js/.test(h));
