@@ -2013,9 +2013,9 @@ test('Z298 SR-85 a ticker with no shares cancels the last ticker\'s Monte Carlo 
     performance: { now: () => 0 },
     dcfValue: () => ({ perShare: 89 }), relativeValue: () => ({ blended: 60 }), capmJustified: () => ({ perShare: 50 }),
     costOfEquity: () => ({}), wacc: () => 0.08, monteCarlo: () => [80, 89, 95], renderMonteCarlo: () => { globals.mcDrawn = (globals.mcDrawn || 0) + 1; },
-    renderResults: () => {}, renderProjection: () => {}, escapeHtml: s => s,
+    renderResults: () => {}, renderProjection: () => {}, escapeHtml: s => s, renderDcfCashNote: () => {},
   };
-  const { recalculate } = load(['clearValuationView', 'recalculate'], { globals });
+  const { recalculate } = load(['clearMonteCarlo', 'clearValuationView', 'recalculate'], { globals });   // z314: the Monte Carlo part is its own function
   const S = globals.state;
   // 7203.T: a valuation with a Monte Carlo pending
   S.stock = { ticker: '7203.T' }; S.inputs = { sharesOutstanding: 1.3e10, currentPrice: 21.94, ticker: '7203.T' };
@@ -2926,6 +2926,129 @@ test('Z312 SR-128 no other call in the site signs anyone out, and the page says 
   assert.ok(b >= 312 && h.includes(`app.js?v=20260615z${b}"`) && h.includes(`var want = '20260615z${b}'`));
 });
 
+// ------------------------------------------------------------------------------------------------ z314 ---
+// Claude Duet (main channel), 12-26 - SR-123: the DCF's cash flow comes from the statements, dated and named; no verdict
+// where there is none to trust. Figures are the companies' own as on file 12-26 (CAT, DE and UNH checked on sec.gov).
+const DCF = () => require(path.join(ROOT, 'dcfcash.js'));
+const NOW14 = '2026-12-26';
+const q14 = (rows, src) => rows.map(([date, ocf, capex, x]) => Object.assign({ date, operatingCashFlow: ocf, capitalExpenditure: capex, _src: src || {} }, x || {}));
+const Q4 = ['2026-09-30', '2026-06-30', '2026-03-31', '2025-12-31'];
+const even = (ocf, capex, x) => q14(Q4.map(d => [d, ocf / 4, capex == null ? null : capex / 4, x]));
+test('Z314 SR-123 the cash flow is the statements\' last twelve months, dated - not Yahoo\'s estimate, not the last fiscal year', () => {
+  const D = DCF();
+  const unh = { financialCurrency: 'USD', cashflowQuarterly: even(26.195e9, -3.369e9), cashflow: q14([['2025-12-31', 19.697e9, -3.622e9]]) };
+  const p = D.pick({ ticker: 'UNH', industry: 'Healthcare Plans', doc: unh, now: NOW14 });
+  near(p.v, 22.826e9, 1, 'UNH'); assert.deepStrictEqual([p.ok, p.kind, p.end, p.src], [true, 'ttm', '2026-09-30', 'SEC filings']);
+  assert.strictEqual(D.label(p), 'Free Cash Flow (TTM)');
+  assert.strictEqual(D.lines(p, v => (v / 1e9).toFixed(2), null)[0], 'Free cash flow 22.83 = operating cash flow 26.20 − capital spending 3.37 · twelve months to Sep 30, 2026 · SEC filings.');
+  // no quarters: the fiscal year, and it says so - never under a TTM label
+  const fy = D.pick({ ticker: 'UNH', industry: 'Healthcare Plans', doc: { cashflow: unh.cashflow }, now: NOW14 });
+  assert.deepStrictEqual([fy.v, fy.kind, D.label(fy), D.period(fy)], [16.075e9, 'fy', 'Free Cash Flow (fiscal year)', 'fiscal year to Dec 31, 2025']);
+  // the as-filed TTM where the statements lack a line; a figure too old is none at all
+  const e = { end: '2026-09-30', t: { fcf: 9e9, ocf: 10e9, capex: 1e9 }, how: { ocf: 'FY+3Q' } };
+  assert.strictEqual(D.pick({ ticker: 'X', entry: e, doc: { cashflowQuarterly: even(10e9, null) }, now: NOW14 }).v, 9e9);
+  assert.strictEqual(D.pick({ ticker: 'X', entry: Object.assign({}, e, { end: '2025-12-31' }), now: NOW14 }).code, 'none');
+});
+test('Z314 a cash flow with no capital spending line is not a free cash flow; Yahoo\'s statement fills a quarter the filing lacks', () => {
+  const D = DCF();
+  const pld = D.pick({ ticker: 'PLD', industry: 'REIT - Industrial', doc: { cashflowQuarterly: even(5.55e9, null, { freeCashFlow: 1.39e9 }), cashflow: q14([['2025-12-31', 5.0e9, null]]) }, now: NOW14 });
+  assert.deepStrictEqual([pld.ok, pld.v, pld.code], [false, null, 'none']);
+  const dal = q14([['2026-09-30', 1.713e9, -1.413e9], ['2026-06-30', 1.595e9, -1.458e9]], { operatingCashFlow: 'NetCash', capitalExpenditure: 'yahoo' }).concat(q14([['2026-03-31', 2.432e9, -1.2e9], ['2025-12-31', 2.26e9, -0.907e9]]));
+  const p = D.pick({ ticker: 'DAL', doc: { cashflowQuarterly: dal, ttm: { through: '2026-09-30', operatingCashFlow: 8e9 } }, now: NOW14 });   // the SEC file's own ttm has no capex
+  near(p.v, 3.022e9, 1); assert.strictEqual(p.src, 'SEC filings, Yahoo\'s copy in the gaps');
+  assert.strictEqual(D.ttmOf({ cashflowQuarterly: q14([['2026-09-30', 1, -1], ['2026-06-30', 1, -1], ['2025-12-31', 1, -1], ['2025-09-30', 1, -1]]) }), null, 'a missing quarter is no twelve months');
+});
+test('Z314 a finance arm, a lender, a fund, a split-off business: the figure is shown, no verdict, and the page says why', () => {
+  const D = DCF();
+  // CAT: $11.27B on the filing's one capex line, $9.62B with the equipment it leases out (Yahoo's copy of the same statement)
+  const cat = D.pick({ ticker: 'CAT', industry: 'Farm & Heavy Construction Machinery', now: NOW14,
+    doc: { cashflowQuarterly: even(14.184e9, -2.91e9, { _chk: { capitalExpenditure: { yahoo: -4.568e9 / 4, pct: 36 } } }) } });
+  near(cat.v, 11.274e9, 1); near(cat.other.v, 9.616e9, 1);
+  assert.deepStrictEqual([cat.ok, cat.code, cat.arm], [false, 'arm', 'Cat Financial']);
+  assert.ok(/^Cat Financial's lending is inside these figures/.test(cat.why));
+  const l = D.lines(cat, v => (v / 1e9).toFixed(2), D.gate(cat, cat.v, 18));
+  assert.strictEqual(l[1], 'Yahoo\'s copy of the same statements gives 9.62: capital spending 4.57.');
+  assert.strictEqual(l[2], 'No verdict: a finance arm is inside the figures. Type your own cash flow, debt and cash to value it.');
+  assert.ok(D.ARMS.DE && D.ARMS.F && D.ARMS.GM && !D.ARMS.UNH && !D.ARMS.AAPL);
+  for (const [ind, t, want] of [['Banks - Diversified', 'JPM', true], ['Insurance - Life', 'MET', true], ['Capital Markets', 'GS', true], ['Credit Services', 'COF', true], ['Asset Management', 'NTRS', true],
+    ['Credit Services', 'V', false], ['Insurance Brokers', 'AON', false], ['Asset Management', 'BLK', false], ['Financial Data & Stock Exchanges', 'SPGI', false], ['Healthcare Plans', 'UNH', false]]) assert.strictEqual(D.isLender(ind, t), want, t);
+  const doc = { cashflowQuarterly: even(1e9, -1e8) };
+  assert.strictEqual(D.pick({ ticker: 'JPM', industry: 'Banks - Diversified', doc, now: NOW14 }).code, 'lender');
+  for (const [t, fund] of [['QQQ', true], ['BTC-USD', false], ['GC=F', false], ['^GSPC', false]]) { const p = D.pick({ ticker: t, fund, now: NOW14 }); assert.deepStrictEqual([p.ok, p.code], [false, 'fund'], t); assert.ok(!/negative/.test(p.why)); }
+  // HON after its split: the restated quarters no longer add up to the year
+  const inc = [['2025-12-31', 9.758e9], ['2025-09-30', 4.929e9], ['2025-06-30', 9.322e9], ['2025-03-31', 8.95e9]].map(([date, revenue]) => ({ date, revenue }));
+  const hon = Object.assign({ income: [{ date: '2025-12-31', revenue: 37.442e9 }], incomeQuarterly: inc }, doc);
+  assert.strictEqual(D.pick({ ticker: 'HON', industry: 'Conglomerates', doc: hon, now: NOW14 }).code, 'perimeter');
+  hon.income[0].revenue = 33.0e9;                                                              // and a year that does add up is fine
+  assert.strictEqual(D.pick({ ticker: 'HON', industry: 'Conglomerates', doc: hon, now: NOW14 }).ok, true);
+});
+test('Z314 a company reporting in another currency is converted, its debt, cash and revenue too; no rate - no verdict', async () => {
+  const D = DCF(), fxr = c => ({ USD: 1, TWD: 0.03018 }[c] || null);
+  const state = { inputs: { fcf: 1, revenue: 4.94e12, ebitda: 3.6e12, totalDebt: 1.07e12, cash: 4.02e12, operatingMargin: 15 } };
+  const { dcfCashFor, applyDcfCash } = load(['dcfCashFor', 'applyDcfCash'], { globals: { window: { DcfCash: D }, state, _fxRateToUSD: fxr } });
+  const doc = { financialCurrency: 'TWD', cashflowQuarterly: even(3127.6e9, -1670e9), ttm: { operatingIncome: 58, revenue: 100 } };
+  const tsm = { ticker: 'TSM', currency: 'USD', sheetRow: { financialcurrency: 'TWD', industry: 'Semiconductors' }, revenue: 4.94e12, ebitda: 3.6e12, totalDebt: 1.07e12, cash: 4.02e12 };
+  tsm._dcf = await dcfCashFor(tsm, Promise.resolve(doc));
+  near(tsm._dcf.v / 1e9, 43.99, 0.05); assert.strictEqual(tsm._dcf.ok, true);
+  applyDcfCash(tsm);
+  near(state.inputs.fcf / 1e9, 43.99, 0.05); near(state.inputs.totalDebt / 1e9, 32.3, 0.1); near(state.inputs.revenue / 1e9, 149.1, 0.1); near(state.inputs.operatingMargin, 58, 1e-9);
+  const sek = await dcfCashFor({ ticker: 'ERIC', currency: 'USD', sheetRow: { financialcurrency: 'SEK' } }, Promise.resolve(Object.assign({}, doc, { financialCurrency: 'SEK' })));
+  assert.deepStrictEqual([sek.ok, sek.code], [false, 'fx']);
+  // the statements are slow: the page goes on, marked pending, and never waits past the limit
+  const late = await dcfCashFor(tsm, new Promise(() => {}), 5);
+  assert.deepStrictEqual([late.pending, late.ok], [true, false]);
+});
+test('Z314 zero or negative free cash flow runs on the company\'s own margin, never a 15 % default; both negative - no verdict', () => {
+  const D = DCF();
+  const mk = (oi) => D.pick({ ticker: 'X', now: NOW14, doc: { cashflowQuarterly: even(1e9, -3e9), ttm: { operatingIncome: oi, revenue: 100 } } });
+  assert.strictEqual(D.gate(mk(28), -2e9, 28), null);
+  assert.strictEqual(D.gate(mk(-5), -2e9, -5).code, 'neg');
+  const none = D.pick({ ticker: 'X', now: NOW14, doc: { cashflowQuarterly: even(1e9, -3e9) } });
+  assert.strictEqual(D.gate(none, -2e9, 15).code, 'neg', 'no filed margin: the default is not evidence');
+  assert.strictEqual(D.gate(Object.assign({}, none, { userMargin: true }), -2e9, 12), null, 'a margin you typed is');
+  assert.strictEqual(D.gate(null, 0, 15), null, 'manual mode as before');
+  // a figure you type runs, whatever the page thought
+  const own = D.own(D.pick({ ticker: 'CAT', doc: { cashflowQuarterly: even(14e9, -3e9) }, now: NOW14 }), 9.6e9);
+  assert.strictEqual(D.gate(own, 9.6e9, 15), null); assert.strictEqual(D.label(own), 'Free Cash Flow (your figure)');
+});
+test('Z314 two sources more than 10 % apart: a verdict only when both give the same one; no verdict is saved as none', () => {
+  const D = DCF();
+  const state = { mcTimer: null, results: {} };
+  const globals = { state, window: { DcfCash: D }, document: { getElementById: () => null }, setTimeout: () => 0, clearTimeout: () => {}, renderDcfCashNote: () => {}, renderResults: () => {}, renderProjection: () => {}, clearMonteCarlo: why => { state.mcWhy = why; } };
+  const { recalculate, getBlendedFairValue } = load(['costOfEquity', 'wacc', 'dcfValue', 'fallbackDcf', 'relativeValue', 'capmJustified', 'recalculate', 'blendFairValue', 'getBlendedFairValue'], { globals });
+  const inputs = { currentPrice: 100, sharesOutstanding: 1e9, marketCap: 1e11, fcf: 6e9, revenue: 5e10, operatingMargin: 15, taxRate: 21, growthRate: 4, growthYears: 10, terminalGrowth: 2.5, expectedInflation: 2.5,
+    riskFreeRate: 4.5, beta: 1, matureERP: 5.5, domesticCRP: 0, foreignRevenuePct: 30, foreignCRP: 1.5, preTaxCostOfDebt: 6, totalDebt: 1e10, cash: 5e9, sectorPE: 18, eps: 5, sectorEvEbitda: 12, ebitda: 9e9, granularity: 'annual' };
+  const pick = (v, other, code) => ({ ok: !code, code: code || null, why: code || null, v, margin: 0.15, other: other ? { v: other } : null });
+  const run = (p, fcf) => { state.stock = { ticker: 'T', _dcf: p }; state.inputs = Object.assign({}, inputs, { fcf }); recalculate(); return [state.results.noVerdict && state.results.noVerdict.code, getBlendedFairValue()]; };
+  const [c0, b0] = run(pick(9e9), 9e9);
+  assert.ok(c0 === null && D.verdict(b0, 100) === 'UNDER', String(b0));
+  assert.strictEqual(run(pick(9e9, 10.5e9), 9e9)[0], null, 'both undervalued');
+  const [c1, b1] = run(pick(9e9, 2e9), 9e9);
+  assert.deepStrictEqual([c1, b1], ['dispute', null]); assert.ok(state.results.dcf.perShare > 0, 'the DCF on the filing\'s figure stays on its card');
+  const [c2, b2] = run(pick(9e9, null, 'arm'), 9e9);
+  assert.deepStrictEqual([c2, b2, state.results.dcf, state.results.capm.perShare], ['arm', null, null, null]);
+  assert.strictEqual(state.mcWhy, 'No simulation: a finance arm is inside the figures');
+  assert.ok(state.results.rel.blended > 0);
+  // manual mode (no source on the stock): the page works as it did
+  state.stock = { ticker: 'ZZZ' }; state.inputs = Object.assign({}, inputs); recalculate(); assert.ok(getBlendedFairValue() > 0 && state.results.noVerdict === null);
+});
+test('Z314 wiring - the page reads the statements, FMP no longer overwrites with a fiscal year, and the file loads before app.js', async () => {
+  const a = src('app.js'), h = src('index.html');
+  assert.ok(/<script src="finmerge\.js[^>]*><\/script>[\s\S]*<script src="dcfcash\.js\?v=\d+z\d+"><\/script>\s*<script src="app\.js/.test(h));
+  assert.ok(!a.includes('i.fcf = fcf;') && !a.includes('setAlways('), 'the FMP overwrite is gone');
+  assert.ok(a.includes('stock._dcf = await dcfCashFor(stock, _docP);') && a.includes("const fcf = stock._dcf ? stock._dcf.v :"));
+  assert.ok(!a.includes('TTM free cash flow (filed statements via FMP)'));
+  // with an FMP key: UNH keeps its twelve months and newest debt; a company with no statements on file takes FMP's year, labelled
+  const D = DCF(), state = { inputs: { fcf: 22.8e9, totalDebt: 74e9, cash: 28e9, operatingMargin: 5.3, taxRate: 21 }, stock: { ticker: 'UNH', _dcf: { ok: true, v: 22.8e9, code: null, margin: 0.053, finRate: 1 } } };
+  const fmp = async () => [{ date: '2025-12-31', operatingCashFlow: 19.7e9, capitalExpenditure: -3.6e9, freeCashFlow: 16.07e9, totalDebt: 78e9, cashAndCashEquivalents: 24e9, revenue: 4e11, operatingIncome: 2e10 }];
+  const { autoMergeFmpToAssumptions } = load(['applyDcfCash', 'autoMergeFmpToAssumptions'], { globals: { window: { DcfCash: D }, state, _fxRateToUSD: () => 1, fetchFmpIncome: fmp, fetchFmpBalance: fmp, fetchFmpCashflow: fmp, renderInputs: () => {}, recalculate: () => {}, flashStatus: () => {} } });
+  await autoMergeFmpToAssumptions('UNH');
+  assert.deepStrictEqual([state.inputs.fcf, state.inputs.totalDebt, state.inputs.cash, state.inputs.operatingMargin], [22.8e9, 74e9, 28e9, 5.3]);
+  state.stock = { ticker: 'PLD', _dcf: { ok: false, v: null, code: 'none', margin: null, finRate: 1 } }; state.inputs.fcf = 0;
+  await autoMergeFmpToAssumptions('PLD');
+  near(state.inputs.fcf, 16.1e9, 1); assert.deepStrictEqual([D.label(state.stock._dcf), state.stock._dcf.src], ['Free Cash Flow (fiscal year)', 'FMP\'s copy of the statements']);
+});
+
 // ------------------------------------------------------------------------------- z319 (Claude Duet, 12-26) ---
 // Collin's "Fix those four": the Monte Carlo that dropped its high runs (SR-140) and kept the last ticker's card (SR-119),
 // the yield curve that stopped at Dec 22 (SR-103), the missing 'last saved price' label (SR-92), 'Health Care' (SR-107).
@@ -3019,7 +3142,7 @@ test('Z319 SR-119 the Monte Carlo card is redrawn when its run lands, and a new 
     document: { getElementById: () => ({ textContent: '' }) }, performance: { now: () => 0 },
     setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: h => { if (h) timers[h - 1] = () => {}; },
     dcfValue: () => ({}), relativeValue: () => ({}), capmJustified: () => ({}), costOfEquity: () => ({}), wacc: () => 0.08,
-    monteCarlo: i => ({ run: i.ticker }), mcStatusText: () => 'x', renderMonteCarlo: () => {}, renderProjection: () => {},
+    monteCarlo: i => ({ run: i.ticker }), mcStatusText: () => 'x', renderMonteCarlo: () => {}, renderProjection: () => {}, renderDcfCashNote: () => {},
     renderResults: () => seen.push([globals.state.stock.ticker, globals.state.mcResults && globals.state.mcResults.run]),
   };
   const { recalculate } = load(['clearValuationView', 'recalculate'], { globals });
