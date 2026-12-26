@@ -345,7 +345,7 @@ test('Z247 + Z248 Credit in context - the Credit page reads credit_context.json,
   assert.ok(C._contextHtml(null).includes("arrives with TRAPP2-ANALYTICS' next Today's Trends run"), 'no file yet: says what it waits for');
   const bare = { series: { hy: doc.series.hy }, now: { asOf: '2026-12-18', episodeOn: [] } };
   assert.ok(C._contextHtml(bare).includes('No credit-stress episode on'), 'a partial file still renders');
-  assert.ok(src('index.html').includes('credit.js?v=20260615z248'));
+  assert.ok(/credit\.js\?v=20260615z(248|3\d\d)"/.test(src('index.html')));   // z309 (Claude Duet): z248 or later
 });
 
 test('Z245 What comes next - the card reads the pipeline\'s own files (contract fixtures from transitions.py on the real regime read)', () => {
@@ -2279,7 +2279,7 @@ test('Z305 analyst calls keep horizon, desk, range and the symbol as written; be
   const spx = fb.db.analyst_calls.find(r => r.ticker === '^GSPC');
   assert.deepStrictEqual([spx.horizon, spx.desk, spx.target, spx.target_low, spx.target_high, spx.ticker_as_written],
     ['2027-12-31', 'BofA Global Research', 7500, 7400, 7600, 'SPY']);
-  assert.strictEqual(B.version, 'z305');
+  assert.ok(B.version >= 'z305');   // z309: this build or a later one
 });
 // Claude Duet (main channel), 12-25 - Collin's 1236 ET pick "Sector predictions". Contract fixture written by TRAPP2-ANALYTICS
 // z306 transitions.py on the TRAPP2 book's daily closes (eleven sector ETFs + SPY, to 2026-12-24).
@@ -2309,6 +2309,87 @@ test('Z306 sectors against the S&P 500 - one table: today against SPY, the odds 
   assert.ok(!W.html(evil, null).includes('<img src=x'));
   assert.strictEqual(W.sectorTable({}), '');
   assert.ok(src('index.html').includes('whatnext.js?v=20260615z306'));
+});
+
+// ------------------------------------------------------------------------------- z309 (Claude Duet, 12-26) ---
+test('Z309 (1) every visitor loads the books at start-up; the tape shows the backend tape\'s price when the book has none; DES waits for the books', () => {
+  const app = src('app.js');
+  assert.ok(!app.includes('if (getSheetUrls().length > 0) {\n  loadStockBook(false).catch(() => {});\n}'), 'no longer only for browsers that already had sources');
+  assert.ok(app.includes("the bond ETFs read '—'. loadStockBook seeds the five books' public files, so it runs for all.\nloadStockBook(false).catch(() => {});"));
+  const { _tapePriceOf } = load(['_tapePriceOf'], { globals: { vTapePrice: t => (t === 'SPY' ? { price: 740.23, changePct: 0.4 } : null) } });
+  assert.strictEqual(_tapePriceOf('SPY', { ticker: 'SPY', price: null }), 740.23);   // SR-76: a % and no price before
+  assert.strictEqual(_tapePriceOf('SPY', { ticker: 'SPY', price: 741 }), 741);       // the book's row first
+  assert.strictEqual(_tapePriceOf('XYZ', { ticker: 'XYZ', price: null }), null);
+  assert.ok(app.includes('price: _tapePriceOf(ticker, row),'));
+  assert.ok(app.includes("if (!((state.stockbook && state.stockbook.rows) || []).length) { try { await loadStockBook(false); } catch (e) {} }"));
+});
+test('Z309 (2) analyst list calls save - a move the live table refuses ("target") goes as NULL, the call still goes', async () => {
+  const A = analystSandbox();
+  const { db, deps } = fakeBackend();
+  const f0 = deps.fetch;
+  const OK = new Set(['upgrade', 'downgrade', 'initiate', 'raise', 'cut', 'reiterate', 'affirm', 'maintain']);
+  deps.fetch = async (url, opt) => {   // analyst_calls_action_check, as live (z246)
+    if (/analyst_calls/.test(url) && opt && opt.method === 'POST' && JSON.parse(opt.body).some(r => r.action != null && !OK.has(r.action))) return { ok: false, status: 400, json: async () => ({}) };
+    return f0(url, opt);
+  };
+  const calls = [
+    { firmId: 'bank-of-america', source: 'Bank of America', ticker: '^GSPC', tickerAsWritten: 'SPY', target: 7100, horizon: '2027-12-31', date: '2026-12-23', direction: 'bullish', action: 'target' },
+    { firmId: 'bank-of-america', source: 'Bank of America', ticker: 'MU', target: 150, date: '2026-12-20', direction: 'bullish', action: 'raise' },
+  ];
+  const r = await A.pushToBackend(calls, deps);
+  assert.deepStrictEqual(plain(r), { sent: 2, held: 0, why: null });
+  assert.deepStrictEqual(db.analyst_calls.map(x => [x.ticker, x.action]), [['^GSPC', null], ['MU', 'raise']]);
+  assert.strictEqual(db.analyst_calls[0].id, 'bank-of-america|^GSPC|2026-12-23|7100|target');   // the id is unchanged
+  assert.strictEqual(A.version, 'z309');
+});
+test('Z309 (3) setup notes and the Review count show on the owner\'s device only', () => {
+  let signed = false, token = '';
+  const { isOwnerDevice } = load(['isOwnerDevice'], { globals: { portAuthSignedIn: () => signed, hasGitHubToken: () => !!token } });
+  assert.strictEqual(isOwnerDevice(), false);
+  token = 'x'; assert.strictEqual(isOwnerDevice(), true);
+  token = ''; signed = true; assert.strictEqual(isOwnerDevice(), true);
+  const app = src('app.js');
+  assert.ok(app.includes("(isOwnerDevice() ? 'No description available. Run the FMPDATA Apps Script") && app.includes("'No description available for this ticker yet.'"));
+  assert.ok(app.includes('This ticker has no price or 52-week range in the data yet.'));
+  assert.ok(app.includes('if (!isOwnerDevice()) count = 0;'));
+  assert.ok(app.includes("'No prices for these bond ETFs have loaded yet.'"));
+  const credit = src('credit.js');
+  assert.ok(credit.includes("isOwnerDevice()) ? 'TRACE breadth (FINRA): not connected. Add the free FINRA API credentials") && credit.includes("'TRACE breadth (FINRA): not available yet.'"));
+});
+test('Z309 (4) small fixes - ordinals, one Healthcare, the clock in New York time, a blank hold is no hold', () => {
+  const credit = src('credit.js');
+  const line = credit.split('\n').find(l => l.includes('const ordinal = n =>'));
+  const ordinal = new Function(line.trim().replace(/^const ordinal = /, 'return ').replace(/;$/, ''))();
+  assert.deepStrictEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 82, 83, 100, 101, 111].map(ordinal),
+    ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd', '82nd', '83rd', '100th', '101st', '111th']);
+  assert.ok(!/\+ 'th'|\}th percentile/.test(credit));
+  const { normalizeSectorName } = load(['normalizeSectorName']);
+  assert.deepStrictEqual(['Health Care', 'HEALTH CARE', 'healthcare', 'Consumer Defensive'].map(normalizeSectorName), ['Healthcare', 'Healthcare', 'Healthcare', 'Consumer Defensive']);
+  const app = src('app.js');
+  const fmtLine = app.slice(app.indexOf('const _clockFmtET'), app.indexOf('function clockTextET'));
+  const { clockTextET } = load(['clockTextET'], { pre: fmtLine });
+  assert.strictEqual(clockTextET(new Date('2026-12-26T15:23:07Z')), '2026-12-26 · 10:23:07 EST');   // SR-118: read 15:23 with no zone
+  assert.strictEqual(clockTextET(new Date('2026-07-01T16:00:00Z')), '2026-07-01 · 12:00:00 EDT');
+  const { betHoldDays } = load(['betHoldDays']);
+  assert.strictEqual(betHoldDays({ horizonDays: null, horizonDaysPlanned: '180' }), 180);   // PLTR 12-24
+  assert.strictEqual(betHoldDays({ horizonDays: '21' }), 21);
+  assert.strictEqual(betHoldDays({ horizonDays: null }), null);
+  assert.ok(app.includes('if (!exitReason && betHoldDays(bet) != null && ageDays >= betHoldDays(bet)) {') && !app.includes('ageDays >= bet.horizonDays'));
+});
+test('Z309 (5) a mistyped ticker gets "did you mean", and manual mode\'s Save waits for a price', () => {
+  const { suggestTicker } = load(['_editDistance', 'suggestTicker']);
+  const book = [{ ticker: 'AAPL', name: 'Apple Inc.', marketCap: 4e12 }, { ticker: 'NVDA', name: 'NVIDIA Corporation', marketCap: 5e12 },
+    { ticker: 'XOM', name: 'Exxon Mobil Corporation', marketCap: 5e11 }, { ticker: 'AAP', name: 'Advance Auto Parts', marketCap: 3e9 }, { ticker: 'ES=F', name: 'E-mini' }];
+  assert.strictEqual(suggestTicker('APPL', book).ticker, 'AAPL');      // two letters swapped (SR-101's "APPL")
+  assert.strictEqual(suggestTicker('NVIDA', book).ticker, 'NVDA');     // SR-101's "NVIDA"
+  assert.strictEqual(suggestTicker('AAPL', book), null);              // in the books: nothing to suggest
+  assert.strictEqual(suggestTicker('QWERTY', book), null);            // nothing close
+  assert.strictEqual(suggestTicker('XON', book).ticker, 'XOM');
+  assert.strictEqual(suggestTicker('APPL', []), null);                // the books not loaded: no guess
+  const app = src('app.js');
+  assert.ok(app.includes("document.getElementById('save-btn').disabled = true;\n  try {\n    const guess = suggestTicker(ticker,"));
+  assert.ok(app.includes("if (val > 0) { const sb = document.getElementById('save-btn'); if (sb) sb.disabled = false; }"));
+  assert.ok(app.includes("isn't in the books. Did you mean "));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

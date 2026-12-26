@@ -51,11 +51,14 @@
 //                   desk, range (target_low / target_high) and the symbol as written, once TRAPP2-ANALYTICS
 //                   supabase/analyst_calls_z305.sql is applied (only on Collin's yes). Until then a send that the backend
 //                   refuses goes again without them, and index calls (^GSPC, refused by the z246 ticker check) wait here.
+//  z309 (Claude Duet, 12-26): a call's move goes to the backend only when the table takes it (raise, cut, upgrade ...);
+//                   z297's list targets ('target') went as 'target', which analyst_calls_action_check refuses - every
+//                   batch with one failed, and the z305 retry sent the same word (analyst_calls held 0 rows on 12-26).
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.AnalystCalls) return;
-  const VER = 'z305';
+  const VER = 'z309';
 
   // tier: only for the firms on Collin's 12-21 list (his words, not checked facts); null = not on his list
   const T = { BB: 'bulge bracket', EB: 'elite boutique', GB: 'global bank', MM: 'middle market' };
@@ -574,7 +577,9 @@
       .map(f => ({ id: f.id, name: f.name, tier: f.tier || null, kind: f.kind || null, country: f.country || null, ticker: f.ticker || null, home_listing: f.home || null, aliases: f.aliases || [], added_by: 'app ' + VER }));
     const rows = appCalls.map(c => ({
       id: [c.firmId, c.ticker, c.date || '', c.target == null ? '' : c.target, c.action || ''].join('|'),
-      firm_id: c.firmId, analyst_name: c.analyst || null, ticker: c.ticker, call_date: c.date || null, action: c.action || null,
+      // z309 (Claude Duet, 12-26 - Collin's pick 'Analyst list calls save'): the live table takes only these moves; a list
+      // target (z297's 'target') or any other word goes as NULL - it was refused, and its whole batch with it (0 rows)
+      firm_id: c.firmId, analyst_name: c.analyst || null, ticker: c.ticker, call_date: c.date || null, action: BACKEND_ACTIONS.has(c.action) ? c.action : null,
       rating: c.rating || null, rating_prior: c.ratingPrior || null, target: c.target, target_prior: c.targetPrior, direction: c.direction,
       source: c.sourceAuthor || null, source_posted_at: c.postedAt || null, raw: c.raw || null, writeup: c.writeup || null,
       also: c.also || [], history: c.history || [], build: VER,
@@ -614,6 +619,8 @@
   }
   // z305: the backend's columns are only known after the first send - null = not tried, true = there, false = not yet
   const Z305_COLS = ['horizon', 'desk', 'target_low', 'target_high', 'ticker_as_written'];
+  // z309: analyst_calls_action_check (z246) - the moves the backend takes
+  const BACKEND_ACTIONS = new Set(['upgrade', 'downgrade', 'initiate', 'raise', 'cut', 'reiterate', 'affirm', 'maintain']);
   let _z305Cols = null;
 
   window.AnalystCalls = { version: VER, FIRMS, parse, slugId, firmFor, addFirms, loadBackendFirms, namesLog, addName, horizonIn, lastWeekday, listTarget, indexTicker, callKey, dupKey, sameCall, toAppCall, firmByName, findFirms, weekdayDate, pushToBackend };

@@ -23,6 +23,8 @@
   'use strict';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // z309 (Claude Duet, SR-106 - '82th', '83th'): English ordinals: 1st 2nd 3rd 4th ... 11th 12th 13th ... 21st 22nd 23rd
+  const ordinal = n => { const v = Math.abs(n) % 100; return n + (v >= 11 && v <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[v % 10] || 'th')); };
   const SPREADS = [
     ['BAMLH0A0HYM2', 'High yield (all)', 'hy'], ['BAMLH0A1HYBB', 'BB', 'hy'], ['BAMLH0A2HYB', 'B', 'hy'], ['BAMLH0A3HYC', 'CCC & lower', 'hy'],
     ['BAMLC0A0CM', 'Investment grade (all)', 'ig'], ['BAMLC0A1CAAA', 'AAA', 'ig'], ['BAMLC0A2CAA', 'AA', 'ig'], ['BAMLC0A3CA', 'A', 'ig'], ['BAMLC0A4CBBB', 'BBB', 'ig'],
@@ -69,7 +71,7 @@
     const dec = ccc && bb && ccc.length && bb.length ? (L(ccc) - L(bb)) * 100 : null;
     const dec1m = ccc && bb ? (() => { const c = back(ccc, 30), b = back(bb, 30); return c && b && dec != null ? dec - (c.v - b.v) * 100 : null; })() : null;
     const move = hy1m == null ? '' : hy1m >= 25 ? `widening (${bp(hy1m)} bp in a month)` : hy1m <= -25 ? `tightening (${bp(hy1m)} bp in a month)` : `steady (${bp(hy1m)} bp in a month)`;
-    const parts = [`Junk ${rg[0].toLowerCase()} at ${Math.round(hyBp)} bp${p != null ? ` (${Math.round(p * 100)}th percentile of ~3 years)` : ''}, ${move}`];
+    const parts = [`Junk ${rg[0].toLowerCase()} at ${Math.round(hyBp)} bp${p != null ? ` (${ordinal(Math.round(p * 100))} percentile of ~3 years)` : ''}, ${move}`];
     if (dec != null) parts.push(`CCC − BB ${Math.round(dec)} bp${dec1m != null ? ` (${bp(dec1m)} 1M${dec1m >= 25 ? ': the weakest credits are lagging — decompression' : dec1m <= -25 ? ': the weakest credits are catching up — reach for yield' : ''})` : ''}`);
     if (ig && ig.length) parts.push(`IG ${Math.round(L(ig) * 100)} bp (${bp(M(ig))} 1M)`);
     return { text: parts.join(' · '), regime: rg, hyBp, hy1m, p };
@@ -187,7 +189,7 @@
       const last = s[s.length - 1].v, ch = k => { const b = back(s, k); return b ? (last - b.v) * 100 : null; }, p = pctile(s);
       const cell = v => `<td style="color:${v == null ? 'var(--ink-faint)' : unit === 'tr' ? (v >= 0 ? 'var(--pos)' : 'var(--neg)') : (v > 0 ? 'var(--neg)' : v < 0 ? 'var(--pos)' : 'inherit')}">${v == null ? '—' : unit === 'tr' ? (v >= 0 ? '+' : '') + v.toFixed(2) + '%' : bp(v)}</td>`;
       if (unit === 'tr') { const r = k => { const b = back(s, k); return b ? (last / b.v - 1) * 100 : null; }; return `<tr data-cr-pick="${id}" style="cursor:pointer"><td>${esc(name)}</td><td>${last.toFixed(1)}</td>${cell(r(7))}${cell(r(30))}${cell(r(91))}${cell(r(365))}<td>—</td></tr>`; }
-      return `<tr data-cr-pick="${id}" style="cursor:pointer"><td>${esc(name)}</td><td>${unit === 'y' ? pc(last) : lvlBp(last)}</td>${cell(ch(7))}${cell(ch(30))}${cell(ch(91))}${cell(ch(365))}<td>${p == null ? '—' : Math.round(p * 100) + 'th'}</td></tr>`;
+      return `<tr data-cr-pick="${id}" style="cursor:pointer"><td>${esc(name)}</td><td>${unit === 'y' ? pc(last) : lvlBp(last)}</td>${cell(ch(7))}${cell(ch(30))}${cell(ch(91))}${cell(ch(365))}<td>${p == null ? '—' : ordinal(Math.round(p * 100))}</td></tr>`;
     };
     return SPREADS.map(([id, n]) => row(id, n, 's')).join('') +
       `<tr><td colspan="7" style="color:var(--ink-faint);font-size:9px;padding-top:8px">YIELDS</td></tr>` + YIELDS.map(([id, n]) => row(id, n, 'y')).join('') +
@@ -196,7 +198,8 @@
 
   function finraHtml() {
     const f = S.finra;
-    if (!f || !Array.isArray(f.rows) || !f.rows.length) return `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);line-height:1.6">TRACE breadth (FINRA): not connected. Add the free FINRA API credentials as TRAPP2-1 secrets FINRA_CLIENT_ID / FINRA_CLIENT_SECRET (FINRA API Console) and the next Mid-Day refresh adds investment-grade vs high-yield advances, declines and 52-week highs / lows.</div>`;
+    // z309 (Claude Duet, SR-105): the secret names are setup for the owner's device only
+    if (!f || !Array.isArray(f.rows) || !f.rows.length) return `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);line-height:1.6">${(typeof isOwnerDevice === 'function' && isOwnerDevice()) ? 'TRACE breadth (FINRA): not connected. Add the free FINRA API credentials as TRAPP2-1 secrets FINRA_CLIENT_ID / FINRA_CLIENT_SECRET (FINRA API Console) and the next Mid-Day refresh adds investment-grade vs high-yield advances, declines and 52-week highs / lows.' : 'TRACE breadth (FINRA): not available yet.'}</div>`;
     const dateK = Object.keys(f.rows[0]).find(k => /date/i.test(k)) || 'tradeReportDate';
     const catK = Object.keys(f.rows[0]).find(k => /categ|product|grade|type/i.test(k));
     const last = f.rows.map(r => String(r[dateK] || '')).sort().pop();
