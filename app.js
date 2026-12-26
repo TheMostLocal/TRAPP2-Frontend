@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z308';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z309';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -256,11 +256,17 @@ function tickClock() {
   // Local date + local time WITH seconds, ticking every second so the display
   // never lags behind real time. Previously it showed only HH:MM and updated
   // every 30s, so the minute could appear up to ~30-40s behind actual time.
-  const pad = (n) => String(n).padStart(2, '0');
-  const dateStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const timeStr = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   const el = document.getElementById('clock');
-  if (el) el.textContent = `${dateStr} · ${timeStr}`;
+  if (el) el.textContent = clockTextET(d);
+}
+// z309 (Claude Duet, 12-26; SR-118 - the header read 15:23 with no zone at 10:23 in New York): the market's clock, New
+// York time with its zone (EST / EDT from the tz database), whatever the device's own zone is.
+const _clockFmtET = (typeof Intl !== 'undefined') ? new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit',
+  day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }) : null;
+function clockTextET(d) {
+  const p = {};
+  for (const x of _clockFmtET.formatToParts(d)) p[x.type] = x.value;
+  return `${p.year}-${p.month}-${p.day} · ${p.hour}:${p.minute}:${p.second} ${p.timeZoneName || 'ET'}`;
 }
 tickClock();
 setInterval(tickClock, 1000);
@@ -5939,6 +5945,8 @@ function renderInputs() {
         if (key === 'currentPrice' && state.stock) {
           state.stock.price = val;
           state.stock._priceOverridden = true;
+          // z309 (SR-101): manual mode's Save comes on once a price is in
+          if (val > 0) { const sb = document.getElementById('save-btn'); if (sb) sb.disabled = false; }
         }
         if (key === 'marketCap' && state.stock) {
           state.stock.marketCap = val;
@@ -8125,7 +8133,48 @@ function openManualMode(ticker) {
   recalculate();
   document.getElementById('intro').style.display = 'none';
   document.getElementById('workspace').classList.add('visible');
-  document.getElementById('save-btn').disabled = false;
+  // z309 (Claude Duet, 12-26 - Collin's pick 'Mistyped ticker check'; SR-101: "APPL", "NVIDA" opened blank valuations
+  // with Save on): Save waits for a price typed in, and a ticker the books don't have gets a 'did you mean' line.
+  document.getElementById('save-btn').disabled = true;
+  try {
+    const guess = suggestTicker(ticker, (state.stockbook && state.stockbook.rows) || []);
+    const meta = document.getElementById('s-meta');
+    if (guess && meta) {
+      meta.innerHTML = `<span style="color:var(--data-amber)">${escapeHtml(ticker)} isn't in the books. Did you mean `
+        + `<a href="#" data-suggest-ticker="${escapeHtml(guess.ticker)}" style="color:var(--amber)">${escapeHtml(guess.ticker)}</a>`
+        + `${guess.name && guess.name !== guess.ticker ? ' (' + escapeHtml(guess.name) + ')' : ''}?</span>`;
+      const a = meta.querySelector('[data-suggest-ticker]');
+      if (a) a.addEventListener('click', e => { e.preventDefault(); executeCommand(a.getAttribute('data-suggest-ticker')); });
+    }
+  } catch (e) {}
+}
+
+// z309 (SR-101): the book ticker a mistyped one most likely meant - one letter off, two letters swapped, or a company name
+// typed as the ticker (NVIDA -> NVIDIA -> NVDA). Null when the ticker is in the books or nothing is that close.
+function _editDistance(a, b) {   // Damerau (adjacent swaps count as one)
+  const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i].concat(Array(n).fill(0)));
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[m][n];
+}
+function suggestTicker(ticker, rows) {
+  const t = String(ticker || '').trim().toUpperCase();
+  if (!t || !Array.isArray(rows) || !rows.length) return null;
+  if (rows.some(r => r && String(r.ticker || '').toUpperCase() === t)) return null;
+  const word = r => String((r && r.name) || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').split(' ')[0] || '';
+  let best = null;
+  for (const r of rows) {
+    const tk = String((r && r.ticker) || '').toUpperCase();
+    if (!tk || tk.includes('=') || tk.startsWith('^')) continue;
+    const dt = t.length >= 3 ? _editDistance(t, tk) : 9;
+    const nm = word(r), dn = nm.length >= 4 && t.length >= 4 ? _editDistance(t, nm) : 9;
+    const score = Math.min(dt <= 1 ? dt : 9, dn <= (nm.length >= 7 ? 2 : 1) ? dn + 0.5 : 9);
+    if (score < 9 && (!best || score < best.score || (score === best.score && (+r.marketCap || 0) > (+best.row.marketCap || 0)))) best = { score, row: r };
+  }
+  return best ? { ticker: String(best.row.ticker).toUpperCase(), name: best.row.name || null } : null;
 }
 
 document.getElementById('fetch-btn').addEventListener('click', loadValuation);
@@ -8469,9 +8518,11 @@ try {
 } catch {}
 
 // Load stockbook quietly in background so the ticker tape can populate
-if (getSheetUrls().length > 0) {
-  loadStockBook(false).catch(() => {});
-}
+// z309 (Claude Duet, 12-26 - Collin's pick 'Books for every visitor'; SR-76 / SR-91 / SR-95 / SR-103): this ran only
+// when the browser already had data sources, and those are added only by loadStockBook() itself - so a first-time
+// visitor (and every look-only audit run) never loaded the books: the tape had % moves and no prices, DES key stats,
+// the chain strips and the bond ETFs read '—'. loadStockBook seeds the five books' public files, so it runs for all.
+loadStockBook(false).catch(() => {});
 
 // Prime news from cache (if present) so the breaking-news banner can show
 // immediately on page load without waiting for the user to click the News tab.
@@ -9559,7 +9610,10 @@ function normalizeSectorName(s) {
   const trimmed = String(s).trim();
   if (!trimmed) return null;
   // Title case each word (preserve special chars like &, -, /)
-  return trimmed.toLowerCase().replace(/\b([a-z])/g, (m, c) => c.toUpperCase());
+  const t = trimmed.toLowerCase().replace(/\b([a-z])/g, (m, c) => c.toUpperCase());
+  // z309 (Claude Duet, SR-107): one spelling - the app's own lists say 'Healthcare' (Yahoo's word); GICS / SPDR data says
+  // 'Health Care'
+  return t === 'Health Care' ? 'Healthcare' : t;
 }
 
 function sectorNameToETF(sectorName) {
@@ -14768,6 +14822,8 @@ document.getElementById('fn-overlay-close').addEventListener('click', closeFnOve
 // --- DES: Company description (overview, key stats, links) ---
 async function fnDES(ticker) {
   openFnOverlay('DES', ticker);
+  // z309 (SR-91): key stats come from the book's row - wait for the books when this browser hasn't loaded them yet
+  if (!((state.stockbook && state.stockbook.rows) || []).length) { try { await loadStockBook(false); } catch (e) {} }
   // Use stockbook + sheet + enrichment to assemble a profile
   let row = getStockbookRow(ticker);
   let enriched = null;
@@ -14826,7 +14882,8 @@ async function fnDES(ticker) {
   // z278 (SR-81): text that is plainly another thing (a person, a military unit; an instrument's non-description) isn't shown
   const _okDesc = d => (d && !descriptionJunk(merged.ticker || ticker, d, merged.name)) ? d : null;
   const fullDesc = _okDesc(merged.fullDescription) || _okDesc(merged.description) || instrumentDescription(merged.ticker || ticker, merged.name)
-    || 'No description available. Run the FMPDATA Apps Script in your sheet to populate company details.';
+    || (isOwnerDevice() ? 'No description available. Run the FMPDATA Apps Script in your sheet to populate company details.'
+                        : 'No description available for this ticker yet.');   // z309 (SR-102): setup steps for the owner only
   // z268: the symbol's history on top (TRAPP2-ANALYTICS data/symbols/registry.json, symbols.js) - a symbol that changed
   // hands (PARA, GOLD, LAZR), changed (BK -> BNY) or stopped (ROKU) says so before any figure is read as that company's
   let symNote = '';
@@ -15148,7 +15205,9 @@ async function fnHOLD(ticker) {
   const status = row?.status;
 
   if (!price || !high52 || !low52) {
-    setFnOverlayBody('<div class="fn-section"><h3>Need price + 52W range</h3><p>Make sure your sheet has price, high52, low52 columns for this ticker.</p></div>');
+    setFnOverlayBody(isOwnerDevice()   // z309 (SR-102 / SR-110): the sheet step for the owner only
+      ? '<div class="fn-section"><h3>Need price + 52W range</h3><p>Make sure your sheet has price, high52, low52 columns for this ticker.</p></div>'
+      : '<div class="fn-section"><h3>No 52-week range yet</h3><p>This ticker has no price or 52-week range in the data yet.</p></div>');
     return;
   }
 
@@ -19770,7 +19829,7 @@ async function fnHEAT(arg) {
     setFnOverlayBody(`
       <div class="fn-section">
         <h3>No qualifying tickers</h3>
-        <p style="color:var(--ink-dim)">Heat map shows equities with market cap ≥ $300M. Populate <strong style="color:var(--amber)">marketcap</strong> in your sheet.</p>
+        <p style="color:var(--ink-dim)">Heat map shows equities with market cap ≥ $300M.${isOwnerDevice() ? ' Populate <strong style="color:var(--amber)">marketcap</strong> in your sheet.' : ' No market caps have loaded yet.'}</p>
       </div>
     `);
     return;
@@ -20468,6 +20527,16 @@ let _tickerTapeRenderToken = 0;
 let _tickerTapeNewsInterleave = [];
 
 // Lookup helper — returns enriched row for a ticker, or a stub if not yet loaded
+// z309 (SR-76): the tape's price - the book's row, else the backend tape's own price (the same tape the % beside it
+// comes from); null only when neither has one
+function _tapePriceOf(ticker, row) {
+  if (row && row.price != null && isFinite(row.price) && row.price > 0) return row.price;
+  try {
+    const tp = typeof vTapePrice === 'function' ? vTapePrice(ticker) : null;
+    if (tp && tp.price != null && isFinite(tp.price) && tp.price > 0) return tp.price;
+  } catch (e) {}
+  return null;
+}
 function _tapeRow(ticker) {
   const sb = state.stockbook?.rows || [];
   const row = sb.find(r => r.ticker === ticker);
@@ -20591,7 +20660,7 @@ function buildTickerTapeContent() {
     out.push({
       ticker,
       name: row.name || displayNameForRow(row),
-      price: row.price,
+      price: _tapePriceOf(ticker, row),   // z309 (SR-76): the % came from the backend tape, the price only from the book
       changePct: pct,
       groupLabel: opts.groupLabel || null,
       tag: opts.tag || null,
@@ -33055,12 +33124,12 @@ async function renderBondEtfTable() {
   const inSheetCount = rows.filter(r => r.inSheet).length;
   const note = inSheetCount === 0 ? `
     <p style="color:var(--ink-dim);font-family:var(--mono);font-size:11px;line-height:1.6;margin-bottom:14px;padding:12px;border-left:2px solid var(--amber);background:rgba(212,162,76,0.05)">
-      None of these bond ETFs found in your sheet. Add them to your published Google Sheet to track prices and returns here.
+      ${isOwnerDevice() ? 'None of these bond ETFs found in your sheet. Add them to your published Google Sheet to track prices and returns here.' : 'No prices for these bond ETFs have loaded yet.'}
       Recommended: TLT, IEF, SHY, AGG, LQD, HYG, TIP — covers most bond exposures.
     </p>
   ` : `
     <p style="color:var(--ink-faint);font-family:var(--mono);font-size:10px;letter-spacing:0.15em;text-transform:uppercase;margin-bottom:10px">
-      ${inSheetCount} of ${rows.length} found in your sheet
+      ${inSheetCount} of ${rows.length} ${isOwnerDevice() ? 'found in your sheet' : 'with prices'}
     </p>
   `;
 
@@ -37014,6 +37083,15 @@ const XTRAPP_FILE_EDIT = GH_WEB + '/XTRAPP/edit/main/data/xtrapp_data.json';
 // ============================================================
 function getGitHubToken() { return localStorage.getItem(GH_TOKEN_KEY) || ''; }
 function hasGitHubToken() { return !!getGitHubToken(); }
+// z309 (Claude Duet, 12-26 - Collin's pick 'Hide setup notes publicly'; SR-93 / SR-102 / SR-105, §1r entry 22): the owner's
+// device - signed in to the portfolio backend, or holding the GitHub token that reads the key-only repos. Setup steps
+// (an Apps Script, sheet columns, repo secrets) and owner-only counts show only there; a visitor gets a plain line.
+function isOwnerDevice() {
+  try { if (typeof portAuthSignedIn === 'function' && portAuthSignedIn()) return true; } catch (e) {}
+  try { if (typeof hasGitHubToken === 'function' && hasGitHubToken()) return true; } catch (e) {}
+  return false;
+}
+if (typeof window !== 'undefined') window.isOwnerDevice = isOwnerDevice;
 
 // ============================================================
 //   z239 SR-TOP - KEY-ONLY DATA (site review 12-21, addendum 11; STATUS §1r entry 22).
@@ -41434,7 +41512,9 @@ function botMarkToMarket() {
         const hit = heldLong ? (px >= bet.targetPrice) : (px <= bet.targetPrice);
         if (hit) exitReason = 'target';
       }
-      if (!exitReason && ageDays >= bet.horizonDays) {
+      // z309 (Claude Duet; the PLTR 12-24 bet has horizonDays null, 180 planned): a blank hold is no hold - `ageDays >= null`
+      // is true at any age (null -> 0), so the time exit fired on day one. The planned days stand in; with neither, no time exit.
+      if (!exitReason && betHoldDays(bet) != null && ageDays >= betHoldDays(bet)) {
         // LET WINNERS RUN (opportunity cost): a winner that's STILL trending up
         // shouldn't be auto-sold just because the clock hit — selling a stock
         // that keeps rising isn't a win, it's leaving money on the table UNLESS
@@ -42130,6 +42210,11 @@ if (typeof window !== 'undefined') { window.botNetCapital = botNetCapital; windo
 
 // z302 (Claude Duet, 12-25; SR-89): a bet's horizon tag. The pipeline's newer bets carry horizonDaysPlanned and no
 // horizonDays (PLTR 12-24: core, 180 planned) - the tag read 'core (nulld)'. Days only when a number is there.
+// z309: a bet's hold in days - horizonDays, else horizonDaysPlanned (the runner's newer field); null when neither is a number
+function betHoldDays(b) {
+  const pick = v => (v != null && v !== '' && isFinite(+v) && +v > 0) ? +v : null;
+  return pick(b && b.horizonDays) ?? pick(b && b.horizonDaysPlanned);
+}
 function betHorizonDaysTag(b) {
   const pick = v => (v != null && v !== '' && isFinite(+v) && +v > 0) ? Math.round(+v) : null;
   const d = pick(b && b.horizonDays) ?? pick(b && b.horizonDaysPlanned);
@@ -46704,6 +46789,8 @@ function updateReviewBadge() {
   }
   let count = 0;
   try { const q = (typeof loadReviewQueue === 'function') ? loadReviewQueue() : []; count = Array.isArray(q) ? q.length : 0; } catch { count = 0; }
+  // z309 (SR-93, §1r entry 22 - Review is key-only): a visitor's browser builds its own queue and showed 3, then 99+
+  if (!isOwnerDevice()) count = 0;
   if (count > 0) { badge.textContent = count > 99 ? '99+' : String(count); badge.style.display = ''; }
   else { badge.style.display = 'none'; }
 }
