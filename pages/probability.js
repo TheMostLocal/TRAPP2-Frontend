@@ -612,7 +612,7 @@ function _wireAnalystPaste(host) {
     const r = A.parse(text, { postedAt, ticker });
     // a call already in the list (STATUS §1r entry 2): the same firm, ticker and target within a week (AnalystCalls.sameCall)
     const existing = loadCalls().map(c => ({ firmId: c.firmId || (A.firmByName(c.source) || {}).id || String(c.source || '').toLowerCase(),
-      ticker: c.ticker, target: c.target == null ? null : c.target, date: c.date }));
+      ticker: c.ticker, target: c.target == null ? null : c.target, date: c.date, kind: c.kind || null, targetLow: c.targetLow, targetHigh: c.targetHigh }));
     parsed = r.calls.map(c => Object.assign(c, { already: existing.some(e => A.sameCall(e, c)) }));
     const msg = host.querySelector('#ac-msg');
     const today = new Date().toISOString().slice(0, 10);
@@ -623,12 +623,12 @@ function _wireAnalystPaste(host) {
         <td><input type="checkbox" data-aci="${i}" ${c.already || !c.ticker ? '' : 'checked'}></td>
         <td style="font-weight:700">${esc(c.firm)}${c.desk ? `<div style="font-weight:400;font-size:9px">${esc(c.desk)}</div>` : ''}${c.tier ? `<div style="font-weight:400;color:var(--ink-faint);font-size:9px">${esc(c.tier)}</div>` : ''}</td>
         <td style="color:var(--amber)">${esc(c.ticker || '?')}${c.tickerAsWritten ? `<div style="color:var(--ink-faint);font-size:9px">'${esc(c.tickerAsWritten)}' read as the index</div>` : ''}</td>
-        <td>${esc(c.action || '')}</td>
-        <td>${c.target == null && c.targetLow != null ? '$' + esc(c.targetLow) + '-$' + esc(c.targetHigh) + ' <span style="color:var(--amber)">range</span>' : c.target == null ? '<span style="color:var(--ink-faint)">no target</span>' : '$' + esc(c.target)}${c.targetPrior != null && c.targetPrior !== c.target ? ` <span style="color:var(--ink-faint)">from $${esc(c.targetPrior)}</span>` : ''}</td>
+        <td>${c.kind === 'range' ? '<span style="color:var(--amber)">range call</span>' : esc(c.action || '')}</td>
+        <td>${c.kind === 'range' ? '$' + esc(c.targetLow) + '-$' + esc(c.targetHigh) + ' <span style="color:var(--amber)">stays inside</span>' : c.target == null && c.targetLow != null ? '$' + esc(c.targetLow) + '-$' + esc(c.targetHigh) + ' <span style="color:var(--amber)">range</span>' : c.target == null ? '<span style="color:var(--ink-faint)">no target</span>' : '$' + esc(c.target)}${c.targetPrior != null && c.targetPrior !== c.target ? ` <span style="color:var(--ink-faint)">from $${esc(c.targetPrior)}</span>` : ''}</td>
         <td>${esc(c.rating || '')}${c.ratingPrior && c.ratingPrior !== c.rating ? ` <span style="color:var(--ink-faint)">from ${esc(c.ratingPrior)}</span>` : ''}</td>
-        <td title="dated from ${esc(c.dateFrom)}">${esc(c.date)}${c.horizon ? `<div style="color:var(--ink-faint);font-size:9px">by ${esc(c.horizon)}</div>` : ''}</td>
+        <td title="dated from ${esc(c.dateFrom)}">${esc(c.date)}${c.kind === 'range' ? `<div style="color:var(--ink-faint);font-size:9px" title="${esc(c.periodFrom || '')}">${esc(c.periodStart)} to ${esc(c.horizon)}</div>` : c.horizon ? `<div style="color:var(--ink-faint);font-size:9px">by ${esc(c.horizon)}</div>` : ''}</td>
         <td style="color:${c.direction === 'bearish' ? 'var(--neg)' : c.direction === 'neutral' ? 'var(--ink-dim)' : 'var(--pos)'}">${esc(c.direction)}</td>
-        <td style="color:var(--ink-faint);font-size:9.5px">${(c.history || []).map(h => `${esc(h.action)} ${esc(h.date || '')}${h.from != null ? ` $${esc(h.from)}→$${esc(h.to)}` : ''}`).join(' · ')}${c.mergedDuplicate ? ` · ${c.mergedDuplicate} duplicate merged` : ''}${c.already ? ' · <b>already logged</b>' : ''}</td>
+        <td style="color:var(--ink-faint);font-size:9.5px">${(c.history || []).map(h => `${esc(h.action)} ${esc(h.date || '')}${h.from != null ? ` $${esc(h.from)}→$${esc(h.to)}` : ''}`).join(' · ')}${c.firmFrom ? ` · firm from ${esc(c.firmFrom)}` : ''}${c.mergedDuplicate ? ` · ${c.mergedDuplicate} duplicate merged` : ''}${c.already ? ' · <b>already logged</b>' : ''}</td>
       </tr>`).join('');
     host.querySelector('#ac-preview').innerHTML = parsed.length ? `<div style="overflow-x:auto"><table class="calls-table">
         <thead><tr><th></th><th>Firm</th><th>Ticker</th><th>Move</th><th>Target</th><th>Rating</th><th>Date</th><th>Lean</th><th>Earlier moves / notes</th></tr></thead>
@@ -669,7 +669,24 @@ function renderCallsView(host) {
   const sources = loadCallSources();
   const today = new Date().toISOString().slice(0, 10);
   const scored = calls.map(scoreCall).sort((a, b) => (a.date < b.date ? 1 : -1));
-  const rows = scored.map(c => `
+  // z307: a range call's result in words (rangeCallOutcome in app.js)
+  const money$ = v => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const rangeWords = r => !r ? '—' : r.status === 'broken' ? `broke ${r.side} ${r.side === 'above' ? money$(r.high) : money$(r.low)} on ${r.brokeOn} (${money$(r.brokeAt)})`
+    : r.status === 'held' ? `held ✓ (${r.sessions} closes)` : r.status === 'inside so far' ? `inside so far · ${r.sessions} close${r.sessions === 1 ? '' : 's'}`
+    : r.status === 'not started' ? `starts ${r.start}` : r.status;
+  const rows = scored.map(c => c.kind === 'range' ? `
+    <tr>
+      <td style="color:var(--ink-dim)">${c.date || ''}</td>
+      <td style="font-weight:700">${c.source || ''}</td>
+      <td><span class="bot-ticker-link" data-ticker="${c.ticker}" style="color:var(--amber);cursor:pointer;text-decoration:underline;text-decoration-style:dotted">${c.ticker}</span></td>
+      <td style="color:var(--amber);font-weight:700">RANGE</td>
+      <td style="color:var(--ink-faint);max-width:220px;overflow:hidden;text-overflow:ellipsis">${(c.note || '').replace(/</g, '&lt;')}</td>
+      <td style="color:var(--ink-dim)">${c.entry != null ? '$' + c.entry.toFixed(2) : '—'}</td>
+      <td style="color:var(--ink-dim)">${c.live != null ? '$' + c.live.toFixed(2) : '—'}</td>
+      <td style="font-weight:700;color:${c.win === true ? 'var(--pos)' : c.win === false ? 'var(--neg)' : 'var(--ink-faint)'}">${rangeWords(c.range).replace(/</g, '&lt;')}</td>
+      <td style="color:var(--ink-faint)">${c.days != null ? c.days + 'd' : '—'}</td>
+      <td><button class="btn btn-ghost" data-callrm="${c.id}" style="font-size:9px;padding:2px 7px">✕</button></td>
+    </tr>` : `
     <tr>
       <td style="color:var(--ink-dim)">${c.date || ''}</td>
       <td style="font-weight:700">${c.source || ''}</td>
@@ -702,7 +719,7 @@ function renderCallsView(host) {
       </div>
     </div>
     <div class="company-card">
-      <h4>Calls <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· ${calls.length} logged · return measured from the call date to now, signed by direction</span></h4>
+      <h4>Calls <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· ${calls.length} logged · return measured from the call date to now, signed by direction · a range call wins if every daily close in its period stays inside its band</span></h4>
       <div style="overflow-x:auto">
         <table class="calls-table"><thead><tr>
           <th>Date</th><th>Source</th><th>Ticker</th><th>Call</th><th>Note</th><th>At call</th><th>Now</th><th>Return</th><th>Held</th><th></th>

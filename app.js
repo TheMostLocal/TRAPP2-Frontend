@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z305';   // pages/*.js: z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z307';   // pages/*.js: z307 probability.js (range calls in the paste preview and the calls list); z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -2213,6 +2213,12 @@ async function fetchStock(ticker) {
   ticker = ticker.toUpperCase().trim();
   if (!ticker) throw new Error('No ticker');
 
+  // z308 (Claude Duet, SR-92): the five books' master.csv files were only added to the sources when the Stock Book
+  // loaded (ensureDefaultDataSources), so a browser that opened Valuation first had no saved price to fall back on -
+  // and with Stooq, Yahoo (through public CORS proxies) and Alpha Vantage all failing, every ticker went to
+  // "All data sources failed - manual mode" (COST, XLE, SOL-USD, 7203.T, AAPL, XOM, QQQ, GOOG on 12-25). Seed them here
+  // too, so the books' last saved price is always there behind the live quote.
+  if (typeof ensureDefaultDataSources === 'function') ensureDefaultDataSources();
   const key = getApiKey();
   const sheetUrl = getSheetUrl();
   const sourcePref = getSourcePref(); // 'sheet' | 'av' | 'auto'
@@ -5505,8 +5511,11 @@ function normalizeStock(envelope) {
     priceSource = 'Yahoo (prev close)';
   } else if (sheetPrice && isFinite(sheetPrice)) {
     livePrice = sheetPrice;
-    priceSource = 'Sheet';
+    priceSource = "Books' last saved price";   // z308 (SR-92): no live quote answered - the books' saved price, labelled
   }
+  // z308 (SR-92): when the price is the books' (either branch), keep when the pipeline saved it - the summary shows it
+  const priceFromBooks = priceSource === 'Sheet (live)' || priceSource === "Books' last saved price";
+  const priceSavedAt = priceFromBooks ? sheetStr(sheetRow, 'fetched_at', 'fetchedat') : null;
 
   const country = ov.Country === 'USA' ? 'United States' : (ov.Country || 'United States');
 
@@ -5526,6 +5535,9 @@ function normalizeStock(envelope) {
     country,
     currency: pick(polygon?.currency, fcs?.currency, ov.Currency) || 'USD',
     dataSource,
+    priceSource,                                   // z308 (SR-92)
+    priceSaved: priceSource === "Books' last saved price",
+    fetched_at: priceSavedAt,                      // z308: renderSummary's 'pulled …' line reads it
     sheetRow,
     // Logo URLs from multiple sources — the renderer falls through if one 404s
     polygonLogo: polygon?.logo || null,
@@ -6457,10 +6469,13 @@ function renderSummary(s) {
       if (!isNaN(d)) {
         const ageMin = Math.round((Date.now() - d.getTime()) / 60000);
         const ageStr = ageMin < 1 ? 'just now' : ageMin < 60 ? `${ageMin}m ago` : ageMin < 1440 ? `${Math.round(ageMin / 60)}h ago` : `${Math.round(ageMin / 1440)}d ago`;
-        asofEl.textContent = `pulled ${d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })} · ${ageStr}`;
-        asofEl.title = `Exact time this price was fetched into the backend (data/master): ${d.toISOString()}. News articles are matched to the nearest price pull to estimate the price when each article was written.`;
-      } else { asofEl.textContent = ''; }
-    } else { asofEl.textContent = ''; }
+        // z308 (SR-92): no live quote answered - say plainly that this is the books' last saved price, not a live one
+        asofEl.textContent = (s.priceSaved ? 'last saved price (books, not live) · ' : '')
+          + `pulled ${d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })} · ${ageStr}`;
+        asofEl.title = (s.priceSaved ? 'No live quote answered (Stooq, Yahoo, Alpha Vantage), so this is the last price the books saved. ' : '')
+          + `Exact time this price was fetched into the backend (data/master): ${d.toISOString()}. News articles are matched to the nearest price pull to estimate the price when each article was written.`;
+      } else { asofEl.textContent = s.priceSaved ? 'last saved price (books, not live)' : ''; }
+    } else { asofEl.textContent = s.priceSaved ? 'last saved price (books, not live)' : ''; }
   }
 
   // Cross-source consensus rendering for P/E, Beta, EPS, Volume.
@@ -18566,9 +18581,57 @@ function _callPriceAt(ticker, isoDate) {
   return null;
 }
 
+// z307 (Claude Duet, 12-26 - STATUS §1r entry 97): a RANGE CALL ("UBS sees gold trading between $3,500 and $6,000 in 2027")
+// is won if the price stays inside the band over its period. Daily closes only, today's ticks left out (not a close yet);
+// the band's edges count as inside. rule 'close' (the default): lost on the first close outside, the day it happens; won
+// when the period is over and no close left the band. rule 'end': only the close at the period's end counts. A period not
+// begun, or with no closes yet, is pending (neither a win nor a loss).
+function rangeCallOutcome(c, series, today) {
+  const lo = +c.targetLow, hi = +c.targetHigh;
+  const start = String(c.periodStart || c.date || '').slice(0, 10);
+  const end = c.horizon ? String(c.horizon).slice(0, 10) : null;
+  today = String(today || new Date().toISOString()).slice(0, 10);
+  const rule = c.rangeRule === 'end' ? 'end' : 'close';
+  const out = { rule, start, end, low: lo, high: hi, status: null, win: null, sessions: 0, lastDate: null, lastClose: null, brokeOn: null, brokeAt: null, side: null };
+  if (!(lo > 0) || !(hi > lo) || !start) { out.status = 'not a range'; return out; }
+  if (today < start) { out.status = 'not started'; return out; }
+  const byDay = new Map();
+  for (const x of series || []) {
+    const d = String((Array.isArray(x) ? x[0] : x && x.date) || '').slice(0, 10);
+    const v = Array.isArray(x) ? x[1] : (x && (x.close != null ? x.close : x.price));
+    if (!d || d < start || d >= today || (end && d > end) || !isFinite(v) || v <= 0) continue;
+    byDay.set(d, +v);                                       // the last value of a day is its close
+  }
+  const pts = [...byDay.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  out.sessions = pts.length;
+  if (pts.length) { out.lastDate = pts[pts.length - 1][0]; out.lastClose = pts[pts.length - 1][1]; }
+  const outside = v => v < lo || v > hi;
+  if (rule === 'close') {
+    const b = pts.find(p => outside(p[1]));
+    if (b) { Object.assign(out, { status: 'broken', win: false, brokeOn: b[0], brokeAt: b[1], side: b[1] > hi ? 'above' : 'below' }); return out; }
+  }
+  if (!pts.length) { out.status = 'no prices yet'; return out; }
+  if (end && today > end) {
+    // the period is over: it needs a close within a week of its end to be settled
+    if ((Date.parse(end + 'T12:00:00Z') - Date.parse(out.lastDate + 'T12:00:00Z')) / 864e5 > 7) { out.status = 'no prices to the end'; return out; }
+    if (rule === 'end' && outside(out.lastClose)) { Object.assign(out, { status: 'broken', win: false, brokeOn: out.lastDate, brokeAt: out.lastClose, side: out.lastClose > hi ? 'above' : 'below' }); return out; }
+    out.status = 'held'; out.win = true; return out;
+  }
+  out.status = rule === 'close' ? 'inside so far' : (outside(out.lastClose) ? 'outside now' : 'inside now');
+  return out;
+}
+
 // Score one call: return since the call date, signed by direction. A bullish
 // call wins when price is up; a bearish call wins when price is down.
 function scoreCall(c) {
+  if (c && c.kind === 'range') {                            // z307: inside the band or not - no return
+    let series = null;
+    try { series = (typeof getHistoryForTicker === 'function') ? getHistoryForTicker(c.ticker) : null; } catch {}
+    const range = rangeCallOutcome(c, series, new Date().toISOString());
+    const live = _callPriceAt(c.ticker, new Date().toISOString());
+    const entry = (c.priceAtCall != null && isFinite(c.priceAtCall)) ? +c.priceAtCall : null;
+    return { ...c, entry, live, rawPct: null, retPct: null, alpha: null, win: range.win, range, days: Math.max(0, Math.round((Date.now() - new Date(c.date).getTime()) / 86400000)) };
+  }
   const live = _callPriceAt(c.ticker, new Date().toISOString());
   const entry = (c.priceAtCall != null && isFinite(c.priceAtCall)) ? +c.priceAtCall : _callPriceAt(c.ticker, c.date);
   if (entry == null || live == null || entry <= 0) return { ...c, entry, live, retPct: null, alpha: null, win: null, days: null };
@@ -18592,11 +18655,13 @@ function callsScorecard(calls, windowKey) {
     const t = new Date(c.date).getTime();
     return isFinite(t) && (now - t) <= cutoff * 86400000;
   });
-  const scored = inWin.map(scoreCall).filter(c => c.retPct != null);
+  // z307: a settled range call (held / broken) is a win or a loss with no return; the average and best / worst use returns only
+  const scored = inWin.map(scoreCall).filter(c => c.win != null);
   const wins = scored.filter(c => c.win), losses = scored.filter(c => !c.win);
-  const avg = scored.length ? scored.reduce((s, c) => s + c.retPct, 0) / scored.length : null;
-  const best = scored.length ? scored.reduce((a, b) => (b.retPct > a.retPct ? b : a)) : null;
-  const worst = scored.length ? scored.reduce((a, b) => (b.retPct < a.retPct ? b : a)) : null;
+  const withRet = scored.filter(c => c.retPct != null);
+  const avg = withRet.length ? withRet.reduce((s, c) => s + c.retPct, 0) / withRet.length : null;
+  const best = withRet.length ? withRet.reduce((a, b) => (b.retPct > a.retPct ? b : a)) : null;
+  const worst = withRet.length ? withRet.reduce((a, b) => (b.retPct < a.retPct ? b : a)) : null;
   return {
     n: scored.length, pending: inWin.length - scored.length,
     winRate: (wins.length + losses.length) ? +((wins.length / (wins.length + losses.length)) * 100).toFixed(1) : null,
