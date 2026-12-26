@@ -53,7 +53,7 @@
     if (force || !S.doc || now - S.at > 10 * 60e3) {
       const [doc, hist] = await Promise.all([getJson(`${RAW()}/TRAPP2-ANALYTICS/main/data/trends/latest.json`),
                                               getJson(`${RAW()}/TRAPP2-ANALYTICS/main/data/trends/history.json`)]);
-      if (doc) { S.doc = doc; S.at = now; S.err = null; } else if (!S.doc) S.err = 'not reachable';
+      if (doc) { S.doc = typeof sectorWords === 'function' ? sectorWords(doc) : doc; S.at = now; S.err = null; } else if (!S.doc) S.err = 'not reachable';
       if (hist) S.hist = hist;
     }
     if (force || now - S.tapeAt > 110e3) {

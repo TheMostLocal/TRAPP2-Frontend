@@ -8084,7 +8084,7 @@
   <section class="section bonds-section">
     <div class="section-title">
       US Treasury Yield Curve
-      <small id="yc-status">Loading current rates from Treasury Fiscal Data…</small>
+      <small id="yc-status">Loading the yield curve…</small>
     </div>
     <div class="yc-wrap">
       <svg id="yield-curve-svg" viewBox="0 0 900 360" preserveAspectRatio="xMidYMid meet"></svg>
@@ -9026,12 +9026,12 @@
 </script>
 <!-- z220: what the Financials page shows - SEC as filed, Yahoo in the gaps, your Review fixes (the pipeline audit's rules) -->
 <script src="finmerge.js?v=20260615z221"></script>
-<script src="app.js?v=20260615z313"></script>
+<script src="app.js?v=20260615z319"></script>
 <script>
   // z192: the app.js this page runs must be the build it was shipped with - else say so on screen (11-16 20:43 ET an
   // older app.js was committed over z191 and the app ran on it unnoticed). A stale cached copy shows the same bar.
   (function () {
-    var want = '20260615z313', got = window.APP_JS_BUILD;   // z223: = app.js APP_JS_BUILD = the ?v= above
+    var want = '20260615z319', got = window.APP_JS_BUILD;   // z223: = app.js APP_JS_BUILD = the ?v= above
     if (got === want) return;
     try { console.error('[valuatio] app.js build ' + (got || 'unknown (pre-z192)') + ' - this page expects ' + want); } catch (e) {}
     function show() {
@@ -9064,7 +9064,7 @@
 <!-- z197: the Business Web - money web lens on WEB, subsector chains, the company page card -->
 <script src="businessweb.js?v=20260615z290"></script>
 <!-- Data tab: dataset explorer + 3D surfaces - z95 -->
-<script src="datatab.js?v=20260615z239"></script>
+<script src="datatab.js?v=20260615z319"></script>
 <!-- bot: app ↔ runner action outbox - z100 -->
 <script src="botsync.js?v=20260615z122"></script>
 <script src="botmirror.js?v=20260615z295"></script>
@@ -9079,7 +9079,7 @@
 <script src="live.js?v=20260615z188"></script>
 <script src="quantdesk.js?v=20260615z217"></script>
 <!-- z201: Today's Trends - runs, the sell-off read, what is moving the S&P 500 (TRAPP2-ANALYTICS data/trends) -->
-<script src="trends.js?v=20260615z257"></script>
+<script src="trends.js?v=20260615z319"></script>
 <!-- z202: market cap by the formula - price x the SEC's share count, checked against Yahoo (TRAPP2-ANALYTICS data/sec/shares.json) -->
 <script src="mcap.js?v=20260615z202"></script>
 <!-- z203: market statistics from our own daily closes - 52-week closing range, averages, volume, volatility, beta vs the S&P 500 (TRAPP2-ANALYTICS data/derived/market.json) -->
@@ -9089,7 +9089,7 @@
 <script src="shortint.js?v=20260615z207"></script>
 <script src="navgroups.js?v=20260615z201"></script>
 <!-- z216: Market Wrap - the paper / note button next to the bell: daily, weekly, monthly wraps + the data checks and the copyable frontend report (TRAPP2-ANALYTICS data/wrap/latest.json) -->
-<script src="wrap.js?v=20260615z251"></script>
+<script src="wrap.js?v=20260615z319"></script>
 <!-- z220: the data checks in Review - the Market Wrap's checks + the financial statements audit (data/review/open.json) -->
 <script src="datareview.js?v=20260615z276"></script>
 <script src="symbols.js?v=20260615z268"></script>   <!-- z268: a symbol's history on its pages (data/symbols/registry.json) -->

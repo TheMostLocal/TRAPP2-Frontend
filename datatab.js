@@ -427,9 +427,25 @@
   }
 
   const MATS = [['DGS1MO', '1M'], ['DGS3MO', '3M'], ['DGS6MO', '6M'], ['DGS1', '1Y'], ['DGS2', '2Y'], ['DGS3', '3Y'], ['DGS5', '5Y'], ['DGS7', '7Y'], ['DGS10', '10Y'], ['DGS20', '20Y'], ['DGS30', '30Y']];
+  // z319 (Claude Duet, SR-103): FRED's copies end a business day or more behind the Treasury (Dec 22 on Dec 26, with Dec 23
+  // and 24 already posted). The days after FRED's last one come from the Treasury's own table (app.js loadTreasuryCurve);
+  // the two are the same yields. Returns the first such day, or null.
+  const TSY_KEY = { DGS1MO: '1mo', DGS3MO: '3mo', DGS6MO: '6mo', DGS1: '1yr', DGS2: '2yr', DGS3: '3yr', DGS5: '5yr', DGS7: '7yr', DGS10: '10yr', DGS20: '20yr', DGS30: '30yr' };
+  async function addTreasuryDays(series) {
+    let rows = null;
+    try { rows = typeof loadTreasuryCurve === 'function' ? await loadTreasuryCurve() : null; } catch (e) {}
+    if (!rows) return null;
+    let first = null;
+    MATS.forEach(([id], i) => {
+      const s = series[i] || (series[i] = []), last = s.length ? String(s[s.length - 1].date).slice(0, 10) : '';
+      for (const r of rows) if (r.date > last && r[TSY_KEY[id]] != null) { s.push({ date: r.date, value: r[TSY_KEY[id]] }); if (!first || r.date < first) first = r.date; }
+    });
+    return first;
+  }
   async function yieldSurface(months) {
     const base = `${RAW()}/TRAPP2-1/main/data/macro/`;
     const series = await Promise.all(MATS.map(async ([id]) => { try { const j = await getJSON(base + id + '.json'); return (j.observations || []).filter(o => isFinite(+o.value)); } catch (e) { return []; } }));
+    const tsyFrom = await addTreasuryDays(series);
     if (series.every(s => !s.length)) return { error: 'No FRED yield data (TRAPP2-1 data/macro/DGS*.json) yet.' };
     const last = series.reduce((m, s) => (s.length && s[s.length - 1].date > m ? s[s.length - 1].date : m), '');
     const ends = [];
@@ -437,7 +453,7 @@
     for (let k = months - 1; k >= 0; k--) { const d = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() - k + 1, 0)); ends.push(k === 0 ? last : d.toISOString().slice(0, 10)); }
     const at = (s, day) => { let v = null; for (const o of s) { if (o.date <= day) v = +o.value; else break; } return v; };
     const z = ends.map(day => series.map(s => (s.length ? at(s, day) : null)));
-    return { title: 'US Treasury yield curve over time', sub: `${MATS.length} maturities · month-end · ${ends[0]} → ${last} · FRED`,
+    return { title: 'US Treasury yield curve over time', sub: `${MATS.length} maturities · month-end · ${ends[0]} → ${last} · FRED${tsyFrom ? ` (U.S. Treasury from ${tsyFrom})` : ''}`,
       xs: MATS.map(m => m[1]), ys: ends, z, xScale: 'index', xLabel: 'Maturity', yLabel: 'Date', zLabel: 'Yield %', zStep: 0.5,
       xTick: v => v, yTick: v => new Date(v + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'short', year: '2-digit' }),
       zFmt: v => v.toFixed(1), cell: v => v == null ? '—' : v.toFixed(2) + '%' };
@@ -470,7 +486,9 @@
     const base = `${RAW()}/TRAPP2-1/main/data/macro/`;
     const grab = async id => { try { return (await getJSON(base + id + '.json')).observations || []; } catch (e) { return []; } };
     const [series, extra] = await Promise.all([Promise.all(MATS.map(([id]) => grab(id))), Promise.all(EXTRA_IDS.map(grab))]);
+    const tsyFrom = await addTreasuryDays(series);
     const D = buildDaily(series);
+    D.tsyFrom = tsyFrom;
     if (!D.dates.length) return { error: 'No FRED yield data (TRAPP2-1 data/macro/DGS*.json) yet.' };
     const ok = o => o && o.date && o.value !== null && o.value !== '' && o.value !== '.' && isFinite(+o.value);
     const maps = {};
@@ -756,7 +774,7 @@
         <div style="display:flex;flex-wrap:wrap;gap:2px 10px;font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:3px">
           <span>each trading day's move vs ${esc(CMP[sMode][1])}:</span>${Object.entries(shares).sort((p, q) => q[1] - p[1]).map(([l, c]) => `<span><span style="display:inline-block;width:8px;height:8px;background:${MOVE_COL[l]};border-radius:1px;vertical-align:middle"></span> ${esc(l)} ${(c / known * 100).toFixed(0)}%</span>`).join('')}</div></div>`;
     $('#dt-title').textContent = 'US Treasury yield curve';
-    $('#dt-sub').innerHTML = `${TEN_L.length} maturities · daily · FRED H.15 constant maturity (par, bond-equivalent %) · ${esc(D.dates[start])} → ${esc(D.dates[n - 1])} · <a href="#" id="dt-csv" style="color:var(--ink-faint)">CSV ↓</a>`;
+    $('#dt-sub').innerHTML = `${TEN_L.length} maturities · daily · FRED H.15 constant maturity (par, bond-equivalent %)${D.tsyFrom ? `, the Treasury's own table from ${esc(D.tsyFrom)}` : ''} · ${esc(D.dates[start])} → ${esc(D.dates[n - 1])} · <a href="#" id="dt-csv" style="color:var(--ink-faint)">CSV ↓</a>`;
     $('#dt-csv').onclick = e => { e.preventDefault(); downloadCsv({ title: `US Treasury yields daily ${D.dates[start]} to ${D.dates[n - 1]}`, xLabel: 'Maturity', yLabel: 'Date', xs: TEN_L, ys: D.dates.slice(start), z: D.rows.slice(start), xTick: v => v, yTick: v => v }); };
     const ro = $('#dt-readout');
     const paint = () => {

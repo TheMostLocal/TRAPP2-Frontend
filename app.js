@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z313';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z319';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -4545,6 +4545,13 @@ async function fetchAnyDataSource(url) {
   return fetchRawCsv(url);
 }
 
+// z319 (Claude Duet, SR-92): a row says which price the BOOKS saved (_bkpx), so a page can tell the pipeline's saved price
+// from one a Google Sheet quotes live. A merged row keeps its first source's price; _bkpx fills in from the book either way.
+function tagBookPrices(url, data) {
+  if (data && Array.isArray(data.rows) && isRawGitHubUrl(url)) for (const row of data.rows) if (row && row.price) row._bkpx = row.price;
+  return data;
+}
+
 async function fetchSheetData() {
   let urls = getSheetUrls();
   if (urls.length === 0) return null;
@@ -4560,11 +4567,11 @@ async function fetchSheetData() {
   // 'auto' and 'av' leave URL order as-is (user controls precedence by line order)
 
   if (urls.length === 1) {
-    return withOfficialFxRows(await fetchAnyDataSource(urls[0]));   // z310: + the riyal
+    return withOfficialFxRows(tagBookPrices(urls[0], await fetchAnyDataSource(urls[0])));   // z310: + the riyal
   }
 
   const results = await Promise.all(urls.map(u =>
-    fetchAnyDataSource(u).catch(e => {
+    fetchAnyDataSource(u).then(d => tagBookPrices(u, d)).catch(e => {
       console.warn('Data source fetch failed for', u.slice(0, 60), e.message);
       return null;
     })
@@ -5575,11 +5582,17 @@ function normalizeStock(envelope) {
   const sheetChartLink = sheetStr(sheetRow, 'chart_link', 'chartlink');
 
   // Live price cascade — sheet overrides Stooq/Yahoo if user prefers sheet
+  // z319 (SR-92): z308 named the books only in the last branch below, but with the default setting ('auto') the first one
+  // takes the books' price for every ticker and called it 'Sheet (live)' - so the 'last saved price' label never showed.
+  // A Google Sheet's own quote stays 'Sheet (live)'.
+  const SAVED_PRICE = "Books' last saved price";
+  const sheetIsBook = sheetPrice != null && sheetNum(sheetRow, '_bkpx') === sheetPrice;
+  const liveQuote = [stooq?.close, envelope.yahooQuote?.regularMarketPrice].find(v => v && isFinite(v)) || null;
   let livePrice = null;
   let priceSource = 'none';
   if (preferSheet && sheetPrice && isFinite(sheetPrice)) {
     livePrice = sheetPrice;
-    priceSource = 'Sheet (live)';
+    priceSource = sheetIsBook ? SAVED_PRICE : 'Sheet (live)';
   } else if (stooq?.close && isFinite(stooq.close)) {
     livePrice = stooq.close;
     priceSource = 'Stooq (last close)';
@@ -5600,7 +5613,8 @@ function normalizeStock(envelope) {
   const country = ov.Country === 'USA' ? 'United States' : (ov.Country || 'United States');
 
   let dataSource;
-  if (sheetRow && envelope.overview && livePrice) dataSource = `Sheet + AV · ${priceSource}`;
+  if (priceSource === SAVED_PRICE) dataSource = envelope.overview ? `${SAVED_PRICE} + AV` : SAVED_PRICE;   // z319: not 'Sheet · …'
+  else if (sheetRow && envelope.overview && livePrice) dataSource = `Sheet + AV · ${priceSource}`;
   else if (sheetRow && livePrice) dataSource = `Sheet · ${priceSource}`;
   else if (envelope.overview && livePrice) dataSource = `AV · ${priceSource}`;
   else if (envelope.overview) dataSource = 'AV (no live price)';
@@ -5617,6 +5631,7 @@ function normalizeStock(envelope) {
     dataSource,
     priceSource,                                   // z308 (SR-92)
     priceSaved: priceSource === "Books' last saved price",
+    priceLiveAlso: priceSource === SAVED_PRICE ? liveQuote : null,   // z319: a live quote answered too, the source setting put the books first
     fetched_at: priceSavedAt,                      // z308: renderSummary's 'pulled …' line reads it
     sheetRow,
     // Logo URLs from multiple sources — the renderer falls through if one 404s
@@ -6275,8 +6290,18 @@ function capmJustified(i) {
 // Simulate the DCF with random draws on growth, margin, discount rate.
 // 52-week range, when available, informs the MC vol prior:
 // realized 52w volatility = (high - low) / midpoint  →  scales growth/margin σ.
+// z319 (Claude Duet, SR-140, Collin 12-26 "Fix those four"): every run is counted. The sanity range (a quarter of the
+// 52-week low to three times the 52-week high; 0 to 20 x the price without a range) is there because the value runs away
+// when a drawn discount rate lands near the terminal growth rate, and one such run would wreck the mean and the chart.
+// But the runs outside it were dropped without a word, so the median, the band and P(undervalued) described only the
+// survivors: 2222.SR kept 38 to 51 of 10,000 and read '100% undervalued' (of the books' 1,942 dollar companies on 12-26,
+// 648 kept under half their runs and 217 kept none). Now a run outside the range keeps its rank - it is known to be above
+// or below - and only its exact value isn't shown. Returns a summary (mcSummary), not a bare list.
 function monteCarlo(i, n = 10000) {
   const results = [];
+  let above = 0, high = 0, low = 0, noValue = 0;
+  // nothing to discount (a fund, a coin, a company before revenue that burns cash) - no run, and the card says so
+  if (!(i.fcf > 0) && !(i.revenue > 0)) return mcSummary({ n: 0, values: [], why: 'no positive free cash flow and no revenue on file, so there is nothing to simulate' });
   const inputs = { ...i };
   inputs.granularity = 'annual';
 
@@ -6284,15 +6309,17 @@ function monteCarlo(i, n = 10000) {
   let realizedVolMultiplier = 1;
   let upperSanityCap = i.currentPrice * 20;
   let lowerSanityFloor = 0;
+  let from52 = false;
   if (i.high52 && i.low52 && i.high52 > i.low52 && i.currentPrice) {
     const mid = (i.high52 + i.low52) / 2;
     const range52 = (i.high52 - i.low52) / mid; // proportional range
     // Scale vol prior: stocks that swung 80% over 52w have more model uncertainty
     // than stocks that ranged 15%. Cap the multiplier so it doesn't go crazy.
     realizedVolMultiplier = Math.max(0.5, Math.min(2.5, range52 / 0.30));
-    // Sanity bounds: don't accept fair values >3x the 52w high or below the 52w low
+    // Sanity bounds: a fair value over 3x the 52w high or under a quarter of the 52w low is counted, not shown (z319)
     upperSanityCap = i.high52 * 3;
     lowerSanityFloor = i.low52 * 0.25;
+    from52 = true;
   }
 
   const gv = i.growthVol * realizedVolMultiplier;
@@ -6306,14 +6333,91 @@ function monteCarlo(i, n = 10000) {
     inputs.terminalGrowth = Math.min(i.terminalGrowth, i.riskFreeRate - 0.5);
 
     const dcf = dcfValue(inputs);
-    if (dcf && isFinite(dcf.perShare) &&
-        dcf.perShare > lowerSanityFloor &&
-        dcf.perShare < upperSanityCap) {
-      results.push(dcf.perShare);
-    }
+    // a discount rate at or below the terminal growth rate has no finite value (the formula turns negative): no value,
+    // which is not the same as a low one
+    const gT = Math.min(inputs.terminalGrowth, inputs.riskFreeRate) / 100;
+    if (!dcf || !isFinite(dcf.perShare) || !(dcf.discountRate > gT)) { noValue++; continue; }
+    if (dcf.perShare > i.currentPrice) above++;
+    if (dcf.perShare >= upperSanityCap) high++;
+    else if (dcf.perShare <= lowerSanityFloor) low++;
+    else results.push(dcf.perShare);
   }
   results.sort((a, b) => a - b);
-  return results;
+  return mcSummary({ n, values: results, high, low, noValue, above, cap: upperSanityCap, floor: lowerSanityFloor, from52 });
+}
+
+// z319 (SR-140): what a set of runs can say. `values` = the runs inside the sanity range, sorted; high / low = the runs
+// above / below it; noValue = runs with no finite value. `ok` = at least half of all runs landed inside and the middle run
+// is one of them. Below that there is no median, no band and no percentage: the few survivors are the range's edge, not
+// the model's answer.
+const MC_MIN_IN_RANGE = 0.5;
+function mcSummary({ n, values, high = 0, low = 0, noValue = 0, above = 0, cap = null, floor = null, from52 = false, why = null }) {
+  const inRange = values.length, usable = inRange + high + low;
+  // the p-th run of all usable runs in rank order: { v } inside the range, + side when it lies beyond an edge (v = the edge)
+  const at = p => {
+    if (!usable) return null;
+    const idx = Math.min(Math.floor(usable * p), usable - 1);
+    if (idx < low) return { side: 'low', v: floor };
+    if (idx >= low + inRange) return { side: 'high', v: cap };
+    return { v: values[idx - low] };
+  };
+  const ok = n > 0 && inRange >= n * MC_MIN_IN_RANGE && !at(0.5).side;
+  return {
+    n, values, high, low, noValue, inRange, usable, cap, floor, from52, why, ok, at,
+    outside: high + low,
+    median: ok ? at(0.5).v : null,
+    // runs beyond an edge count at that edge: their exact values are the ones that run away
+    mean: ok ? (values.reduce((a, b) => a + b, 0) + high * cap + low * Math.max(0, floor)) / usable : null,
+    probUnder: ok ? above / usable : null,
+  };
+}
+function mcCount(v) { return (+v || 0).toLocaleString('en-US'); }
+// '$18.56', or 'over $22.38' / 'under $1.60' when that rank lies beyond the sanity range
+function mcAtText(x) {
+  if (!x) return '—';
+  if (x.side === 'high') return `over ${fmt$(x.v)}`;
+  if (x.side === 'low') return x.v > 0 ? `under ${fmt$(x.v)}` : '$0 or less';
+  return fmt$(x.v);
+}
+function mcRangeText(mc) {
+  return mc.from52 ? `${fmt$(mc.floor)} – ${fmt$(mc.cap)} (a quarter of the 52-week low to three times the 52-week high)`
+    : `$0 – ${fmt$(mc.cap)} (up to 20 times the price)`;
+}
+// one line for the panel's header: how many runs, and where they landed
+function mcStatusText(mc) {
+  if (!mc || !mc.n) return `Not run: ${(mc && mc.why) || 'no inputs'}`;
+  if (!mc.outside && !mc.noValue) return `${mcCount(mc.n)} simulations, all in range`;
+  return `${mcCount(mc.n)} simulations · ${mcCount(mc.inRange)} in range, ${mcCount(mc.high)} above it, ${mcCount(mc.low)} below it`
+    + (mc.noValue ? `, ${mcCount(mc.noValue)} with no value (discount rate at or below growth)` : '');
+}
+// why there is no percentage, with the inputs to look at first
+function mcWithheldText(mc, i) {
+  if (!mc || !mc.n) return `Not run: ${(mc && mc.why) || 'no inputs'}.`;
+  const side = mc.high >= mc.low && mc.high >= mc.noValue ? `${mcCount(mc.high)} came out above it`
+    : mc.low >= mc.noValue ? `${mcCount(mc.low)} came out below it` : `${mcCount(mc.noValue)} had no value (discount rate at or below growth)`;
+  const inp = [];
+  if (i && isFinite(i.beta)) inp.push(`beta ${(+i.beta).toFixed(2)}`);
+  if (i && isFinite(i.growthRate)) inp.push(`year-1 growth ${(+i.growthRate).toFixed(1)}%`);
+  if (i && isFinite(i.fcf)) inp.push(`free cash flow ${fmt$(i.fcf)}`);
+  return `${mc.inRange ? `Only ${mcCount(mc.inRange)}` : 'None'} of ${mcCount(mc.n)} runs landed in ${mcRangeText(mc)}; ${side}. That is too few for a median or a percentage. `
+    + `A model this far from the market usually has an input to check first${inp.length ? `: ${inp.join(', ')}` : ''}.`;
+}
+// method card 04 (renderResults): sub, value, delta, detail
+function mcMethodCard(mc, price, i) {
+  const faint = t => `<span style="color:var(--ink-faint)">${t}</span>`;
+  const note = t => `<em style="color:var(--ink-faint)">${t}</em>`;
+  if (!mc) return { sub: '10,000 simulations', value: '…', delta: faint('computing…'), detail: note('Running simulations…') };
+  const sub = mc.n ? `${mcCount(mc.n)} simulations${mc.outside || mc.noValue ? ` · ${mcCount(mc.inRange)} in range` : ''}` : 'Not run';
+  if (!mc.ok) return { sub, value: '—', delta: faint(mc.n ? 'no percentage: too few runs in range' : 'nothing to simulate'), detail: note(mcWithheldText(mc, i)) };
+  return {
+    sub, value: fmt$(mc.median), delta: deltaTag(mc.median, price),
+    detail: `
+        <strong>5th–95th pctile:</strong> ${mcAtText(mc.at(0.05))} – ${mcAtText(mc.at(0.95))}<br>
+        <strong>P(undervalued):</strong> ${(mc.probUnder * 100).toFixed(1)}%<br>
+        ${mc.outside ? note(`${mcCount(mc.outside)} run${mc.outside === 1 ? '' : 's'} fell outside ${mcRangeText(mc)}: counted in the ranks and the percentage, exact values not shown.`) + '<br>' : ''}
+        ${note('Probability bands across uncertainty in growth, margin, discount.')}
+      `,
+  };
 }
 
 // Box-Muller transform for normal distribution
@@ -6340,7 +6444,7 @@ function clearValuationView(i) {
   clearTimeout(state.mcTimer);
   state.mcRunFor = null;
   state.results = {};
-  state.mcResults = [];
+  state.mcResults = null;   // z319: a summary (mcSummary) or nothing
   const t = (state.stock && state.stock.ticker) || (i && i.ticker) || 'This ticker';
   const why = !i || !i.currentPrice ? `${t}: no price yet - no valuation`
     : `${t} has no shares outstanding (a future, a coin, a currency or a fund) - DCF, CAPM, multiples and Monte Carlo don't apply`;
@@ -6372,15 +6476,15 @@ function recalculate() {
   clearTimeout(state.mcTimer);
   const mcStatus = document.getElementById('mc-status');
   if (mcStatus) mcStatus.textContent = 'Computing 10,000 simulations…';
+  state.mcResults = null;   // z319 (SR-119): the card says 'computing…' until this run lands - it kept the last ticker's
   const _mcFor = state.mcRunFor = (state.stock && state.stock.ticker) || i.ticker || null;   // z298: a run lands on its own ticker only
   state.mcTimer = setTimeout(() => {
     if (state.mcRunFor !== _mcFor) return;
     const t0 = performance.now();
     state.mcResults = monteCarlo(i, 10000);
     const elapsed = performance.now() - t0;
-    if (mcStatus) {
-      mcStatus.textContent = `${state.mcResults.length.toLocaleString()} valid simulations · ${elapsed.toFixed(0)}ms`;
-    }
+    if (mcStatus) mcStatus.textContent = `${mcStatusText(state.mcResults)} · ${elapsed.toFixed(0)}ms`;   // z319 (SR-140)
+    renderResults();          // z319 (SR-119): method card 04 was drawn before its run and never again
     renderMonteCarlo();
   }, 200);
 
@@ -6515,6 +6619,25 @@ function fmt$H(n, dec = 2) {
   return `<span title="${exact}" style="cursor:help;border-bottom:1px dotted var(--ink-faint)">${display}</span>`;
 }
 
+// The small line under the price: when it was read, and whether it's the books' saved price (z308, SR-92). z319 (Claude Duet):
+// its own function, so the shipped text is what the tests read; and a price typed into the inputs is neither saved nor pulled.
+function priceAsOf(s, now = Date.now()) {
+  if (s._priceOverridden) return { text: 'your price', title: 'Typed into the inputs, or kept from your saved valuation.' };
+  const SAVED = 'last saved price (books, not live)';
+  const why = !s.priceSaved ? '' : s.priceLiveAlso
+    ? `Your source setting puts the books first, so this is the last price they saved. A live quote answered too: ${fmtNum(+s.priceLiveAlso)}. `
+    : 'No live quote answered (Stooq, Yahoo), so this is the last price the books saved. ';
+  const fa = s.fetched_at || s._fetchedAt || (s.rawRow && (s.rawRow['fetched_at'] || s.rawRow['fetchedat']));
+  const d = fa ? new Date(fa) : null;
+  if (!d || isNaN(d)) return { text: s.priceSaved ? SAVED : '', title: why.trim() };
+  const ageMin = Math.round((now - d.getTime()) / 60000);
+  const ageStr = ageMin < 1 ? 'just now' : ageMin < 60 ? `${ageMin}m ago` : ageMin < 1440 ? `${Math.round(ageMin / 60)}h ago` : `${Math.round(ageMin / 1440)}d ago`;
+  return {
+    text: `${s.priceSaved ? SAVED + ' · ' : ''}pulled ${d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })} · ${ageStr}`,
+    title: `${why}Exact time this price was fetched into the backend (data/master): ${d.toISOString()}. News articles are matched to the nearest price pull to estimate the price when each article was written.`,
+  };
+}
+
 function renderSummary(s) {
   document.getElementById('s-name').textContent = s.name;
   document.getElementById('s-tic').textContent = s.ticker;
@@ -6542,21 +6665,7 @@ function renderSummary(s) {
   // price was captured, and it's what we match news-article times against to
   // estimate the price when an article was written.
   const asofEl = document.getElementById('s-price-asof');
-  if (asofEl) {
-    const fa = s.fetched_at || s._fetchedAt || (s.rawRow && (s.rawRow['fetched_at'] || s.rawRow['fetchedat']));
-    if (fa) {
-      const d = new Date(fa);
-      if (!isNaN(d)) {
-        const ageMin = Math.round((Date.now() - d.getTime()) / 60000);
-        const ageStr = ageMin < 1 ? 'just now' : ageMin < 60 ? `${ageMin}m ago` : ageMin < 1440 ? `${Math.round(ageMin / 60)}h ago` : `${Math.round(ageMin / 1440)}d ago`;
-        // z308 (SR-92): no live quote answered - say plainly that this is the books' last saved price, not a live one
-        asofEl.textContent = (s.priceSaved ? 'last saved price (books, not live) · ' : '')
-          + `pulled ${d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })} · ${ageStr}`;
-        asofEl.title = (s.priceSaved ? 'No live quote answered (Stooq, Yahoo, Alpha Vantage), so this is the last price the books saved. ' : '')
-          + `Exact time this price was fetched into the backend (data/master): ${d.toISOString()}. News articles are matched to the nearest price pull to estimate the price when each article was written.`;
-      } else { asofEl.textContent = s.priceSaved ? 'last saved price (books, not live)' : ''; }
-    } else { asofEl.textContent = s.priceSaved ? 'last saved price (books, not live)' : ''; }
-  }
+  if (asofEl) { const a = priceAsOf(s); asofEl.textContent = a.text; asofEl.title = a.title; }   // z319: priceAsOf
 
   // Cross-source consensus rendering for P/E, Beta, EPS, Volume.
   // The fetcher captures raw per-source values in s._sources; consensusValue()
@@ -7131,18 +7240,7 @@ function renderResults() {
     {
       num: '04',
       name: 'Monte Carlo',
-      sub: '10,000 simulations',
-      value: state.mcResults && state.mcResults.length
-        ? fmt$(percentile(state.mcResults, 0.5))
-        : '…',
-      delta: state.mcResults && state.mcResults.length
-        ? deltaTag(percentile(state.mcResults, 0.5), price)
-        : '<span style="color:var(--ink-faint)">computing…</span>',
-      detail: state.mcResults && state.mcResults.length ? `
-        <strong>5th–95th pctile:</strong> ${fmt$(percentile(state.mcResults, 0.05))} – ${fmt$(percentile(state.mcResults, 0.95))}<br>
-        <strong>P(undervalued):</strong> ${(state.mcResults.filter(v => v > price).length / state.mcResults.length * 100).toFixed(1)}%<br>
-        <em style="color:var(--ink-faint)">Probability bands across uncertainty in growth, margin, discount.</em>
-      ` : '<em style="color:var(--ink-faint)">Running simulations…</em>'
+      ...mcMethodCard(state.mcResults, price, i),     // z319 (SR-140): sub, value, delta, detail
     },
   ].map(m => `
     <div class="method-card" data-num="${m.num}">
@@ -7243,11 +7341,19 @@ function renderProjection() {
 
 // ---------- MONTE CARLO HISTOGRAM ----------
 function renderMonteCarlo() {
-  const r = state.mcResults;
-  if (!r || r.length === 0) return;
+  const mc = state.mcResults;
+  if (!mc) return;
 
   const canvas = document.getElementById('mc-canvas');
   const ctx = canvas.getContext('2d');
+  if (!mc.ok) {   // z319 (SR-140, SR-119): too few runs - an empty chart and the reason, never the last ticker's picture
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    document.getElementById('mc-stats').innerHTML = `<div class="mc-stat" style="grid-column:1 / -1;text-align:left"><div class="l">No percentage</div>`
+      + `<div style="font-family:var(--mono);font-size:11px;line-height:1.6;color:var(--ink-dim);margin-top:6px">${escapeHtml(mcWithheldText(mc, state.inputs))}</div></div>`;
+    renderValuationConfidenceAudit();
+    return;
+  }
+  const r = mc.values;   // the runs inside the sanity range
 
   // Make the canvas hi-dpi
   const dpr = window.devicePixelRatio || 1;
@@ -7280,9 +7386,10 @@ function renderMonteCarlo() {
   const plotH = H - padT - padB;
 
   const price = state.inputs.currentPrice;
-  const median = percentile(r, 0.5);
-  const p5 = percentile(r, 0.05);
-  const p95 = percentile(r, 0.95);
+  const median = mc.median;                       // z319: ranks over every usable run, not only the ones in range
+  const at5 = mc.at(0.05), at95 = mc.at(0.95);
+  const p5 = at5.side ? null : at5.v;             // beyond the range: no line to draw
+  const p95 = at95.side ? null : at95.v;
 
   // Draw bars
   counts.forEach((c, idx) => {
@@ -7298,7 +7405,7 @@ function renderMonteCarlo() {
 
   // Vertical lines
   function vline(val, color, label, dashed = false) {
-    if (val < min || val > max) return;
+    if (val == null || val < min || val > max) return;
     const x = padL + ((val - min) / range) * plotW;
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
@@ -7337,18 +7444,18 @@ function renderMonteCarlo() {
   ctx.fillText('Frequency', 0, 0);
   ctx.restore();
 
-  // Stats grid
-  const probUnder = r.filter(v => v > price).length / r.length;
+  // Stats grid (z319: over every usable run; the chart draws the ones inside the sanity range)
   const stats = [
-    { l: 'Mean', v: fmt$(r.reduce((a,b)=>a+b,0)/r.length) },
+    { l: 'Mean', v: fmt$(mc.mean) },
     { l: 'Median', v: fmt$(median) },
-    { l: 'P5', v: fmt$(p5) },
-    { l: 'P95', v: fmt$(p95) },
-    { l: 'P(undervalued)', v: (probUnder * 100).toFixed(1) + '%' },
+    { l: 'P5', v: mcAtText(at5) },
+    { l: 'P95', v: mcAtText(at95) },
+    { l: 'P(undervalued)', v: (mc.probUnder * 100).toFixed(1) + '%' },
   ];
   document.getElementById('mc-stats').innerHTML = stats.map(s =>
     `<div class="mc-stat"><div class="l">${s.l}</div><div class="v">${s.v}</div></div>`
-  ).join('');
+  ).join('') + (mc.outside ? `<div style="grid-column:1 / -1;background:var(--bg-card);padding:8px 12px;font-family:var(--mono);font-size:10px;line-height:1.5;color:var(--ink-faint)">${escapeHtml(
+    `The chart shows the ${mcCount(mc.inRange)} runs in ${mcRangeText(mc)}. ${mcCount(mc.high)} above and ${mcCount(mc.low)} below count in the ranks and the percentage; the mean counts them at the edge.`)}</div>` : '');
 
   // Confidence audit — surface the epistemic tier of every input that fed this
   // valuation, so the user can see how much of the precision is real.
@@ -8113,7 +8220,7 @@ async function loadValuation(savedRecord = null) {
     fill52wFromBook(stock).then(ok => {
       if (!ok || state.stock !== stock) return;
       if (state.inputs) { state.inputs.high52 = stock.high52; state.inputs.low52 = stock.low52; }
-      try { renderSummary(stock); } catch (e) {}
+      try { renderSummary(stock); recalculate(); } catch (e) {}   // z319: the Monte Carlo's range and spread come from it
     }).catch(() => {});
     document.getElementById('intro').style.display = 'none';
     document.getElementById('workspace').classList.add('visible');
@@ -8134,7 +8241,7 @@ async function loadValuation(savedRecord = null) {
         fill52wFromBook(stock, h).then(ok => {
           if (!ok || state.stock !== stock) return;
           if (state.inputs) { state.inputs.high52 = stock.high52; state.inputs.low52 = stock.low52; }
-          try { renderSummary(stock); } catch (e) {}
+          try { renderSummary(stock); recalculate(); } catch (e) {}   // z319: as above
         }).catch(() => {});
       }
       return (h && h.length > 1) || null;
@@ -9706,6 +9813,16 @@ function normalizeSectorName(s) {
   // 'Health Care'
   return t === 'Health Care' ? 'Healthcare' : t;
 }
+// z319 (Claude Duet, SR-107): the same one spelling in the text the pipeline writes - the Market Wrap's and Today's Trends'
+// sector names and sentences come from TRAPP2-ANALYTICS data, which normalizeSectorName never saw. Walks a fetched doc and
+// returns it; a fund's own name ('... Health Care Select Sector SPDR ETF') stays as it is.
+function sectorWords(v) {
+  if (typeof v === 'string') return v.replace(/\bHealth Care\b(?! (?:Select|Sector|Index|ETF|Fund))/g, 'Healthcare');
+  if (Array.isArray(v)) return v.map(sectorWords);
+  if (v && typeof v === 'object') { for (const k of Object.keys(v)) v[k] = sectorWords(v[k]); }
+  return v;
+}
+if (typeof window !== 'undefined') window.sectorWords = sectorWords;
 
 function sectorNameToETF(sectorName) {
   if (!sectorName) return null;
@@ -32573,6 +32690,75 @@ const FRED_YIELD_SERIES = {
   '7yr':  'DGS7',    '10yr': 'DGS10',   '20yr': 'DGS20',   '30yr': 'DGS30',
 };
 
+// z319 (Claude Duet, SR-103 (b), Collin 12-26 "Fix those four"): THE TREASURY'S OWN CURVE FIRST. Every curve here came from
+// FRED's copies of the Fed's H.15 release, which carry a day's yields the next business day and skip the days the Fed is
+// shut: on Saturday 12-26 they ended at Dec 22 while the Treasury had posted Dec 23 and 24. No job had failed. The browser
+// can't read home.treasury.gov itself (no CORS), so TRAPP2-ANALYTICS pipeline/treasury_curve.py saves the Treasury's table
+// (all 14 maturities, from January of last year; it equals FRED's on every shared day) and this reads it. One reader for
+// the Bonds tab, Data > Yield curve and the Regime tab's curve card (datatab.js), kept 10 minutes.
+const _tsyCurve = { rows: null, at: 0, pending: null };
+function treasuryCurveRows(doc) {
+  if (!doc || !Array.isArray(doc.tenors) || !Array.isArray(doc.rows)) return null;
+  const rows = [];
+  for (const r of doc.rows) {
+    if (!Array.isArray(r) || !/^\d{4}-\d{2}-\d{2}$/.test(String(r[0]))) continue;
+    const o = { date: r[0] };
+    doc.tenors.forEach((t, k) => { const v = r[k + 1]; if (v != null && isFinite(v)) o[t] = +v; });
+    if (Object.keys(o).length > 6) rows.push(o);
+  }
+  rows.sort((a, b) => a.date.localeCompare(b.date));
+  return rows.length ? rows : null;
+}
+async function loadTreasuryCurve() {
+  if (_tsyCurve.rows && Date.now() - _tsyCurve.at < 600000) return _tsyCurve.rows;
+  if (!_tsyCurve.pending) {
+    _tsyCurve.pending = (async () => {
+      try {
+        const r = await fetch(`${GH_RAW}/TRAPP2-ANALYTICS/main/data/macro/treasury_curve.json`, { cache: 'no-cache' });
+        const rows = r.ok ? treasuryCurveRows(await r.json()) : null;
+        if (rows) { _tsyCurve.rows = rows; _tsyCurve.at = Date.now(); }
+      } catch (e) { console.warn('[curve] the Treasury file could not be read:', e.message); }
+      _tsyCurve.pending = null;
+      return _tsyCurve.rows;
+    })();
+  }
+  return _tsyCurve.pending;
+}
+if (typeof window !== 'undefined') window.loadTreasuryCurve = loadTreasuryCurve;
+// Trading days after `date` whose curve should be here by now (the Treasury posts ~3:45 PM ET, our evening run reads it at
+// 6:40 PM ET, so a session counts from 7 PM). NYSE days: on Columbus and Veterans Day the bond market is shut and the
+// count can read 1 until the next post - so one day behind is not called late.
+function curveDaysBehind(date, now = new Date()) {
+  const p = _etParts(now);
+  let n = 0, cur = new Date(`${date}T12:00:00Z`);
+  for (let i = 0; i < 400; i++) {
+    cur = _mktAddDays(cur, 1);
+    const iso = _mktISO(cur), dow = cur.getUTCDay();
+    if (iso > p.date || (iso === p.date && p.minutes < 19 * 60)) break;
+    if (dow !== 0 && dow !== 6 && !marketHolidays(+iso.slice(0, 4)).has(iso)) n++;
+  }
+  return n;
+}
+const CURVE_SOURCES = {
+  treasury: 'U.S. Treasury, daily par yields',
+  fred: "FRED's copy of the Fed's H.15 release, which comes a business day later",
+  live: 'a live source',
+  mixed: 'U.S. Treasury + FRED',
+};
+// "As of Thu, Dec 24, 2026 · U.S. Treasury, daily par yields" - the date of the data in words, and late said as late
+function curveAsOfText(rows, source, cached, now = new Date()) {
+  const last = rows[rows.length - 1].date, behind = curveDaysBehind(last, now);
+  const day = new Date(`${last}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  return { late: behind > 1, text: `As of ${day} · ${CURVE_SOURCES[source] || CURVE_SOURCES.live}`
+    + (behind > 1 ? ` · ${behind} trading days behind` : '') + (cached ? ' · cached' : '') };
+}
+function setCurveStatus(el, rows, source, cached) {
+  if (!el || !rows || !rows.length) return;
+  const t = curveAsOfText(rows, source, cached);
+  el.textContent = t.text;
+  el.style.color = t.late ? 'var(--amber)' : '';
+}
+
 // GITHUB-STORED yield curve — reads the tenor series the backend macro pipeline
 // already committed to data/macro/<SERIES>.json. This is the MOST reliable
 // source (raw.githubusercontent.com, no CORS, no proxies) and is tried FIRST.
@@ -32623,11 +32809,12 @@ async function fetchGitHubYieldCurve() {
   }
   const out = arr.filter(row => Object.keys(row).length > 1);
   // DGS2MO doesn't exist at FRED, leaving a 2mo hole between 1mo and 3mo.
-  // Linearly interpolate it (≈⅓ of the way from 1mo to 3mo) so the curve is
-  // visually continuous. Marked implicitly — it's a cosmetic bridge, not a quote.
+  // Linearly interpolate it (halfway from 1mo to 3mo) so the curve is visually
+  // continuous. It's a bridge, not a quote: z319 marks it (_est) and the table says so.
   for (const row of out) {
     if (row['2mo'] == null && row['1mo'] != null && row['3mo'] != null) {
       row['2mo'] = +(row['1mo'] + (row['3mo'] - row['1mo']) * 0.5).toFixed(2);
+      row._est = ['2mo'];
     }
   }
   return out.length > 0 ? out : null;
@@ -32705,7 +32892,13 @@ async function fetchStooqYieldCurve() {
   return arr.length > 0 ? arr : null;
 }
 
+// z319: returns { rows, source } - source is 'treasury' | 'fred' | 'live' | 'mixed' (CURVE_SOURCES)
 async function fetchTreasuryYieldCurve() {
+  // z319: the Treasury's own table, saved by our pipeline. Up to date = done: no FRED files, no public proxies.
+  let tsy = null;
+  try { tsy = await loadTreasuryCurve(); } catch {}
+  if (tsy && curveDaysBehind(tsy[tsy.length - 1].date) <= 1) return { rows: tsy, source: 'treasury' };
+
   // SOURCE PRIORITY (revised): the backend's GitHub-stored tenor series is the
   // MOST reliable source — raw.githubusercontent.com, no CORS, no proxies — and
   // it carries the FULL tenor set (1mo…30yr incl. the 1yr/DGS1 that Stooq lacks).
@@ -32725,13 +32918,23 @@ async function fetchTreasuryYieldCurve() {
     for (const row of base) byDate[row.date] = Object.assign({}, row);
     for (const row of live) {
       if (!byDate[row.date]) byDate[row.date] = { date: row.date };
+      const to = byDate[row.date];
       for (const k of Object.keys(row)) {
-        if (k === 'date') continue;
-        if (row[k] != null && isFinite(row[k])) byDate[row.date][k] = row[k];
+        if (k === 'date' || k === '_est') continue;
+        if (row[k] != null && isFinite(row[k])) {
+          to[k] = row[k];
+          if (to._est) { to._est = to._est.filter(t => t !== k); if (!to._est.length) delete to._est; }   // z319: a quote replaces the bridge
+        }
       }
     }
     return Object.values(byDate).sort((a, b) => a.date.localeCompare(b.date));
   };
+  // z319: our Treasury file is there but late (its job is stuck): FRED fills the newer days, the Treasury's days stand
+  if (tsy) {
+    const last = tsy[tsy.length - 1].date;
+    const newer = (ghCurve || []).filter(r => r.date > last);
+    return newer.length ? { rows: tsy.concat(newer), source: 'mixed' } : { rows: tsy, source: 'treasury' };
+  }
 
   // Try the live Treasury endpoint (richest when reachable).
   let liveCurve = null;
@@ -32778,10 +32981,19 @@ async function fetchTreasuryYieldCurve() {
   if (ghCurve && ghCurve.length) {
     const merged = mergeCurves(ghCurve, liveCurve);
     console.log(`✓ Yield curve: GitHub base (${ghCurve.length}d, full tenors)${liveCurve ? ` + live overlay (${liveCurve.length}d)` : ' (no live overlay)'}`);
-    return merged;
+    return { rows: merged, source: merged[merged.length - 1].date > ghCurve[ghCurve.length - 1].date ? 'live' : 'fred' };
   }
-  if (liveCurve && liveCurve.length) return liveCurve;
+  if (liveCurve && liveCurve.length) return { rows: liveCurve, source: 'live' };
   return null;
+}
+// z319: what the Bonds tab's 12-hour browser copy keeps - the last ~3 months and the day a year back (localStorage is small)
+function curveForCache(rows) {
+  const last = rows[rows.length - 1].date, d = new Date(`${last}T12:00:00Z`);
+  const back = n => { const x = new Date(d.getTime()); x.setUTCDate(x.getUTCDate() - n); return x.toISOString().slice(0, 10); };
+  const from = back(100), year = back(365);
+  let y = null;
+  for (const r of rows) if (r.date <= year) y = r;
+  return (y ? [y] : []).concat(rows.filter(r => r.date >= from && r !== y));
 }
 
 async function fetchTreasuryAvgRates() {
@@ -32892,7 +33104,7 @@ function renderYieldCurveSvg(yieldCurveData) {
     return best;
   };
   const month1 = findByDaysAgo(30);
-  const year1  = yieldCurveData[0]; // ~90 days back is the oldest we fetched
+  const year1  = findByDaysAgo(365) || yieldCurveData[0]; // z319: a real year back when the data reach it (was: the oldest row fetched)
 
   // X axis: log scale on months for readability
   const minM = 1, maxM = 360;
@@ -32977,7 +33189,7 @@ function renderYieldCurveSvg(yieldCurveData) {
   }
   if (year1) {
     s += `<line x1="${lx}" y1="${ly + 28}" x2="${lx + 22}" y2="${ly + 28}" stroke="#a85a3a" stroke-width="1.5" stroke-dasharray="6 4"/>`;
-    s += `<text class="yc-label" x="${lx + 28}" y="${ly + 32}" fill="#a85a3a">${year1.date.slice(0, 10)} (oldest)</text>`;
+    s += `<text class="yc-label" x="${lx + 28}" y="${ly + 32}" fill="#a85a3a">${year1.date.slice(0, 10)} (${findByDaysAgo(365) ? '1y ago' : 'oldest'})</text>`;
   }
 
   // ── HOVER LAYER ──
@@ -33160,7 +33372,7 @@ function renderYieldCurveTable(yieldCurveData) {
     return `
       <tr>
         <td>${label}</td>
-        <td>${t != null ? t.toFixed(2) + '%' : '—'}</td>
+        <td${(today._est || []).includes(key) ? ' title="Halfway between 1MO and 3MO: FRED has no 2-month series, and the Treasury\'s own table could not be read"' : ''}>${t != null ? ((today._est || []).includes(key) ? '≈ ' : '') + t.toFixed(2) + '%' : '—'}</td>
         <td class="${cls(dDay)}">${fmtBp(dDay)}</td>
         <td class="${cls(dWeek)}">${fmtBp(dWeek)}</td>
         <td class="${cls(dMonth)}">${fmtBp(dMonth)}</td>
@@ -33754,7 +33966,7 @@ async function loadBondsTab(forceRefresh = false) {
       if (cached.yieldCurve) {
         renderYieldCurveSvg(cached.yieldCurve);
         renderYieldCurveTable(cached.yieldCurve);
-        if (ycStatus) ycStatus.textContent = `As of ${cached.yieldCurve[cached.yieldCurve.length - 1].date} · cached`;
+        setCurveStatus(ycStatus, cached.yieldCurve, cached.curveSource || 'fred', true);   // z319
       }
       if (cached.avgRates) {
         renderAvgRates(cached.avgRates);
@@ -33774,19 +33986,18 @@ async function loadBondsTab(forceRefresh = false) {
   await renderBondEtfTable();
 
   // Fetch fresh data in parallel
-  if (ycStatus) ycStatus.textContent = 'Fetching live yield curve…';
-  const [yieldCurve, avgRates, publicDebt] = await Promise.all([
+  if (ycStatus) ycStatus.textContent = 'Loading the yield curve…';
+  const [curve, avgRates, publicDebt] = await Promise.all([
     fetchTreasuryYieldCurve(),
     fetchTreasuryAvgRates(),
     fetchPublicDebt(),
   ]);
 
+  const yieldCurve = curve && curve.rows;
   if (yieldCurve) {
     renderYieldCurveSvg(yieldCurve);
     renderYieldCurveTable(yieldCurve);
-    const tenorsFound = Object.keys(yieldCurve[0]).filter(k => k !== 'date').length;
-    const sourceLabel = tenorsFound >= 12 ? 'Treasury' : tenorsFound >= 8 ? 'FRED' : 'Stooq';
-    if (ycStatus) ycStatus.textContent = `As of ${yieldCurve[yieldCurve.length - 1].date} · ${sourceLabel} · ${tenorsFound} tenors`;
+    setCurveStatus(ycStatus, yieldCurve, curve.source);   // z319: was 'Treasury' for any 12 tenors, FRED's included
   } else {
     if (ycStatus) ycStatus.innerHTML = '<span style="color:var(--neg)">All sources unreachable · check console (F12) for details</span>';
   }
@@ -33804,7 +34015,7 @@ async function loadBondsTab(forceRefresh = false) {
   // the bonds endpoints are down.
   renderCpiChart().catch(e => console.warn('[bonds] CPI render failed:', e));
 
-  saveBondsCache({ yieldCurve, avgRates, publicDebt });
+  saveBondsCache({ yieldCurve: yieldCurve ? curveForCache(yieldCurve) : null, curveSource: curve && curve.source, avgRates, publicDebt });
   state.bonds.loaded = true;
 }
 
