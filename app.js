@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z311';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z312';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -8602,7 +8602,17 @@ try {
 // when the browser already had data sources, and those are added only by loadStockBook() itself - so a first-time
 // visitor (and every look-only audit run) never loaded the books: the tape had % moves and no prices, DES key stats,
 // the chain strips and the bond ETFs read '—'. loadStockBook seeds the five books' public files, so it runs for all.
-loadStockBook(false).catch(() => {});
+// z312 (Claude Duet, 12-26 - the signed-out check still saw '0 tickers loaded' on a first visit): this line runs while
+// app.js is still being read, and loadStockBook's first step, ensureDefaultDataSources(), reads DEFAULT_DATA_REPOS - a
+// const declared ~4,000 lines further down, so not yet initialized ('Cannot access before initialization'). The seed's
+// own try/catch swallowed it, no book URL was stored, getSheetData() returned null and the Stock Book said 0 tickers.
+// A browser that already had the URLs (Collin's, any repeat visitor) never noticed. Now it waits for the whole script.
+function _z312LoadBooksAtStart() { loadStockBook(false).catch(() => {}); }
+if (typeof document !== 'undefined' && document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', _z312LoadBooksAtStart, { once: true });
+} else {
+  setTimeout(_z312LoadBooksAtStart, 0);
+}
 
 // Prime news from cache (if present) so the breaking-news banner can show
 // immediately on page load without waiting for the user to click the News tab.
@@ -20629,6 +20639,83 @@ function _tapePriceOf(ticker, row) {
   } catch (e) {}
   return null;
 }
+// z312 (SR-76, Claude Duet): the tape's price, % and date under one rule. z311 dated only the backend tape's own close,
+// used when nothing else had a price - so once the books loaded (at once on a reload, from the 5-minute sheet cache) the
+// same Dec 24 closes showed with no date, and MSFT, GOOGL, indices and currencies lost their % (a book row keeps the day's
+// change only in rawRow.changepct / closeyest, which _tapeChangePct never read). On a closed market (weekend, holiday,
+// overnight - marketSession neither open nor extended) every price is a close: take the newer of the book row's price
+// (its own 'date') and the backend tape's last point, show its date, and the % of that same day. In a session the old
+// path stands (z309 + z311). Visitor or owner alike: both load the same books.
+function _tapeClosedNow(nowMs) {
+  try {
+    const ms = typeof marketSession === 'function' ? marketSession(nowMs != null ? new Date(nowMs) : new Date()) : null;
+    return !!ms && !ms.isOpen && !ms.isExtended;
+  } catch (e) { return false; }
+}
+function _tapeRowDate(row, nowMs) {   // the book's trading date for its price, YYYY-MM-DD, or null
+  const ok = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
+  const raw = row && row.rawRow || {};
+  let d = ok(row && row.priceDate) ? row.priceDate : ok(raw.date) ? raw.date : null;
+  if (!d && row && row._tapeAsOf) {
+    const t = new Date(row._tapeAsOf).getTime();
+    if (isFinite(t)) d = new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  }
+  if (!d) return null;
+  const now = nowMs != null ? nowMs : Date.now();
+  const age = (now - Date.parse(d + 'T12:00:00Z')) / 86400000;
+  return age > -1 && age <= 10 ? d : null;   // a sheet's 'date' that isn't a recent trading day isn't the price's
+}
+function _tapeRowDayPct(row) {         // the book's own move for that day, as a fraction
+  if (!row) return null;
+  const raw = row.rawRow || {};
+  const num = v => (v == null || v === '') ? NaN : +v;
+  for (const v of [row.changesPercentage, raw.changepct, raw.changesPercentage]) { const n = num(v); if (isFinite(n)) return n / 100; }
+  const px = num(row.price), y = num(row.priorClose != null ? row.priorClose : raw.closeyest);
+  return isFinite(px) && isFinite(y) && y > 0 ? (px - y) / y : null;
+}
+// the last close date when nothing says it: on a trading day before the open, the trading day before; else the last one
+function _tapeFallbackCloseDate(nowMs) {
+  const now = nowMs != null ? new Date(nowMs) : new Date();
+  try {
+    const ms = marketSession(now);
+    if (ms.tradingDay && ms.etMinutes < ms.closeMin) return lastTradingDate(new Date(Date.parse(ms.date + 'T12:00:00Z') - 86400000));
+    return lastTradingDate(now);
+  } catch (e) { return null; }
+}
+function _tapeQuote(ticker, row, nowMs) {
+  let price = _tapePriceOf(ticker, row);   // z309: the book's price, else the backend tape's current one
+  let pct = _tapeChangePct(ticker);
+  let closeLabel = null;
+  if (!_tapeClosedNow(nowMs)) {
+    // z311: in a session, nothing current at all - show the last close, dated
+    if (price == null) {
+      try {
+        const lc = typeof vTapeLastClose === 'function' ? vTapeLastClose(ticker, nowMs) : null;
+        if (lc) { price = lc.price; closeLabel = lc.label; pct = lc.changePct != null && isFinite(lc.changePct) ? lc.changePct / 100 : null; }
+      } catch (e) {}
+    }
+    return { price, pct, closeLabel };
+  }
+  // Closed: a close from the book row and / or the backend tape; the newer wins (a tie keeps the book's)
+  const rp = (row && row.price != null && isFinite(row.price) && row.price > 0) ? +row.price : null;
+  const rd = rp != null ? _tapeRowDate(row, nowMs) : null;
+  let tc = null;
+  try { tc = typeof vTapeCloseOf === 'function' ? vTapeCloseOf(ticker, nowMs) : null; } catch (e) {}
+  if (tc && (rp == null || (rd && tc.date > rd) || (!rd))) {
+    price = tc.price;
+    pct = tc.changePct != null && isFinite(tc.changePct) ? tc.changePct / 100 : pct;
+    closeLabel = tc.label;
+  } else if (rp != null) {
+    price = rp;
+    const dp = _tapeRowDayPct(row);
+    if (dp != null) pct = dp;
+    const d = rd || _tapeFallbackCloseDate(nowMs);
+    closeLabel = d ? _closeLabelFor(d) : null;
+  }
+  if (price == null) closeLabel = null;
+  return { price, pct, closeLabel };
+}
+
 function _tapeRow(ticker) {
   const sb = state.stockbook?.rows || [];
   const row = sb.find(r => r.ticker === ticker);
@@ -20748,16 +20835,7 @@ function buildTickerTapeContent() {
     if (!ticker || seen.has(ticker)) return;
     seen.add(ticker);
     const row = _tapeRow(ticker);
-    let pct = _tapeChangePct(ticker);
-    let price = _tapePriceOf(ticker, row);   // z309 (SR-76): the % came from the backend tape, the price only from the book
-    let closeLabel = null;
-    // z311 (SR-76): nothing current - on a weekend or holiday before the books load - shows the last close, dated
-    if (price == null) {
-      try {
-        const lc = typeof vTapeLastClose === 'function' ? vTapeLastClose(ticker) : null;
-        if (lc) { price = lc.price; closeLabel = lc.label; pct = lc.changePct != null && isFinite(lc.changePct) ? lc.changePct / 100 : null; }
-      } catch (e) {}
-    }
+    const { price, pct, closeLabel } = _tapeQuote(ticker, row);   // z312 (SR-76): one rule for the price, its % and its date
     out.push({
       ticker,
       name: row.name || displayNameForRow(row),
@@ -20803,10 +20881,12 @@ function buildTickerTapeContent() {
   // 1. Group: TOP MOVERS — compute from stockbook session %
   const sb = state.stockbook?.rows || [];
   const withMoves = sb
-    .map(r => ({ ...r, _pct: _tapeChangePct(r.ticker) }))
+    .map(r => ({ ...r, _pct: _tapeQuote(r.ticker, r).pct }))   // z312: the same % the item then shows
     .filter(r => r._pct != null && Math.abs(r._pct) > 0.005 && r.marketCap > 1e9);
-  const topGainers = [...withMoves].sort((a, b) => b._pct - a._pct).slice(0, 5);
-  const topLosers  = [...withMoves].sort((a, b) => a._pct - b._pct).slice(0, 5);
+  // z312 (SR-NEW from the 12-26 site check): gainers rose and losers fell - before, the five lowest went in as
+  // 'TOP LOSERS' even when they rose (KO +0.51 %, XLY +0.52 % on Dec 24, an up day with few known losers)
+  const topGainers = withMoves.filter(r => r._pct > 0).sort((a, b) => b._pct - a._pct).slice(0, 5);
+  const topLosers  = withMoves.filter(r => r._pct < 0).sort((a, b) => a._pct - b._pct).slice(0, 5);
   topGainers.forEach((r, i) => addItem(r.ticker, { groupLabel: i === 0 ? 'TOP GAINERS' : null, tag: 'gainer' }));
   topLosers.forEach((r, i)  => addItem(r.ticker, { groupLabel: i === 0 ? 'TOP LOSERS' : null, tag: 'loser' }));
 
@@ -48957,7 +49037,14 @@ if (typeof window !== 'undefined') window.vTapePrice = vTapePrice;
 // close with its own trading date, for a label beside it, so it can never read as live. Up to 7 days old (a long
 // weekend plus a holiday); an unconverted foreign quote is withheld as in vTapePrice. Nothing else should call it.
 const V_TAPE_LAST_CLOSE_MAX_MIN = 7 * 24 * 60;
-function vTapeLastClose(ticker, nowMs) {
+// z312: 'Dec 24 close' for a YYYY-MM-DD trading date
+function _closeLabelFor(date) {
+  const [y, m, d] = String(date).split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) + ' close';
+}
+// z312: the backend tape's last point for a ticker with its trading date, any age up to 7 days (vTapeLastClose adds
+// the 24 h floor; on a closed evening the tape is hours old and is still the day's close).
+function vTapeCloseOf(ticker, nowMs) {
   const t = String(ticker || '').toUpperCase();
   const e = VTAPE.byTicker[t];
   if (!e || e.price == null || !isFinite(e.price) || e.price <= 0) return null;
@@ -48965,14 +49052,18 @@ function vTapeLastClose(ticker, nowMs) {
   const at = e.asOf ? new Date(e.asOf).getTime() : NaN;
   if (!isFinite(at)) return null;
   const age = ((nowMs != null ? nowMs : Date.now()) - at) / 60000;
-  if (age <= V_TAPE_STALE_MAX_MIN || age > V_TAPE_LAST_CLOSE_MAX_MIN) return null;   // fresh: vTapePrice has it; too old: nothing
+  if (age > V_TAPE_LAST_CLOSE_MAX_MIN) return null;
   // The trading date: the doc's own 'date' if it has one, else the asOf time's day in New York (00:59Z = the evening before)
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(e.date || '')) ? String(e.date)
              : new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-  const [y, m, d] = date.split('-').map(Number);
-  const label = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) + ' close';
   const chgPct = (e.prevClose && e.prevClose > 0) ? ((e.price - e.prevClose) / e.prevClose) * 100 : null;
-  return { price: e.price, changePct: chgPct, date, label, asOf: e.asOf, ageMin: age };
+  return { price: e.price, changePct: chgPct, date, label: _closeLabelFor(date), asOf: e.asOf, ageMin: age };
+}
+if (typeof window !== 'undefined') window.vTapeCloseOf = vTapeCloseOf;
+function vTapeLastClose(ticker, nowMs) {
+  const c = vTapeCloseOf(ticker, nowMs);
+  if (!c || c.ageMin <= V_TAPE_STALE_MAX_MIN) return null;   // fresh: vTapePrice has it
+  return c;
 }
 if (typeof window !== 'undefined') window.vTapeLastClose = vTapeLastClose;
 
