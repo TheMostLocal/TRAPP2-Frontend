@@ -572,10 +572,10 @@ test('Z249 equity stakes both ways - Amazon owns Anthropic, Anthropic is owned b
 test('Z244 only the owner\'s device writes analytics_kv - a visitor\'s app (public anon key) pushed a restored, shorter NVDA thesis', async () => {
   const sent = [];
   const G = {};
-  const mk = (owner, merging) => load(['_analyticsOwnerDevice', 'analyticsSupabasePushKV'], {
+  const mk = (owner, merging) => load(['_analyticsOwnerDevice', 'analyticsSupabasePushKV'], {   // z318: the owner's device = signed in
     pre: `let _analyticsLastPushError = null; const _xtSync = { mergeDepth: ${merging ? 1 : 0} }; G.err = () => _analyticsLastPushError;`,
     globals: {
-      G, analyticsSupabaseConfigured: () => true, hasGitHubToken: () => owner, portAuthSignedIn: () => false, portAuthEnsureFresh: async () => {},
+      G, analyticsSupabaseConfigured: () => true, hasGitHubToken: () => owner, portAuthSignedIn: () => owner, portAuthEnsureFresh: async () => owner,
       loadTheses: () => [{ id: 't1792449969190', ticker: 'NVDA', probTimeline: [1, 2] }], loadCalls: () => [], callsBySource: () => [], scoreCall: c => c,
       getAnalyticsSupabaseUrl: () => 'https://gixs.supabase.co', _analyticsWriteHeaders: h => h || {},
       fetch: async (url, init) => { sent.push([url, JSON.parse(init.body)]); return { ok: true, text: async () => '' }; },
@@ -603,6 +603,48 @@ test('Z244 only the owner\'s device writes analytics_kv - a visitor\'s app (publ
   assert.strictEqual(hdr(null, 'https://gixs.supabase.co').Authorization, 'Bearer anon-key');
   assert.strictEqual(hdr(null, '').apikey, 'anon-key');
   assert.ok(/not-owner/.test(src('pages/probability.js')), 'the Calls sync button says why nothing was sent');
+});
+
+// ------------------------------------------------------------------------------------------------ z318 ---
+test('Z318 theses and calls go to the database only from the signed-in owner, and the buttons say why when nothing was sent', async () => {
+  // token: this device holds the GitHub token; session: 'live' | 'ended' (refresh refused) | 'offline' (no answer) | null; http: the database's answer
+  const run = async ({ token = false, session = null, http = 201 }) => {
+    let sess = session; const sent = [];
+    const f = load(['_analyticsOwnerDevice', 'analyticsPushWhy', 'analyticsSupabasePushKV'], {
+      pre: 'let _analyticsLastPushError = "http-500"; const _xtSync = { mergeDepth: 0 }; box.err = () => _analyticsLastPushError;',
+      globals: {
+        box: run, analyticsSupabaseConfigured: () => true, hasGitHubToken: () => token, portAuthSignedIn: () => !!sess,
+        portAuthEnsureFresh: async () => { if (sess === 'ended') sess = null; return sess === 'live'; },
+        loadTheses: () => [{ id: 't1', ticker: 'AAA' }], loadCalls: () => [{ id: 'c1', ticker: 'AAA' }], callsBySource: () => [], scoreCall: c => c,
+        getAnalyticsSupabaseUrl: () => 'https://x.supabase.co', _analyticsWriteHeaders: h => h || {},
+        fetch: async (url, init) => { sent.push(JSON.parse(init.body).map(r => r.key)); return { ok: http < 300, status: http, text: async () => '' }; },
+      },
+    });
+    const n = await f.analyticsSupabasePushKV();
+    return { n, sent, err: run.err(), why: f.analyticsPushWhy(run.err()) };
+  };
+  let r = await run({ session: 'live' });
+  assert.strictEqual(r.n, 6);                                                 // 1 thesis, 1 call, 4 leaderboards
+  assert.deepStrictEqual(r.sent[0].slice(0, 2), ['probability:AAA', 'call:c1']);
+  assert.strictEqual(r.err, null);                                            // an older failure doesn't stick
+  assert.strictEqual(r.why, '');
+  // the GitHub token alone no longer writes the database (it would go out with the public anon key, which is refused)
+  for (const c of [{ token: true }, { token: true, session: 'ended' }, { session: 'ended' }]) {
+    r = await run(c);
+    assert.deepStrictEqual([r.n, r.sent.length, r.err], [0, 0, 'signed-out'], JSON.stringify(c));
+    assert.ok(/sign in under Data Sources/.test(r.why) && /still saved on this device/.test(r.why), r.why);
+  }
+  r = await run({});
+  assert.deepStrictEqual([r.n, r.sent.length, r.err], [0, 0, 'not-owner']);   // a visitor
+  r = await run({ session: 'offline' });
+  assert.deepStrictEqual([r.n, r.sent.length, r.err], [0, 0, 'network']);
+  assert.ok(/no answer from Supabase/.test(r.why));
+  r = await run({ session: 'live', http: 403 });                              // signed in to an account that isn't the owner's
+  assert.deepStrictEqual([r.n, r.err], [0, 'forbidden']);
+  assert.ok(/only from the owner's sign-in/.test(r.why));
+  // nothing in the site still tells anyone to open the table to the public key
+  for (const file of ['app.js', 'index.html', 'pages/probability.js']) assert.ok(!/run analytics_anon_write\.sql/.test(src(file)), file);
+  assert.ok(/analyticsPushWhy/.test(src('pages/probability.js')));
 });
 
 // ------------------------------------------------------------------------------------------------ z243 ---

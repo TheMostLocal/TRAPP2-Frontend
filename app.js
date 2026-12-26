@@ -18866,7 +18866,7 @@ function saveTheses(arr) {
   localStorage.setItem(PROB_STORAGE, JSON.stringify(arr));
   // Mirror probability theses to the analytics_kv table immediately (if analytics
   // Supabase is configured), so adding a thesis lands in Supabase without a
-  // manual sync. Fire-and-forget; needs anon-write policies (analytics_anon_write.sql).
+  // manual sync. Fire-and-forget; only the signed-in owner's session may write them (z318).
   try {
     if (typeof analyticsSupabaseConfigured === 'function' && analyticsSupabaseConfigured() && typeof analyticsSupabasePushKV === 'function') {
       analyticsSupabasePushKV().catch(() => {});
@@ -19280,8 +19280,9 @@ document.getElementById('prob-sync-supabase-btn')?.addEventListener('click', asy
   if (btn) { btn.textContent = 'Syncing…'; btn.disabled = true; }
   try {
     const n = await analyticsSupabasePushKV();
-    if (typeof flashStatus === 'function') flashStatus(`Pushed ${n} probability row(s) to Supabase analytics_kv`, n ? 'success' : '');
-  } catch { if (typeof flashStatus === 'function') flashStatus('Supabase push failed — run analytics_anon_write.sql + set Analytics config', 'error'); }
+    const why = n ? '' : analyticsPushWhy();                                        // z318: say why nothing was sent
+    if (typeof flashStatus === 'function') flashStatus(why || `Pushed ${n} probability row(s) to Supabase analytics_kv`, why ? 'error' : n ? 'success' : '');
+  } catch { if (typeof flashStatus === 'function') flashStatus('Supabase push failed — check the Analytics config under Data Sources', 'error'); }
   finally { if (btn) { btn.textContent = orig; btn.disabled = false; } }
 });
 
@@ -39443,7 +39444,7 @@ function _injectSupabaseShareControls() {
       sync.id = 'analytics-supabase-sync-btn';
       sync.className = 'btn btn-ghost';
       sync.textContent = 'Sync Analytics Now ↗';
-      sync.title = 'Push the research grades + regime the app holds to the analytics Supabase (run analytics_anon_write.sql once first so the anon key can write).';
+      sync.title = 'Send your theses and calls to the analytics Supabase (needs your sign-in under Data Sources → Portfolio).';
       anSave.parentElement && anSave.parentElement.insertBefore(sync, anSave.nextSibling);
       sync.addEventListener('click', async () => {
         sync.textContent = 'Syncing…'; sync.disabled = true;
@@ -39662,7 +39663,17 @@ function _analyticsWriteHeaders(extra) {
   return { 'apikey': anon, 'Authorization': `Bearer ${bearer}`, 'Content-Type': 'application/json', ...(extra || {}) };
 }
 if (typeof window !== 'undefined') window.analyticsPushStatus = () => _analyticsLastPushError;   // z244: 'not-owner' / 'forbidden' / …
-let _analyticsLastPushError = null;   // 'forbidden' | 'http-NNN' | 'network' | 'no-regime' | null
+let _analyticsLastPushError = null;   // 'not-owner' | 'signed-out' | 'forbidden' | 'http-NNN' | 'network' | 'no-regime' | null
+// z318 (Claude Duet, 12-26 - Collin's 'Do all five', number 5): the database takes his theses and calls only from his own
+// signed-in session (TRAPP2-ANALYTICS supabase/theses_owner_only.sql). The last push's reason in plain words, for the buttons.
+function analyticsPushWhy(code = _analyticsLastPushError) {
+  if (!code) return '';
+  if (code === 'not-owner' || code === 'signed-out') return 'Not sent: sign in under Data Sources → Portfolio, then sync again. Your theses and calls are still saved on this device.';
+  if (code === 'forbidden') return 'Not sent: the database takes theses and calls only from the owner\'s sign-in. Sign in again under Data Sources → Portfolio.';
+  if (code === 'network') return 'Not sent: no answer from Supabase. Try again in a minute.';
+  return `Not sent: Supabase answered ${String(code).replace('http-', 'HTTP ')}.`;
+}
+if (typeof window !== 'undefined') window.analyticsPushWhy = analyticsPushWhy;
 
 // Push the research grades the app currently holds → research_grades table.
 async function analyticsSupabasePushGrades() {
@@ -39754,8 +39765,8 @@ async function analyticsSupabasePushAll() {
   const grades = 0, regime = 0;
   const kv = await analyticsSupabasePushKV();
   if (typeof flashStatus === 'function') {
-    if (_analyticsLastPushError === 'forbidden') {
-      flashStatus('Analytics push blocked (401/403) — the anon key may write only probability:, call: and calls: rows in analytics_kv (z223).', 'error');
+    if (kv === 0 && _analyticsLastPushError) {
+      flashStatus(analyticsPushWhy(), 'error');                                       // z318
     } else if (kv === 0) {
       flashStatus('Nothing to push yet — no theses or calls saved.', 'warn');
     } else {
@@ -39782,10 +39793,17 @@ function _analyticsOwnerDevice() {
 }
 async function analyticsSupabasePushKV() {
   if (!analyticsSupabaseConfigured()) return 0;
+  _analyticsLastPushError = null;
   if (!_analyticsOwnerDevice()) { _analyticsLastPushError = 'not-owner'; return 0; }
   if (typeof _xtSync !== 'undefined' && _xtSync && _xtSync.mergeDepth > 0) return 0;   // merging a copy is not an edit
   // z244: signed in as the owner, and the analytics tables live in the PORT project (one project) -> write as the owner
-  try { if (typeof portAuthSignedIn === 'function' && portAuthSignedIn() && typeof portAuthEnsureFresh === 'function') await portAuthEnsureFresh(); } catch {}
+  // z318: his session is now the only way in (the database refuses the public anon key), so a device that holds only the
+  // GitHub token sends nothing here - its theses and calls still travel in XTRAPP, as before.
+  const signedIn = () => { try { return typeof portAuthSignedIn === 'function' && !!portAuthSignedIn(); } catch { return false; } };
+  if (!signedIn()) { _analyticsLastPushError = 'signed-out'; return 0; }
+  let fresh = true;
+  try { if (typeof portAuthEnsureFresh === 'function') fresh = await portAuthEnsureFresh(); } catch { fresh = false; }
+  if (!fresh) { _analyticsLastPushError = signedIn() ? 'network' : 'signed-out'; return 0; }   // the sign-in ended, or no answer
   const now = new Date().toISOString();
   const rows = [];
   try {
