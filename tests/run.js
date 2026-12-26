@@ -2279,7 +2279,101 @@ test('Z305 analyst calls keep horizon, desk, range and the symbol as written; be
   const spx = fb.db.analyst_calls.find(r => r.ticker === '^GSPC');
   assert.deepStrictEqual([spx.horizon, spx.desk, spx.target, spx.target_low, spx.target_high, spx.ticker_as_written],
     ['2027-12-31', 'BofA Global Research', 7500, 7400, 7600, 'SPY']);
-  assert.strictEqual(B.version, 'z305');
+  assert.ok(/^z3\d\d$/.test(B.version) && B.version >= 'z305', B.version);   // z307: z305 or a later build
+});
+// Claude Duet (main channel), 12-26 - z307 range calls (TRAPP2-FIRM STATUS §1r entry 97). Collin 12-26 1024 ET: "It should still
+// be considered a call, they're saying price of gold will stay within these two prices". Fixture: the text of his screenshot
+// (unusual_whales on X, 12-26 10:01 - a third-party post).
+const UBS_METALS = () => fs.readFileSync(path.join(ROOT, 'tests/fixtures/analyst_range_ubs_metals.txt'), 'utf8');
+// the live analyst_calls checks (read 12-26 from Supabase PORT + ANALYTICS), so a row the app sends is one the table takes
+function liveCallRowOk(r) {
+  const acts = ['upgrade', 'downgrade', 'initiate', 'raise', 'cut', 'reiterate', 'affirm', 'maintain'];
+  return (r.action == null || acts.includes(r.action)) && ['bullish', 'bearish', 'neutral'].includes(r.direction)
+    && /^\^?[A-Z0-9][A-Z0-9.=-]{0,14}$/.test(r.ticker) && (r.target == null || r.target > 0)
+    && (r.target_low == null || r.target_low > 0) && (r.target_high == null || r.target_high > 0)
+    && (r.target_low == null || r.target_high == null || r.target_low <= r.target_high) && r.id.length >= 3 && r.id.length <= 200;
+}
+test('Z307 range calls - UBS gold $3,500-$6,000 and silver $50-$120 in 2027 are two range calls; a target written as a range stays a target', () => {
+  const A = analystSandbox();
+  const r = plain(A.parse(UBS_METALS(), { postedAt: '2026-12-26' }));
+  assert.deepStrictEqual(r.warnings, []);
+  assert.deepStrictEqual(r.calls.map(c => [c.kind, c.firm, c.ticker, c.targetLow, c.targetHigh, c.target, c.action, c.direction, c.periodStart, c.horizon]), [
+    ['range', 'UBS', 'GC=F', 3500, 6000, null, null, 'neutral', '2027-01-01', '2027-12-31'],
+    ['range', 'UBS', 'SI=F', 50, 120, null, null, 'neutral', '2027-01-01', '2027-12-31'],   // "Its range for silver": UBS, 2027 from the line before
+  ]);
+  assert.strictEqual(r.calls[1].firmFrom, 'the line before');
+  const app = r.calls.map(c => plain(A.toAppCall(c, { postedAt: '2026-12-26' })));
+  assert.deepStrictEqual(app.map(a => a.id), ['GC=F-2026-12-26-ubs-range-3500-6000', 'SI=F-2026-12-26-ubs-range-50-120']);
+  assert.ok(app[0].kind === 'range' && app[0].rangeRule === 'close' && app[0].note.includes('stays $3,500-$6,000') && app[0].note.includes('2027-01-01 to 2027-12-31'));
+  // the wording decides: z297's list line is still one target on its midpoint; a price target range stays a target
+  const wf = plain(A.parse('Wells Fargo Investment Institute 8,200-8,400', { postedAt: '2026-12-24', ticker: 'SPY' })).calls[0];
+  assert.deepStrictEqual([wf.kind, wf.target, wf.targetLow, wf.targetHigh], [undefined, 8300, 8200, 8400]);
+  assert.ok(plain(A.parse('Goldman sets $NVDA price target range of $200-$220', { postedAt: '2026-12-26' })).calls.every(c => c.kind !== 'range'));
+  assert.strictEqual(A.rangeCallIn('sees $NVDA between 2026 and 2027'), null);           // two years, not a band
+  // an index band by a month: from the post date; S&P 500 levels on ^GSPC
+  const jp = plain(A.parse('JPMorgan sees the S&P 500 trading between 6,800 and 8,000 by June 2027', { postedAt: '2026-12-26' })).calls[0];
+  assert.deepStrictEqual([jp.kind, jp.ticker, jp.periodStart, jp.horizon], ['range', '^GSPC', '2026-12-26', '2027-06-30']);
+  // no period in the text: a year from the post date, and a warning says so
+  const br = plain(A.parse('Citi sees Brent in a $60-$80 range', { postedAt: '2026-12-26' }));
+  assert.deepStrictEqual([br.calls[0].ticker, br.calls[0].periodStart, br.calls[0].horizon], ['BZ=F', '2026-12-26', '2027-12-26']);
+  assert.ok(/no period in the text/.test(br.warnings.join(' ')));
+  // a range call is only the same call as a range call with the same band
+  assert.ok(A.sameCall(r.calls[0], Object.assign({}, r.calls[0], { date: '2026-12-29' })));
+  assert.ok(!A.sameCall(r.calls[0], Object.assign({}, r.calls[0], { targetHigh: 6500 })));
+  assert.ok(!A.sameCall(r.calls[0], { firmId: 'ubs', ticker: 'GC=F', target: null, date: '2026-12-26' }));
+  assert.strictEqual(A.version, 'z307');
+});
+test('Z307 range call scoring - lost on the first close outside the band, won when the period ends inside; edges count as inside', () => {
+  const { rangeCallOutcome } = load(['rangeCallOutcome']);
+  const call = { kind: 'range', targetLow: 3500, targetHigh: 6000, periodStart: '2027-01-01', horizon: '2027-12-31', date: '2026-12-26' };
+  const s = [['2026-12-24', 7000], ['2027-01-04', 4400], ['2027-03-01', 6000], ['2027-06-01', 5900]];   // Dec 24 is before the period
+  let o = rangeCallOutcome(call, s, '2026-12-28');
+  assert.deepStrictEqual([o.status, o.win], ['not started', null]);
+  o = rangeCallOutcome(call, s, '2027-07-01');
+  assert.deepStrictEqual([o.status, o.win, o.sessions, o.lastClose], ['inside so far', null, 3, 5900]);   // $6,000 on the edge is inside
+  o = rangeCallOutcome(call, s.concat([{ date: '2027-07-02', close: 6000.5 }]), '2027-07-10');
+  assert.deepStrictEqual([o.status, o.win, o.brokeOn, o.brokeAt, o.side], ['broken', false, '2027-07-02', 6000.5, 'above']);
+  // today's ticks are not a close yet
+  assert.strictEqual(rangeCallOutcome(call, s.concat([['2027-07-02', 3400]]), '2027-07-02').status, 'inside so far');
+  // over: held with a close near the end; with the last close months before the end, not settled
+  assert.deepStrictEqual([rangeCallOutcome(call, s.concat([['2027-12-31', 4100]]), '2028-01-03').status, rangeCallOutcome(call, s.concat([['2027-12-31', 4100]]), '2028-01-03').win], ['held', true]);
+  assert.strictEqual(rangeCallOutcome(call, s, '2028-01-03').status, 'no prices to the end');
+  // closes after the period's end are not counted
+  assert.strictEqual(rangeCallOutcome(call, s.concat([['2027-12-31', 4100], ['2028-01-02', 9000]]), '2028-01-05').win, true);
+  // rule 'end': only the close at the period's end counts
+  const end = Object.assign({}, call, { rangeRule: 'end' });
+  const wild = s.concat([['2027-07-02', 7000], ['2027-12-31', 5000]]);
+  assert.deepStrictEqual([rangeCallOutcome(end, wild, '2027-08-01').status, rangeCallOutcome(end, wild, '2028-01-03').win], ['outside now', true]);
+  assert.strictEqual(rangeCallOutcome(call, wild, '2028-01-03').win, false);
+});
+test('Z307 a settled range call counts as a win or a loss on the scorecard, with no return; the average uses returns only', () => {
+  const hist = { 'GC=F': [['2025-01-02', 2650], ['2025-06-02', 3300], ['2025-12-31', 4300]], 'SI=F': [['2025-01-02', 29], ['2025-12-31', 71]], MU: [['2025-01-02', 100], ['2025-12-31', 110]] };
+  const L = load(['_callPriceAt', 'rangeCallOutcome', 'scoreCall', 'callsScorecard'], { globals: { getHistoryForTicker: t => (hist[t] || []).map(([date, close]) => ({ date, close })), getStockbookRow: () => null } });
+  const calls = [
+    { id: 'g', kind: 'range', ticker: 'GC=F', targetLow: 2500, targetHigh: 4500, periodStart: '2025-01-01', horizon: '2025-12-31', date: '2024-12-20', direction: 'neutral' },   // held
+    { id: 's', kind: 'range', ticker: 'SI=F', targetLow: 25, targetHigh: 40, periodStart: '2025-01-01', horizon: '2025-12-31', date: '2024-12-20', direction: 'neutral' },      // broke above $40
+    { id: 'm', ticker: 'MU', direction: 'bullish', date: '2025-01-02' },
+  ];
+  const g = L.scoreCall(calls[0]), sv = L.scoreCall(calls[1]);
+  assert.deepStrictEqual([g.win, g.retPct, g.range.status], [true, null, 'held']);
+  assert.deepStrictEqual([sv.win, sv.range.status, sv.range.brokeOn, sv.range.side], [false, 'broken', '2025-12-31', 'above']);
+  const sc = L.callsScorecard(calls, 'all');
+  assert.deepStrictEqual([sc.n, sc.wins, sc.losses, sc.winRate, sc.avgReturn, sc.pending], [3, 2, 1, 66.7, 10, 0]);
+});
+test('Z307 a range call goes to the backend as one row the live table takes: its band, no target, no action', async () => {
+  const A = analystSandbox();
+  const r = plain(A.parse(UBS_METALS(), { postedAt: '2026-12-26' }));
+  const app = r.calls.map(c => A.toAppCall(c, { postedAt: '2026-12-26' }));
+  const { db, deps } = fakeBackend();
+  const out = plain(await A.pushToBackend(app, deps));
+  assert.deepStrictEqual(out, { sent: 2, held: 0, why: null });
+  const g = db.analyst_calls.find(x => x.ticker === 'GC=F');
+  assert.deepStrictEqual([g.id, g.firm_id, g.target, g.action, g.direction, g.target_low, g.target_high, g.horizon, g.call_date],
+    ['ubs|GC=F|2026-12-26|3500-6000|range', 'ubs', null, null, 'neutral', 3500, 6000, '2027-12-31', '2026-12-26']);
+  assert.ok(db.analyst_calls.every(liveCallRowOk), JSON.stringify(db.analyst_calls.map(x => [x.id, x.action, x.ticker])));
+  // sent twice: still two rows (insert-only, the same id)
+  await A.pushToBackend(app, deps);
+  assert.strictEqual(db.analyst_calls.length, 2);
 });
 // Claude Duet (main channel), 12-25 - Collin's 1236 ET pick "Sector predictions". Contract fixture written by TRAPP2-ANALYTICS
 // z306 transitions.py on the TRAPP2 book's daily closes (eleven sector ETFs + SPY, to 2026-12-24).
