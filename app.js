@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z310';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z311';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -1430,6 +1430,36 @@ function leveragedEtfFor(underlying, direction) {
 }
 if (typeof window !== 'undefined') window.leveragedEtfFor = leveragedEtfFor;
 
+// z311 (SR-122, Claude Duet): is this row a fund at all? detectDerivativeRelationship reads plain words ('track',
+// 'short', 'bull', 'leveraged', 'N x') in a description, so before z311 it called operating companies trading vehicles:
+// CAT and DE ('track-type tractors'), Uber and Lyft ('short trips'), MetLife ('short-term disability'), KKR ('leveraged
+// buyouts') - 128 companies in the 12-25 books, shown to every visitor once z309 loaded the books for all. The words now
+// count only on a row that is a fund: the sheet's own Function says so, the symbol is a known fund, Yahoo's isEtf /
+// isFund flags say so, or - only where a row has no flags - its name is a fund's (ETF, ETN, Fund, ProShares, a '2x').
+function _rowLooksLikeFund(row, ticker) {
+  const rows = [row];
+  const book = (typeof getStockbookRow === 'function' && ticker) ? getStockbookRow(ticker) : null;
+  if (book && book !== row) rows.push(book);
+  const fn = rows.map(r => String(r?.function || '')).join(' ').toLowerCase();
+  if (/\b(etf|etn|fund|leveraged|leverage|inverse|derivative|tracker)\b/.test(fn)) return true;
+  const cls = (typeof classifyAsset === 'function' && ticker) ? classifyAsset(ticker) : 'equity';
+  if (['etf', 'mutual', 'index', 'future', 'option'].includes(cls)) return true;
+  const isTrue = v => /^(true|1|yes)$/i.test(String(v == null ? '' : v).trim());
+  const isSet  = v => /^(true|false|1|0|yes|no)$/i.test(String(v == null ? '' : v).trim()) || typeof v === 'boolean';
+  let known = false;
+  for (const r of rows) {
+    if (!r) continue;
+    for (const v of [r.isEtf, r.isetf, r.isFund, r.isfund]) {
+      if (isTrue(v)) return true;
+      if (isSet(v)) known = true;
+    }
+  }
+  if (known) return false;                          // the data says it isn't a fund: a name can't overrule that
+  const name = rows.map(r => String(r?.name || '')).join(' ');
+  return /\b(etf|etn|fund|proshares|direxion|ishares|spdr|graniteshares|defiance|tradr|t-rex|ultrapro|ultrashort)\b|(^|\s)[-+]?[1-5](\.\d+)?x\b/i.test(name);
+}
+if (typeof window !== 'undefined') window._rowLooksLikeFund = _rowLooksLikeFund;
+
 function detectDerivativeRelationship(tickerOrRow) {
   const row = (typeof tickerOrRow === 'string')
     ? (typeof getStockbookRow === 'function' ? getStockbookRow(tickerOrRow) : null)
@@ -1450,13 +1480,15 @@ function detectDerivativeRelationship(tickerOrRow) {
     relationship = multiplier < 0 ? 'inverse' : 'leveraged';
   }
 
+  if (!relationship && !_rowLooksLikeFund(row, ticker)) return null;   // z311: words in a company's description aren't a fund
+
   if (!relationship) {
     const multMatch = hay.match(/(-?\d+(?:\.\d+)?)\s*x\b/);
     if (multMatch) {
       multiplier = parseFloat(multMatch[1]);
-      if (/\binverse\b|\bshort\b|\bbear\b/.test(hay) && multiplier > 0) multiplier = -multiplier;
+      if (/\binverse\b|\bshort\b(?![- ]term)|\bbear\b/.test(hay) && multiplier > 0) multiplier = -multiplier;   // z311: 'short-term' isn't short
       relationship = multiplier < 0 ? 'inverse' : 'leveraged';
-    } else if (/\binverse\b|\b-1x\b|\bshort\b|\bbear\b/.test(hay)) {
+    } else if (/\binverse\b|\b-1x\b|\bshort\b(?![- ]term)|\bbear\b/.test(hay)) {
       relationship = 'inverse'; multiplier = -1;
     } else if (/\bleveraged\b|\bbull\b/.test(hay)) {
       relationship = 'leveraged';
@@ -1466,7 +1498,7 @@ function detectDerivativeRelationship(tickerOrRow) {
   }
 
   if (relationship && !underlying) {
-    const ticMatch = (row?.description || '').match(/\b(?:of|on|to|track(?:s|ing)?|underlying)\s+\(?([A-Z]{1,5})\)?\b/)
+    const ticMatch = (row?.description || '').match(/\b(?:of|on|to|track(?:s|ing)?|underlying)\s+\(?([A-Z]{1,5})\)?\b(?![.&'])/)   // z311: not 'U.S.' (HYG read 'Tracks U')
                   || (row?.description || '').match(/\(([A-Z]{1,5})\)/);
     if (ticMatch && ticMatch[1] !== ticker) underlying = ticMatch[1];
     if (!underlying) {
@@ -1476,7 +1508,7 @@ function detectDerivativeRelationship(tickerOrRow) {
         netflix: 'NFLX', 'advanced micro': 'AMD',
       };
       for (const [nm, tk] of Object.entries(nameToTicker)) {
-        if (hay.includes(nm) && tk !== ticker) { underlying = tk; break; }
+        if (new RegExp(`\\b${nm}\\b`).test(hay) && tk !== ticker) { underlying = tk; break; }   // z311: whole words - 'metals' isn't Meta (XLB)
       }
     }
   }
@@ -12870,22 +12902,33 @@ async function loadStockBook(forceRefresh = false) {
       const fnSaysDerivative = hasWord(fnLc, [
         'leveraged', 'derivative', 'etf', 'etn', 'inverse', 'leverage',
       ]) || hasWord(fnLc, ['macro etf', 'micro etf']);
+      // z311 (SR-122, Claude Duet): where the row carries Yahoo's own fund flags (isetf / isfund - every book row does),
+      // they decide fund or company; the name words above only guess when the flags are missing. Before z311 'Trust',
+      // 'Fund', 'Ultra' or 'Invesco' anywhere in a name made 65 companies in the 12-25 books derivatives - REITs (Vornado,
+      // Digital Realty), royalty trusts, Northern Trust, Invesco Ltd., Ultrapar - with the Stock Book's lightning mark,
+      // and left them out of the equity screens and peer sets that skip derivatives.
+      const _flagV = k => String(sheetStr(row, k) || '').trim();
+      const _etfFlag = _flagV('isetf'), _fundFlag = _flagV('isfund');
+      const _flagsKnown = /^(true|false|1|0|yes|no)$/i.test(_etfFlag) || /^(true|false|1|0|yes|no)$/i.test(_fundFlag);
+      const _flagFund = /^(true|1|yes)$/i.test(_etfFlag) || /^(true|1|yes)$/i.test(_fundFlag);
+      const nameSaysLeverage = _flagsKnown ? (_flagFund && nameIndicatesLeverage) : nameIndicatesLeverage;
+      const nameSaysFund     = _flagsKnown ? _flagFund : nameIndicatesETF;
       const isDerivative =
         fnSaysDerivative ||
-        nameIndicatesLeverage || nameIndicatesETF ||
+        nameSaysLeverage || nameSaysFund ||
         ['etf', 'index', 'option', 'future'].includes(coarseClass);
 
       // Specific instrument category (used for grouping)
       let instrumentType = 'equity';
-      if (fnLc.includes('leverag') || fnLc.includes('bull') || fnLc.includes('bear') || nameIndicatesLeverage) {
+      if (fnLc.includes('leverag') || fnLc.includes('bull') || fnLc.includes('bear') || nameSaysLeverage) {
         instrumentType = 'leveraged_etf';
-      } else if (fnLc.includes('inverse') || nameLc.includes('inverse')) instrumentType = 'inverse_etf';
+      } else if (fnLc.includes('inverse') || (nameLc.includes('inverse') && (!_flagsKnown || _flagFund))) instrumentType = 'inverse_etf';
       else if (fnLc.includes('macro etf') || (fnLc.includes('etf') && fnLc.includes('macro'))) instrumentType = 'macro_etf';
       else if (fnLc.includes('micro etf') || (fnLc.includes('etf') && fnLc.includes('micro'))) instrumentType = 'micro_etf';
       else if (fnLc.includes('crypto') || nameLc.includes('bitcoin') || nameLc.includes('crypto')) instrumentType = 'crypto';
       else if (fnLc.includes('option')) instrumentType = 'option';
       else if (fnLc.includes('future')) instrumentType = 'future';
-      else if (fnLc.includes('etf') || nameIndicatesETF) instrumentType = 'etf';
+      else if (fnLc.includes('etf') || nameSaysFund) instrumentType = 'etf';
       else if (fnLc.includes('derivative')) instrumentType = 'derivative';
 
       // Resolve name + price with FMP fallback (since google data may be N/A
@@ -20705,11 +20748,21 @@ function buildTickerTapeContent() {
     if (!ticker || seen.has(ticker)) return;
     seen.add(ticker);
     const row = _tapeRow(ticker);
-    const pct = _tapeChangePct(ticker);
+    let pct = _tapeChangePct(ticker);
+    let price = _tapePriceOf(ticker, row);   // z309 (SR-76): the % came from the backend tape, the price only from the book
+    let closeLabel = null;
+    // z311 (SR-76): nothing current - on a weekend or holiday before the books load - shows the last close, dated
+    if (price == null) {
+      try {
+        const lc = typeof vTapeLastClose === 'function' ? vTapeLastClose(ticker) : null;
+        if (lc) { price = lc.price; closeLabel = lc.label; pct = lc.changePct != null && isFinite(lc.changePct) ? lc.changePct / 100 : null; }
+      } catch (e) {}
+    }
     out.push({
       ticker,
       name: row.name || displayNameForRow(row),
-      price: _tapePriceOf(ticker, row),   // z309 (SR-76): the % came from the backend tape, the price only from the book
+      price,
+      closeLabel,                           // z311: 'Dec 24 close' when the price is the last close, never live
       changePct: pct,
       groupLabel: opts.groupLabel || null,
       tag: opts.tag || null,
@@ -20790,6 +20843,12 @@ function _tapeSignature(items, newsItems) {
        + (newsItems || []).map(n => n.ticker + ':' + (n.headline || '').slice(0, 32)).join('|');
 }
 
+// z311 (SR-76): a last close carries its date in the text itself ('$412.30 · Dec 24 close'), so it can't read as live
+function _tapePriceText(it) {
+  const p = fmtRowPrice(it, it.price);
+  return it.closeLabel && it.price != null ? `${p} · ${it.closeLabel}` : p;
+}
+
 function renderTickerTape() {
   const tape = document.getElementById('ticker-tape');
   const track = document.getElementById('ticker-tape-track');
@@ -20838,7 +20897,7 @@ function renderTickerTape() {
     const pctClass = pct == null ? 'flat' : pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat';
     const pctText = pct == null ? '' : (pct >= 0 ? '+' : '') + (pct * 100).toFixed(2) + '%';
     const arrow = pct == null ? '' : pct > 0 ? '▲ ' : pct < 0 ? '▼ ' : '';
-    const priceText = fmtRowPrice(it, it.price);   // z123: FX in market convention, index levels without $
+    const priceText = _tapePriceText(it);   // z123: FX in market convention, index levels without $; z311: + 'Dec 24 close'
     const groupBadge = it.groupLabel
       ? `<span class="ticker-tape-sort">${escapeHtml(it.groupLabel)} ›</span>`
       : '';
@@ -20847,7 +20906,7 @@ function renderTickerTape() {
     return groupBadge + `
       <span class="ticker-tape-item${tagClass}" data-tape-ticker="${escapeHtml(it.ticker)}" onclick="executeCommand('${escapeHtml(it.ticker)}')">
         <span class="ticker-tape-tic">${escapeHtml(it.ticker)}</span>
-        <span class="ticker-tape-price">${priceText}</span>
+        <span class="ticker-tape-price${it.closeLabel ? ' is-close' : ''}"${it.closeLabel ? ` title="Last close (${escapeHtml(it.closeLabel)}), not a live price"` : ''}>${escapeHtml(priceText)}</span>
         <span class="ticker-tape-pct ${pctClass}">${arrow}${pctText}</span>
       </span>
     `;
@@ -20935,11 +20994,15 @@ function _updateTickerTapePricesInPlace(items) {
     const pctClass = pct == null ? 'flat' : pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat';
     const pctText = pct == null ? '' : (pct >= 0 ? '+' : '') + (pct * 100).toFixed(2) + '%';
     const arrow = pct == null ? '' : pct > 0 ? '▲ ' : pct < 0 ? '▼ ' : '';
-    const priceText = fmtRowPrice(it, it.price);   // z123: FX in market convention, index levels without $
+    const priceText = _tapePriceText(it);   // z123: FX in market convention, index levels without $; z311: + 'Dec 24 close'
     els.forEach(el => {
       const priceEl = el.querySelector('.ticker-tape-price');
       const pctEl = el.querySelector('.ticker-tape-pct');
-      if (priceEl) priceEl.textContent = priceText;
+      if (priceEl) {
+        priceEl.textContent = priceText;
+        priceEl.classList.toggle('is-close', !!it.closeLabel);   // z311: a live price replaces the dated close in place
+        if (it.closeLabel) priceEl.title = `Last close (${it.closeLabel}), not a live price`; else priceEl.removeAttribute('title');
+      }
       if (pctEl) {
         pctEl.textContent = arrow + pctText;
         pctEl.className = 'ticker-tape-pct ' + pctClass;
@@ -48887,6 +48950,31 @@ function vTapePrice(ticker) {
            localPrice: e.localPrice, localCurrency: e.localCurrency };
 }
 if (typeof window !== 'undefined') window.vTapePrice = vTapePrice;
+
+// z311 (SR-76, Claude Duet): the ticker tape's weekend / holiday price. vTapePrice withholds a tape point older than
+// V_TAPE_STALE_MAX_MIN (24 h) so nothing treats it as live - right for prices that feed math, but on a Saturday every
+// tape symbol then read '—' until all five books loaded (12-26 12:25 ET audit). This hands the tape alone the last
+// close with its own trading date, for a label beside it, so it can never read as live. Up to 7 days old (a long
+// weekend plus a holiday); an unconverted foreign quote is withheld as in vTapePrice. Nothing else should call it.
+const V_TAPE_LAST_CLOSE_MAX_MIN = 7 * 24 * 60;
+function vTapeLastClose(ticker, nowMs) {
+  const t = String(ticker || '').toUpperCase();
+  const e = VTAPE.byTicker[t];
+  if (!e || e.price == null || !isFinite(e.price) || e.price <= 0) return null;
+  if (e.currency && e.currency !== 'USD' && !e.converted) return null;
+  const at = e.asOf ? new Date(e.asOf).getTime() : NaN;
+  if (!isFinite(at)) return null;
+  const age = ((nowMs != null ? nowMs : Date.now()) - at) / 60000;
+  if (age <= V_TAPE_STALE_MAX_MIN || age > V_TAPE_LAST_CLOSE_MAX_MIN) return null;   // fresh: vTapePrice has it; too old: nothing
+  // The trading date: the doc's own 'date' if it has one, else the asOf time's day in New York (00:59Z = the evening before)
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(e.date || '')) ? String(e.date)
+             : new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const [y, m, d] = date.split('-').map(Number);
+  const label = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) + ' close';
+  const chgPct = (e.prevClose && e.prevClose > 0) ? ((e.price - e.prevClose) / e.prevClose) * 100 : null;
+  return { price: e.price, changePct: chgPct, date, label, asOf: e.asOf, ageMin: age };
+}
+if (typeof window !== 'undefined') window.vTapeLastClose = vTapeLastClose;
 
 // Today's (or the last session's) intraday series for one ticker, shaped exactly
 // like normalized daily history rows so existing chart code consumes it as-is.

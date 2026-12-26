@@ -2500,7 +2500,7 @@ test('Z309 (1) every visitor loads the books at start-up; the tape shows the bac
   assert.strictEqual(_tapePriceOf('SPY', { ticker: 'SPY', price: null }), 740.23);   // SR-76: a % and no price before
   assert.strictEqual(_tapePriceOf('SPY', { ticker: 'SPY', price: 741 }), 741);       // the book's row first
   assert.strictEqual(_tapePriceOf('XYZ', { ticker: 'XYZ', price: null }), null);
-  assert.ok(app.includes('price: _tapePriceOf(ticker, row),'));
+  assert.ok(app.includes('price: _tapePriceOf(ticker, row),') || app.includes('let price = _tapePriceOf(ticker, row);'))   // z311: the tape then falls back to the dated last close;
   assert.ok(app.includes("if (!((state.stockbook && state.stockbook.rows) || []).length) { try { await loadStockBook(false); } catch (e) {} }"));
 });
 test('Z309 (2) analyst list calls save - a move the live table refuses ("target") goes as NULL, the call still goes', async () => {
@@ -2632,6 +2632,74 @@ test('Z308 SR-92 the books\' saved price is labelled as saved, not live - with t
   // the build stamp moves with app.js (z223)
   const b = /var APP_JS_BUILD = '(20260615z\d+)'/.exec(a)[1];
   assert.ok(+b.slice(9) >= 308 && src('index.html').includes(`app.js?v=${b}`) && src('index.html').includes(`var want = '${b}'`));
+});
+
+// ------------------------------------------------------------------------------- z311 (Claude Duet, 12-26) ---
+function z311Labels() {
+  const book = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/books_rows_z311.json'), 'utf8'));   // the 12-25 books' rows
+  const a = src('app.js');
+  const pre = /\nconst KNOWN_ETF_PATTERN = [^\n]*\n/.exec(a)[0] + /\nconst US_INDEX_PATTERN = [^\n]*\n/.exec(a)[0]
+            + /\nconst KNOWN_VEHICLE_UNDERLYING = \{[\s\S]*?\n\};\n/.exec(a)[0];
+  const f = load(['_rowLooksLikeFund', 'classifyAsset', '_isCnIndexCode', 'detectDerivativeRelationship'],
+                 { pre, globals: { getStockbookRow: t => book[String(t).toUpperCase()] || null } });
+  return { f, book };
+}
+test('Z311 SR-122 operating companies are no longer "DERIVATIVE - trading vehicle"; real leveraged / inverse funds keep it', () => {
+  const { f, book } = z311Labels();
+  // the audit's two and the trace's examples: 'track-type tractors', 'short trips', 'short-term disability', 'leveraged buyouts'
+  for (const t of ['CAT', 'DE', 'UBER', 'LYFT', 'MET', 'KKR', 'NTRS', 'VNO']) {
+    assert.strictEqual(f.detectDerivativeRelationship(book[t]), null, t);
+    assert.strictEqual(f.detectDerivativeRelationship(t), null, t + ' by symbol');
+  }
+  // renderSummary passes the live stock object, which has no fund flags: the book row is looked up by ticker
+  assert.strictEqual(f.detectDerivativeRelationship({ ticker: 'CAT', name: 'Caterpillar Inc.', description: book.CAT.description }), null);
+  // funds keep it
+  assert.strictEqual(f.detectDerivativeRelationship(book.NVDD).label, 'Inversely related to NVDA (-1x daily)');
+  assert.strictEqual(f.detectDerivativeRelationship(book.SNK).relationship, 'inverse');
+  assert.strictEqual(f.detectDerivativeRelationship(book.SNK).multiplier, -2);
+  assert.strictEqual(f.detectDerivativeRelationship('NVDL').label, '+2x leveraged to NVDA (daily)');   // the known list, no row needed
+  // and their labels are cleaner: 'metals' isn't Meta, 'U.S.' isn't a ticker
+  assert.strictEqual(f.detectDerivativeRelationship(book.XLB).label, 'Tracking vehicle');
+  assert.strictEqual(f.detectDerivativeRelationship(book.HYG).label, 'Tracking vehicle');
+  // a row with no fund flags (an owner's sheet tab) still goes by its name
+  assert.ok(f._rowLooksLikeFund({ ticker: 'ZZZQ', name: 'Direxion Daily ZZZ Bull 3X Shares' }, 'ZZZQ'));
+  assert.ok(!f._rowLooksLikeFund({ ticker: 'ZZZC', name: 'Zed Tractor Corp' }, 'ZZZC'));
+  // flags say company: a fund-like name can't overrule them; the sheet's own Function still wins over both
+  assert.ok(!f._rowLooksLikeFund({ ticker: 'ZZZF', name: 'Zed Capital Fund', isetf: 'False', isfund: 'False' }, 'ZZZF'));
+  assert.ok(f._rowLooksLikeFund({ ticker: 'ZZZF', name: 'Zed', isetf: 'False', function: 'Leveraged ETF' }, 'ZZZF'));
+});
+test('Z311 SR-122 the Stock Book\'s lightning mark goes by Yahoo\'s fund flags where a row has them, names only where it has none', () => {
+  const a = src('app.js');
+  assert.ok(a.includes("const nameSaysFund     = _flagsKnown ? _flagFund : nameIndicatesETF;"));
+  assert.ok(a.includes("const nameSaysLeverage = _flagsKnown ? (_flagFund && nameIndicatesLeverage) : nameIndicatesLeverage;"));
+  assert.ok(/const isDerivative =\n\s+fnSaysDerivative \|\|\n\s+nameSaysLeverage \|\| nameSaysFund \|\|/.test(a), 'isDerivative uses the gated names');
+  assert.ok(!/const isDerivative =\n\s+fnSaysDerivative \|\|\n\s+nameIndicatesLeverage/.test(a), 'not the raw name words');
+});
+test('Z311 SR-76 the tape shows the last close, dated, when nothing is current - never as live', () => {
+  const VTAPE = { byTicker: {
+    AAPL: { price: 272.5, prevClose: 270, currency: 'USD', converted: true, asOf: '2026-12-25T00:59:00Z', date: '2026-12-24' },
+    MSFT: { price: 480, prevClose: 482, currency: 'USD', converted: true, asOf: '2026-12-25T00:59:00Z' },          // no date: the ET day of asOf
+    SAMS: { price: 90000, currency: 'KRW', converted: false, asOf: '2026-12-25T00:59:00Z' },
+  } };
+  const f = load(['vTapeLastClose'], { pre: 'const V_TAPE_STALE_MAX_MIN = 24 * 60;\nconst V_TAPE_LAST_CLOSE_MAX_MIN = 7 * 24 * 60;', globals: { VTAPE } });
+  const sat = Date.parse('2026-12-26T17:25:00Z');            // the audit: Saturday 12:25 ET, the tape 35 h old
+  const lc = f.vTapeLastClose('aapl', sat);
+  assert.strictEqual(lc.price, 272.5); assert.strictEqual(lc.label, 'Dec 24 close'); near(lc.changePct, 0.926, 0.001);
+  assert.strictEqual(f.vTapeLastClose('MSFT', sat).label, 'Dec 24 close', '00:59Z is the evening of Dec 24 in New York');
+  assert.strictEqual(f.vTapeLastClose('SAMS', sat), null, 'an unconverted foreign quote is withheld');
+  assert.strictEqual(f.vTapeLastClose('AAPL', Date.parse('2026-12-25T10:00:00Z')), null, 'under 24 h: vTapePrice has it, not this');
+  assert.strictEqual(f.vTapeLastClose('AAPL', Date.parse('2027-01-02T12:00:00Z')), null, 'over 7 days is not a last close');
+  assert.strictEqual(f.vTapeLastClose('NOPE', sat), null);
+  // the tape uses it only when there's no current price, and the date is in the text itself
+  const b = extract('buildTickerTapeContent');
+  assert.ok(/if \(price == null\) \{[\s\S]*vTapeLastClose\(ticker\)/.test(b));
+  const fmtRowPrice = (it, p) => '$' + p.toFixed(2);
+  const t = load(['_tapePriceText'], { globals: { fmtRowPrice } });
+  assert.strictEqual(t._tapePriceText({ price: 272.5, closeLabel: 'Dec 24 close' }), '$272.50 · Dec 24 close');
+  assert.strictEqual(t._tapePriceText({ price: 272.5, closeLabel: null }), '$272.50');
+  assert.ok(extract('_updateTickerTapePricesInPlace').includes("classList.toggle('is-close', !!it.closeLabel)"), 'a live price replaces the dated close');
+  // vTapePrice - which feeds prices into math elsewhere - keeps its 24-hour limit
+  assert.ok(extract('vTapePrice').includes('if (age != null && age > V_TAPE_STALE_MAX_MIN) return null;'));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
