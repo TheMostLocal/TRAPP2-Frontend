@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z319';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z320';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -20888,7 +20888,17 @@ function _tapeRowDate(row, nowMs) {   // the book's trading date for its price, 
   if (!d) return null;
   const now = nowMs != null ? nowMs : Date.now();
   const age = (now - Date.parse(d + 'T12:00:00Z')) / 86400000;
-  return age > -1 && age <= 10 ? d : null;   // a sheet's 'date' that isn't a recent trading day isn't the price's
+  if (!(age > -1 && age <= 10)) return null;   // a sheet's 'date' that isn't recent isn't the price's
+  // z320 (Claude Duet, the 12-26 live check of #59): the books' 'date' column is the day the pipeline RAN, not the
+  // close it holds - on Saturday 12-26 every row of TRAPP2's master.csv read 2026-12-26 over Dec 24's prices, and the
+  // tape said 'Dec 26 close'. A close is on a trading day: walk back to the last one on or before that date, and never
+  // past the last close there has been by now.
+  try {
+    let c = lastTradingDate(new Date(Date.parse(d + 'T17:00:00Z')));
+    const last = _tapeFallbackCloseDate(now);
+    if (last && c > last) c = last;
+    return c;
+  } catch (e) { return d; }
 }
 function _tapeRowDayPct(row) {         // the book's own move for that day, as a fraction
   if (!row) return null;
