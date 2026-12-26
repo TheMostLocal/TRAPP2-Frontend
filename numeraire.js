@@ -56,7 +56,7 @@
   const CCY_NAME = { EUR: 'Euro', JPY: 'Japanese yen', GBP: 'British pound', CHF: 'Swiss franc', CAD: 'Canadian dollar', AUD: 'Australian dollar',
     CNY: 'Chinese yuan', HKD: 'Hong Kong dollar', INR: 'Indian rupee', KRW: 'Korean won', MXN: 'Mexican peso', BRL: 'Brazilian real',
     SEK: 'Swedish krona', NOK: 'Norwegian krone', DKK: 'Danish krone', SGD: 'Singapore dollar', NZD: 'New Zealand dollar', ZAR: 'South African rand',
-    TWD: 'Taiwan dollar', ILS: 'Israeli shekel', TRY: 'Turkish lira', PLN: 'Polish zloty' };
+    TWD: 'Taiwan dollar', ILS: 'Israeli shekel', TRY: 'Turkish lira', PLN: 'Polish zloty', SAR: 'Saudi riyal' };   // z310: + SAR
   const QUICK = ['USD', 'GC=F', 'IAU', 'BTC-USD', 'IBIT', 'ETH-USD', 'SPY', 'QQQ', 'MSFT', 'EURUSD=X', 'USDJPY=X', 'CL=F'];
   const SP500_FUNDS = { SPY: 1, VOO: 1, IVV: 1, SPLG: 1 };
 
@@ -179,7 +179,9 @@
     if (!n) return 'no price for this unit';
     const h = ageHours(n.at);
     if (h == null) return '';
-    const wd = new Date().getUTCDay(), lim = (wd === 1 ? 84 : wd === 0 || wd === 6 ? 72 : 36);
+    // z310: the riyal's official rate comes once a working day (Saudi weeks run Sunday to Thursday) and is pegged - a week is fine
+    const daily = d.kind === 'ccy' && typeof FX_OFFICIAL_FIRST !== 'undefined' && !!FX_OFFICIAL_FIRST[d.ccy];
+    const wd = new Date().getUTCDay(), lim = daily ? 168 : (wd === 1 ? 84 : wd === 0 || wd === 6 ? 72 : 36);
     return h > lim ? `⚠ its price is ${h >= 48 ? Math.round(h / 24) + ' d' : Math.round(h) + ' h'} old` : '';
   }
 

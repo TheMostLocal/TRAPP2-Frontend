@@ -37,6 +37,15 @@
   async function fetchDaily(t) {
     t = String(t || '').toUpperCase();
     if (_daily[t]) return _daily[t];
+    // z310: the riyal's official daily rate (TRAPP2-ANALYTICS data/fx/history, [[date, units per dollar], ...]) - no book has it
+    if (typeof FX_OFFICIAL_FIRST !== 'undefined' && Object.values(FX_OFFICIAL_FIRST).some(o => o.pair === t)) {
+      try {
+        const j = await getJSON(`${raw()}/TRAPP2-ANALYTICS/main/data/fx/history/${encodeURIComponent(t)}.json`);
+        const out = (j.history || []).map(x => ({ d: String(x[0]).slice(0, 10), c: +x[1] })).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.d) && x.c > 0);
+        if (out.length) return (_daily[t] = out);
+      } catch (e) {}
+      return (_daily[t] = []);
+    }
     for (const b of BOOKS) {
       try {
         const rows = await getJSON(`${raw()}/${b}/main/data/history/${encodeURIComponent(t)}.json`);
