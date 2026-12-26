@@ -967,7 +967,7 @@ test('Z315 the page\'s meeting dates are the ones the Fed publishes (the calenda
 });
 test('Z315 without odds "no change" is named an assumption, and the engine\'s number doesn\'t move', () => {
   const st = { currentRange: { low: 4, high: 4.25 }, marketOdds: {}, userOdds: {}, blendWeight: 0.6, history: [] };
-  const run = (iso, s) => load(['_etParts', 'etTradingDate', 'nextFomcMeeting', 'fedRateExpectation'], { pre: FED_PRE, globals: { Date: clockAt(iso), loadFedState: () => s,
+  const run = (iso, s) => load(['_etParts', 'etTradingDate', 'nextFomcMeeting', 'fedForecastPath', 'fedRateExpectation'], { pre: FED_PRE, globals: { Date: clockAt(iso), loadFedState: () => s,
     blendedOddsFor: (d, f) => f.userOdds[d] || null, lastFomcDecision: () => null } }).fedRateExpectation();
   for (const iso of ['2026-12-26T19:00:00Z', '2026-12-31T23:00:00Z', '2027-01-01T06:00:00Z']) {
     const e = run(iso, st);
@@ -975,8 +975,6 @@ test('Z315 without odds "no change" is named an assumption, and the engine\'s nu
   }
   const e = run('2026-12-26T19:00:00Z', Object.assign({}, st, { userOdds: { '2027-01-27': { cut: 0, hold: 0.2, hike: 0.8 }, '2027-10-27': { cut: 1, hold: 0, hike: 0 }, '2028-01-26': { cut: 1, hold: 0, hike: 0 } } }));
   assert.deepStrictEqual([e.noOdds, e.meetingsAhead, Math.round(e.expectedBpsChange), e.stance], [false, 1, 20, 'tightening'], 'his own odds for January count; the strategy meeting and 2028 don\'t');
-  const pr = src('pages/probability.js');
-  assert.ok(!/Planning|projections|macro\/calendar/.test(pr), 'the Fed\'s forecast isn\'t wired into Probability');
 });
 test('Z315 the Fed\'s forecast: its own numbers, its own date, said to be a forecast and not odds', async () => {
   const P = planning({ 'data/macro/calendar.json': CAL() });
@@ -3627,6 +3625,117 @@ test('Z320 the tape dates a book price by its close, not by the day the pipeline
   const g = z313Tape({ tape: { MSFT: { price: 466.10, prevClose: 460.21, currency: 'USD', converted: true, asOf: '2026-12-25T00:59:00Z', date: '2026-12-24' } } });
   q = g._tapeQuote('MSFT', { ticker: 'MSFT', price: 466.63, rawRow: { date: '2026-12-26', changepct: '1.395015' } }, sat);
   assert.strictEqual(q.closeLabel, 'Dec 24 close'); assert.strictEqual(q.price, 466.63, 'a tie keeps the book row');
+});
+
+// ------------------------------------------------------------------------------- z324 (Claude Duet, 12-26) ---
+// Collin 12-26 1751 ET, "Use the Fed's forecast": with no odds entered, Probability counts the Fed's own forecast for 2027.
+const DEC9 = { low: 4, high: 4.25, asOf: '2026-12-09' }, SEED = { low: 3.5, high: 3.75, asOf: '2026-04-29' };
+// planning.js and app.js' engine hook in one scope at one moment, as on the page
+async function fedEngine(iso, { range = DEC9, userOdds = {}, doc = CAL(), sync, hang } = {}) {
+  const D = clockAt(iso), st = { currentRange: range, marketOdds: {}, userOdds, blendWeight: 0.6, history: [] }, win = {}, calls = { file: 0, sync: 0 };
+  const f = hang ? () => { calls.file++; return new Promise(() => {}); } : async () => { calls.file++; return doc ? { ok: true, status: 200, json: async () => doc } : { ok: false, status: 404 }; };
+  const sch = new Function(FED_PRE + '\nreturn FOMC_SCHEDULE;')();
+  const clock = load(['_etParts', 'etTradingDate'], { pre: CLOCK_PRE, globals: { Date: D } });
+  const syncFn = async () => { calls.sync++; if (sync) Object.assign(st, { currentRange: sync }); return !!sync; };
+  const wait = (fn, ms) => setTimeout(fn, ms === 4000 ? 40 : ms);          // the page's 4 seconds, in 40 ms
+  new Function('window', 'fetch', 'Date', 'etTradingDate', 'FOMC_SCHEDULE', 'syncFedDecisionsFromFred', 'setTimeout', src('planning.js'))(win, f, D, clock.etTradingDate, sch, syncFn, wait);
+  if (!hang) await win.Planning.ready();
+  const e = load(['_etParts', 'etTradingDate', 'nextFomcMeeting', 'blendedOddsFor', 'fedForecastPath', 'fedRateExpectation'], { pre: FED_PRE,
+    globals: { Date: D, window: win, loadFedState: () => st, lastFomcDecision: () => null } });
+  return { P: win.Planning, st, calls, read: () => e.fedRateExpectation() };
+}
+const path3 = e => [e.basis, Math.round(e.expectedBpsChange), +e.expectedYearEndRate.toFixed(3), e.stance];
+test('Z324 with no odds the path is the Fed\'s own forecast: 4.125% to 4.625%, two hikes', async () => {
+  for (const iso of ['2026-12-26T22:51:00Z', '2026-12-31T23:30:00Z', '2027-01-01T06:00:00Z', '2027-01-27T15:00:00Z']) {
+    const e = (await fedEngine(iso)).read();
+    assert.deepStrictEqual(path3(e), ['forecast', 50, 4.625, 'tightening'], iso);
+    assert.deepStrictEqual([e.year, e.noOdds, e.forecast.from, e.forecast.meeting], ['2027', true, 4.125, 'Dec 9, 2026']);
+  }
+  // a device that never opened the Fed page holds April's 3.50-3.75%: never four hikes
+  assert.deepStrictEqual(path3((await fedEngine('2026-12-26T22:51:00Z', { range: SEED })).read()), ['forecast', 50, 4.625, 'tightening']);
+});
+test('Z324 the forecast counts from today\'s rate once the Fed moves, and is dropped when it is out of date', async () => {
+  const hiked = { low: 4.25, high: 4.5, asOf: '2027-01-27' };
+  assert.deepStrictEqual(path3((await fedEngine('2027-02-05T15:00:00Z', { range: hiked })).read()), ['forecast', 25, 4.625, 'tightening'], 'one hike done, one left');
+  assert.deepStrictEqual(path3((await fedEngine('2027-01-29T15:00:00Z')).read()), ['forecast', 50, 4.625, 'tightening'], 'FRED needs a day or two');
+  let e = (await fedEngine('2027-02-05T15:00:00Z')).read();
+  assert.deepStrictEqual(path3(e), ['assumption', 0, 4.125, 'on-hold']); assert.ok(/hasn't been read since the decision of Jan 27, 2027/.test(e.forecastWhy), e.forecastWhy);
+  assert.deepStrictEqual(path3((await fedEngine('2027-01-29T15:00:00Z', { range: SEED })).read()).slice(0, 2), ['assumption', 0], 'April\'s range is never "today\'s rate"');
+  // March's projections are out and the file still has December's: a week's grace, then no longer
+  const mar = { low: 4.25, high: 4.5, asOf: '2027-03-17' };
+  assert.strictEqual((await fedEngine('2027-03-22T15:00:00Z', { range: mar })).read().basis, 'forecast');
+  e = (await fedEngine('2027-03-26T15:00:00Z', { range: mar })).read();
+  assert.strictEqual(e.basis, 'assumption'); assert.ok(/newer projections came out on Mar 17, 2027/.test(e.forecastWhy), e.forecastWhy);
+  // March's table no longer has 2026: against today's rate; a cut path reads as easing
+  const c = CAL(); c.fed.projections.meeting = '2027-03-17'; c.fed.projections.dots = { 2027: [[4.125, 10], [3.875, 8]], 2028: [[3.875, 18]] };
+  assert.deepStrictEqual(path3((await fedEngine('2027-03-26T15:00:00Z', { range: mar, doc: c })).read()), ['forecast', -25, 4.125, 'easing']);
+  assert.deepStrictEqual(path3((await fedEngine('2027-11-20T15:00:00Z', { range: { low: 4, high: 4.25, asOf: '2027-11-17' }, doc: Object.assign(CAL(), { fed: { projections: { meeting: '2027-11-17', dots: { 2027: [[4.125, 18]], 2028: [[3.625, 18]] } } } }) })).read()),
+    ['forecast', -50, 3.625, 'easing'], 'after November\'s decision the year is 2028');
+});
+test('Z324 his own odds replace the forecast; no file or a broken one means no change, and says why', async () => {
+  const own = { '2027-01-27': { cut: 0, hold: 0.2, hike: 0.8 } };
+  let e = (await fedEngine('2026-12-26T22:51:00Z', { userOdds: own })).read();
+  assert.deepStrictEqual([e.basis, Math.round(e.expectedBpsChange), e.forecast, e.noOdds], ['odds', 20, null, false]);
+  for (const doc of [null, { schema: 'something else' }, Object.assign(CAL(), { fed: { meetings: [] } }), Object.assign(CAL(), { fed: { projections: { meeting: '2026-12-09', dots: { 2026: [[4.125, 18]] } } } })]) {
+    e = (await fedEngine('2026-12-26T22:51:00Z', { doc })).read();
+    assert.deepStrictEqual(path3(e), ['assumption', 0, 4.125, 'on-hold']); assert.ok(e.forecastWhy, 'says why');
+  }
+});
+test('Z324 the inputs are read once for all theses, today\'s rate included, and a hanging read never holds the page', async () => {
+  const x = await fedEngine('2027-02-05T15:00:00Z', { range: SEED, sync: { low: 4.25, high: 4.5, asOf: '2027-01-27' } });
+  await Promise.all([1, 2, 3, 4].map(() => x.P.ready()));
+  assert.deepStrictEqual(x.calls, { file: 1, sync: 1 });
+  assert.deepStrictEqual(path3(x.read()).slice(0, 2), ['forecast', 25]);
+  const h = await fedEngine('2026-12-26T22:51:00Z', { hang: true }), t = Date.now();
+  assert.strictEqual(await h.P.ready(), false); assert.ok(Date.now() - t < 1000);
+  assert.strictEqual(h.read().basis, 'assumption');
+});
+// the page's own functions: the Fed signal by sector, the blend, the card
+const PROB = (fed, extra = {}) => load(['logit', 'invLogit', 'sigmoid', 'probCrossSignals', '_avg', 'blendProbabilities'], { file: 'pages/probability.js', globals: Object.assign({ fedRateExpectation: () => fed }, extra) });
+test('Z324 Probability: rate-sensitive sectors get a headwind, banks a tailwind, the rest nothing', async () => {
+  const on = (await fedEngine('2026-12-26T22:51:00Z')).read(), off = (await fedEngine('2026-12-26T22:51:00Z', { doc: null })).read();
+  const sig = (fed, sector, direction = 'above') => PROB(fed).probCrossSignals({ ticker: 'X', direction }, { sector }, 100);
+  for (const [sector, p] of [['Real Estate', 0.159], ['Utilities', 0.159], ['Technology', 0.269], ['Financials', 0.697], ['Energy', 0.458], ['Consumer Staples', 0.458]]) {
+    const r = sig(on, sector); near(r.subSignals.fed, p, 0.001, sector); near(sig(on, sector, 'below').subSignals.fed, 1 - p, 0.001, sector + ' below');
+    assert.deepStrictEqual([r.diag.fed.basis, r.diag.fed.expectedBpsChange], ['forecast', 50]);
+    assert.strictEqual(sig(off, sector).subSignals.fed, 0.5, 'without the forecast: neutral, as before');
+  }
+  assert.strictEqual(sig(on, 'Healthcare').subSignals.fed, undefined);
+  const pr = src('pages/probability.js'), i = pr.indexOf('window.Planning.ready()'), j = pr.indexOf('const crossResult = probCrossSignals(');
+  assert.ok(i > 0 && i < j, 'the forecast is read before the number is computed');
+});
+test('Z324 the thesis card names the Fed input and what it rests on', async () => {
+  const card = fed => {
+    const cross = PROB(fed).probCrossSignals({ ticker: 'O', direction: 'above' }, { sector: 'Real Estate', revenueGrowth: 0.05 }, 60);
+    const { renderThesisCard } = load(['renderThesisCard'], { file: 'pages/probability.js', globals: { thesisRemainingDays: () => 90, fmt$: v => '$' + v, renderProbabilitySparkline: () => '', saveTheses: () => {}, state: { probability: { theses: [] } } } });
+    const w = { ai: 0.35, hist: 0.18, val: 0.18, macro: 0.09, cross: 0.1, manual: 0.1 };
+    return words(renderThesisCard({ id: 't', ticker: 'O', direction: 'above', strike: 65, days: 90, createdAt: '2026-12-26', manualPrior: 0.5, weights: w },
+      { currentPrice: 60, sector: 'Real Estate', blended: 0.5, weights: w, components: { cross: cross.p, manual: 0.5 }, details: { cross }, diagnostics: {} }));
+  };
+  let t = card((await fedEngine('2026-12-26T22:51:00Z')).read());
+  assert.ok(/2\/5 inputs: Fundamentals \d+% · Fed 16% · Fed: its own forecast, \+50bps by year-end/.test(t), t.slice(0, 900));
+  t = card((await fedEngine('2026-12-26T22:51:00Z', { doc: null })).read()); assert.ok(t.includes('Fed 50% · Fed: no change assumed'));
+  t = card((await fedEngine('2026-12-26T22:51:00Z', { userOdds: { '2027-01-27': { cut: 0, hold: 0, hike: 1 } } })).read()); assert.ok(t.includes('Fed: the odds on the Fed page'));
+});
+test('Z324 the Fed page shows the path the engine uses, and draws it again when the forecast arrives', async () => {
+  const page = async opt => {
+    const x = await fedEngine('2026-12-26T22:51:00Z', Object.assign({ hang: true }, opt)), D = clockAt('2026-12-26T22:51:00Z');
+    const body = { innerHTML: '', draws: [], contains: () => false, querySelectorAll: () => [] }, slot = { innerHTML: '' };
+    const doc = { activeElement: null, getElementById: id => (id === 'fed-body' ? body : id === 'fed-planning' ? slot : null) };
+    const win = { Planning: Object.assign(x.P, { renderFed: async () => { if (opt.arrives) x.P._S.doc = CAL(); } }) };
+    const g = { Date: D, window: win, document: doc, loadFedState: () => Object.assign(x.st, { history: [{ date: '2026-12-09', move: 'hold', bps: 0, rangeLow: 4, rangeHigh: 4.25 }] }), lastFomcDecision: () => null, syncFedDecisionsFromFred: async () => false, _priceMoveAfter: () => null, escapeHtml: v => String(v), appConfirm: async () => false };
+    const { renderFedTab } = load(['_etParts', 'etTradingDate', 'nextFomcMeeting', 'blendedOddsFor', 'fedForecastPath', 'fedRateExpectation', 'renderFedTab'], { pre: FED_PRE, globals: g });
+    renderFedTab(); const first = words(body.innerHTML);
+    await new Promise(r => setTimeout(r, 20));
+    return [first, words(body.innerHTML)];
+  };
+  let [a, b] = await page({ arrives: true });
+  assert.ok(a.includes('No-Change Assumption · 2027 4.13%') && a.includes("The Fed's own forecast isn't used: it is still loading."), a.slice(0, 900));
+  assert.ok(b.includes("Fed's Own Forecast · 2027 4.63% +50bps by year-end · the middle official on Dec 9, 2026 · not odds"), b.slice(0, 900));
+  assert.ok(b.includes("the engine uses the Fed's own forecast : 4.625% at the end of 2027, against 4.125% today (+50bps)") && b.includes("uses the Fed's own forecast. Your odds then replace it for the whole year"), b);
+  assert.ok(!/doesn't feed it|neutral \(50%\)/.test(b));
+  [a, b] = await page({ arrives: false });
+  assert.strictEqual(a, b); assert.ok(b.includes('that signal is neutral (50%)') || b.includes('At no change that signal is neutral'));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
