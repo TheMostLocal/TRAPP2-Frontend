@@ -7,7 +7,7 @@
      Stock Book & Valuation : Stock Book · Valuation · Options (new: every chain)
      Macro Data             : Today's Trends (z201) · Regime · Macro Quad · Bonds & Treasuries · Fed ·
                               Supply Chains & Business Web (z200) · Global Trade
-     Data & Research        : Data · Research · Scenarios · Risk Calculator · Probability
+     Data & Research        : Data · Research · Earnings · Calendar (z316) · Scenarios · Risk Calculator · Probability
    Nothing is removed: every page is the same panel, rendered by the same code,
    opened through the same switchTab(). The original tab buttons stay in the page
    (hidden), so links, shortcuts and the command bar keep working; sub-tabs are
@@ -18,7 +18,7 @@
   const GROUPS = [
     { id: 'book', label: 'Stock Book & Valuation', icon: '📒', tabs: [['stockbook', 'Stock Book'], ['valuation', 'Valuation'], ['options', 'Options']] },
     { id: 'macro', label: 'Macro Data', icon: '🌐', tabs: [['trends', "Today's Trends"], ['regime', 'Regime'], ['macro', 'Macro Quad'], ['bonds', 'Bonds & Treasuries'], ['credit', 'Credit'], ['fed', 'Fed'], ['supplychain', 'Supply Chains & Business Web'], ['globaltrade', 'Global Trade'], ['volsent', 'Volatility & Sentiment']] },
-    { id: 'lab', label: 'Data & Research', icon: '🔬', tabs: [['data', 'Data'], ['research', 'Research'], ['earnings', 'Earnings'], ['creditdesk', 'Bonds & CDS'], ['headcount', 'Headcount'], ['scenarios', 'Scenarios'], ['risk', 'Risk Calculator'], ['probability', 'Probability']] },
+    { id: 'lab', label: 'Data & Research', icon: '🔬', tabs: [['data', 'Data'], ['research', 'Research'], ['earnings', 'Earnings'], ['calendar', 'Calendar'], ['creditdesk', 'Bonds & CDS'], ['headcount', 'Headcount'], ['scenarios', 'Scenarios'], ['risk', 'Risk Calculator'], ['probability', 'Probability']] },
   ];
   const LAST = 'valuatio.nav.lastTab.v1';
   const groupOf = tab => GROUPS.find(g => g.tabs.some(([t]) => t === tab)) || null;
@@ -115,6 +115,12 @@
         if (sub) sub.textContent = 'Earnings · the season bottom-up: reported, beating, missing, surprise by sector';
         const host = document.getElementById('earnings-mount');
         if (host && window.EarningsTab) window.EarningsTab.render(host);
+      }
+      if (tab === 'calendar') {                                 // z316: the month ahead in one place
+        const sub = document.getElementById('masthead-sub');
+        if (sub) sub.textContent = 'Calendar · Fed, inflation, jobs and growth dates, market holidays and earnings, month by month';
+        const host = document.getElementById('calendar-mount');
+        if (host && window.CalendarTab) window.CalendarTab.render(host);
       }
       if (tab === 'credit') {                                   // z132: junk & corporate bonds
         const sub = document.getElementById('masthead-sub');
