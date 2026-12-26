@@ -9953,6 +9953,21 @@ const FOMC_SCHEDULE_2026 = [
   { date: '2026-10-28', sep: false },
   { date: '2026-12-09', sep: true  },
 ];
+// z315: 2027, from the Fed's revised schedule (announced 2026-11-12; federalreserve.gov/monetarypolicy/fomccalendars.htm,
+// page updated 2026-12-09). Tentative until confirmed at the meeting before. October is a strategy meeting: no decision.
+// `date` = the second day, when the decision comes out. The list ends with the one 2028 meeting the Fed has published.
+const FOMC_SCHEDULE_2027 = [
+  { start: '2027-01-26', date: '2027-01-27', sep: false },
+  { start: '2027-03-16', date: '2027-03-17', sep: true  },
+  { start: '2027-04-27', date: '2027-04-28', sep: false },
+  { start: '2027-06-08', date: '2027-06-09', sep: true  },
+  { start: '2027-07-27', date: '2027-07-28', sep: false },
+  { start: '2027-09-14', date: '2027-09-15', sep: true  },
+  { start: '2027-10-26', date: '2027-10-27', sep: false, decision: false, note: 'policy strategy only' },
+  { start: '2027-11-16', date: '2027-11-17', sep: true  },
+];
+const FOMC_SCHEDULE_2028 = [{ start: '2028-01-25', date: '2028-01-26', sep: false }];
+const FOMC_SCHEDULE = [...FOMC_SCHEDULE_2026, ...FOMC_SCHEDULE_2027, ...FOMC_SCHEDULE_2028];
 
 // Decision history — seeded from public record. effect fields are computed
 // from market data when available; left null when not yet measured.
@@ -10005,11 +10020,12 @@ function saveFedState(f) {
   }
 }
 
-// The next scheduled FOMC meeting from today.
+// The next scheduled FOMC decision from today (New York's date). z315: across years; a meeting with no decision
+// (October 2027's strategy meeting) is never "the next meeting".
 function nextFomcMeeting(fromDate = new Date()) {
-  const today = fromDate.toISOString().slice(0, 10);
-  for (const m of FOMC_SCHEDULE_2026) {
-    if (m.date >= today) return m;
+  const today = etTradingDate(fromDate);
+  for (const m of FOMC_SCHEDULE) {
+    if (m.date >= today && m.decision !== false) return m;
   }
   return null;
 }
@@ -10056,11 +10072,13 @@ function fedRateExpectation() {
   // each meeting's expected bps change = (cutProb × −25) + (hikeProb × +25)
   // (assuming standard 25bp moves; the SEP-meeting tail allows 50bp but we
   // keep the base model at 25 for the blended expectation).
-  const today = new Date().toISOString().slice(0, 10);
+  // z315: "this year" = the next decision's year (after 2026-12-09 that is 2027, to the end of 2027).
+  const today = etTradingDate();
+  const year = next ? next.date.slice(0, 4) : null;
   let expectedRate = mid;
   let netCutProb = 0, netHikeProb = 0, meetingsAhead = 0;
-  for (const m of FOMC_SCHEDULE_2026) {
-    if (m.date < today) continue;
+  for (const m of FOMC_SCHEDULE) {
+    if (m.date < today || m.date.slice(0, 4) !== year || m.decision === false) continue;
     const odds = blendedOddsFor(m.date, f);
     if (!odds) continue;
     meetingsAhead++;
@@ -10081,7 +10099,9 @@ function fedRateExpectation() {
     nextOdds,
     expectedYearEndRate: expectedRate,
     expectedBpsChange,
-    meetingsAhead,
+    year,                          // z315: the year the path runs to the end of
+    meetingsAhead,                 // decisions left in it WITH odds
+    noOdds: meetingsAhead === 0,   // z315: nothing to go on - "on-hold" is then an assumption, not a reading
     cumulativeCutProb: netCutProb,
     cumulativeHikeProb: netHikeProb,
     stance,
@@ -10118,7 +10138,7 @@ async function syncFedDecisionsFromFred(force) {
     const lastObs = series[series.length - 1].d;
     const f = loadFedState();
     const have = new Set((f.history || []).map(h => h.date));
-    const meetings = [...new Set([...(FOMC_SCHEDULE_2026 || []).map(m => m.date), ...(f.history || []).map(h => h.date)])].sort();
+    const meetings = [...new Set([...(FOMC_SCHEDULE || []).filter(m => m.decision !== false).map(m => m.date), ...(f.history || []).map(h => h.date)])].sort();
     let added = 0;
     for (const md of meetings) {
       if (have.has(md) || md >= lastObs) continue;
@@ -10220,7 +10240,7 @@ function renderFedTab() {
   syncFedDecisionsFromFred().then(changed => { if (changed) renderFedTab(); }).catch(() => {});
   const f = loadFedState();
   const exp = fedRateExpectation();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = etTradingDate();
 
   const moveColor = (m) => m === 'cut' ? 'var(--pos)' : m === 'hike' ? 'var(--neg)' : 'var(--ink-dim)';
   const moveLabel = (m) => m === 'cut' ? '▼ CUT' : m === 'hike' ? '▲ HIKE' : '— HOLD';
@@ -10228,7 +10248,7 @@ function renderFedTab() {
 
   // ---- Current state strip ----
   const next = exp.nextMeeting;
-  const daysToNext = next ? Math.round((new Date(next.date) - new Date()) / 86400000) : null;
+  const daysToNext = next ? Math.round((Date.parse(next.date) - Date.parse(today)) / 86400000) : null;   // z315: whole days, New York's date
   const headStrip = `
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:18px 0">
       <div class="company-card" style="margin:0">
@@ -10250,17 +10270,19 @@ function renderFedTab() {
             <span style="color:var(--neg)">Hike ${(exp.nextOdds.hike*100).toFixed(0)}%</span>
           ` : '—'}
         </div>
-        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">${exp.nextOdds ? exp.nextOdds.source : ''} blend</div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">${exp.nextOdds ? exp.nextOdds.source + ' blend' : 'no market odds on file for this meeting'}</div>
       </div>
       <div class="company-card" style="margin:0;border-left:3px solid ${stanceColor}">
-        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">Expected Year-End</div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">${exp.noOdds ? 'No-Change Assumption' : 'Expected Year-End'}${exp.year ? ' · ' + exp.year : ''}</div>
         <div style="font-family:var(--mono);font-size:24px;font-weight:700;color:${stanceColor};margin-top:4px">${exp.expectedYearEndRate.toFixed(2)}%</div>
-        <div style="font-family:var(--mono);font-size:9px;color:${stanceColor};margin-top:2px;text-transform:uppercase">${exp.stance} · ${exp.expectedBpsChange >= 0 ? '+' : ''}${exp.expectedBpsChange.toFixed(0)}bps</div>
+        ${exp.noOdds
+          ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">today's rate carried forward: no odds entered yet</div>`
+          : `<div style="font-family:var(--mono);font-size:9px;color:${stanceColor};margin-top:2px;text-transform:uppercase">${exp.stance} · ${exp.expectedBpsChange >= 0 ? '+' : ''}${exp.expectedBpsChange.toFixed(0)}bps</div>`}
       </div>
     </div>`;
 
   // ---- Per-meeting prediction table (market vs your prediction) ----
-  const upcoming = FOMC_SCHEDULE_2026.filter(m => m.date >= today);
+  const upcoming = FOMC_SCHEDULE.filter(m => m.date >= today && (!exp.year || m.date.slice(0, 4) === exp.year));   // z315
   const meetingRows = upcoming.map(m => {
     const mk = f.marketOdds[m.date];
     const us = f.userOdds[m.date];
@@ -10268,6 +10290,11 @@ function renderFedTab() {
     const oddsCell = (o, editable) => o
       ? `${(o.cut*100).toFixed(0)}/${(o.hold*100).toFixed(0)}/${(o.hike*100).toFixed(0)}`
       : '—';
+    if (m.decision === false) return `
+      <tr>
+        <td style="font-family:var(--mono);font-weight:700;color:var(--ink-faint)">${m.date}</td>
+        <td colspan="3" style="font-family:var(--mono);font-size:11px;color:var(--ink-faint)">${escapeHtml(m.note || 'no decision')} · no rate decision</td>
+      </tr>`;
     return `
       <tr>
         <td style="font-family:var(--mono);font-weight:700">${m.date}${m.sep ? ' <span style="color:var(--amber);font-size:9px">★SEP</span>' : ''}</td>
@@ -10284,7 +10311,7 @@ function renderFedTab() {
       <h4>Rate Path · Market vs Your Prediction</h4>
       <div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin-bottom:10px;line-height:1.6">
         Each cell is <strong>cut / hold / hike</strong> probability (%). Market odds are seeded from CME FedWatch.
-        Enter your own prediction as three numbers like <code>40/55/5</code>. The blend (weighted ${(f.blendWeight*100).toFixed(0)}% market / ${((1-f.blendWeight)*100).toFixed(0)}% you) is what feeds the engine.
+        Enter your own prediction as three numbers like <code>40/55/5</code>. The blend (weighted ${(f.blendWeight*100).toFixed(0)}% market / ${((1-f.blendWeight)*100).toFixed(0)}% you) is what feeds the engine.${exp.noOdds ? ` <strong style="color:var(--amber)">No market odds are on file for ${exp.year || 'the next meetings'} yet</strong>, so until you type a prediction the engine carries today's rate forward (no change).` : ''}
       </div>
       <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px">
         <label style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">Blend weight (market %):</label>
@@ -10343,19 +10370,19 @@ function renderFedTab() {
     <div class="company-card" style="border-left:3px solid ${stanceColor}">
       <h4>How This Feeds the Engine</h4>
       <div style="font-size:13px;color:var(--ink);line-height:1.7">
-        The blended expectation — <strong style="color:${stanceColor}">${exp.stance}</strong>, expected year-end
-        <strong>${exp.expectedYearEndRate.toFixed(2)}%</strong> (${exp.expectedBpsChange >= 0 ? '+' : ''}${exp.expectedBpsChange.toFixed(0)}bps) —
-        is consumed by:
+        ${exp.noOdds
+          ? `With no odds for ${exp.year || 'the next meetings'}, the engine assumes <strong style="color:${stanceColor}">no change</strong>: <strong>${exp.expectedYearEndRate.toFixed(2)}%</strong> at year-end. That is an assumption, not a forecast. The Fed's own forecast above doesn't feed it.`
+          : `The blended expectation — <strong style="color:${stanceColor}">${exp.stance}</strong>, expected ${exp.year || ''} year-end
+        <strong>${exp.expectedYearEndRate.toFixed(2)}%</strong> (${exp.expectedBpsChange >= 0 ? '+' : ''}${exp.expectedBpsChange.toFixed(0)}bps) — comes from the ${exp.meetingsAhead} meeting${exp.meetingsAhead === 1 ? '' : 's'} with odds above.`}
         <ul style="margin:8px 0 0;padding-left:20px;color:var(--ink-dim);font-size:12px;line-height:1.7">
-          <li><strong>Regime:</strong> an easing bias tilts the regime toward expansion/risk-on; tightening toward risk-off.</li>
-          <li><strong>Probability:</strong> rate-sensitive theses (rate-cut beneficiaries, long-duration) get a tailwind/headwind from the cumulative cut probability (${(exp.cumulativeCutProb*100).toFixed(0)}% across ${exp.meetingsAhead} meetings).</li>
-          <li><strong>Bonds:</strong> the expected path shifts the modeled yield curve — cuts steepen the front end.</li>
-          <li><strong>Scenarios:</strong> "Fed cuts 50bps" becomes a quantified shock instead of a guess.</li>
+          <li><strong>Probability</strong> uses it: a thesis in a rate-sensitive sector (real estate, utilities, tech, banks) gets a tailwind or headwind from the expected change.${Math.abs(exp.expectedBpsChange) < 0.5 ? ' At no change that signal is neutral (50%).' : ''}</li>
+          <li><strong>Regime, Bonds and Scenarios</strong> don't read it. Scenarios applies the Fed move you type there.</li>
         </ul>
       </div>
     </div>`;
 
-  body.innerHTML = headStrip + predictionTable + engineNote + historyTable;
+  body.innerHTML = headStrip + '<div id="fed-planning"></div>' + predictionTable + engineNote + historyTable;
+  try { if (window.Planning) window.Planning.renderFed(document.getElementById('fed-planning')); } catch (e) { console.warn('[planning]', e); }   // z315: the Fed's own forecast + the market holidays
 
   // ---- Wire interactions ----
   body.querySelectorAll('.fed-user-odds').forEach(inp => {

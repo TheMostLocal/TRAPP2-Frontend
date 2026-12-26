@@ -8134,9 +8134,10 @@
 <!-- ===== FED PANEL =====
      Federal Reserve rate-cut/hike pricing. Blends CME-FedWatch market-implied
      odds with the user's own per-meeting predictions, feeds the resulting
-     rate path into the engine (regime/probability/bonds/scenarios). Shows the
-     latest decision, next meeting, full decision history, and a market-effect
-     measure per decision. -->
+     rate path into the engine (Probability). Shows the latest decision, next
+     meeting, the Fed's own forecast and the year's market holidays (z315,
+     planning.js), full decision history, and a market-effect measure per
+     decision. -->
 <div class="tab-panel" data-panel="fed">
   <div class="news-header">
     <div>
@@ -9059,7 +9060,9 @@
 <!-- options finder (target price & date) + on-demand coverage - z90 -->
 <script src="options.js?v=20260615z240"></script>
 <!-- Fed tab: QE/QT + FOMC + speeches + NY Fed monitor - z92 -->
-<script src="fedmon.js?v=20260615z110"></script>
+<script src="fedmon.js?v=20260615z315"></script>
+<!-- z315: the year ahead - the Fed's own forecast and the market holidays (Fed tab) -->
+<script src="planning.js?v=20260615z315"></script>
 <!-- Regime certainty: is the regime call dialed in? - z93 -->
 <script src="regimecert.js?v=20260615z127"></script>
 <script src="warning.js?v=20260615z254"></script>

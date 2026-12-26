@@ -841,6 +841,106 @@ test('Z251 official FX - the newer dated rate wins (TRAPP2-1 rates.json vs the E
   assert.ok(src('index.html').includes(`app.js?v=${b}`) && src('index.html').includes(`var want = '${b}'`), b);
 });
 
+// ------------------------------------------------------------------------------------------------ z315 ---
+// 2027 on the Fed tab (off-day inspection 12-26, §1r entry 110): the meetings, the Fed's own forecast, the market holidays.
+const CLOCK_PRE = 'var _ET_PARTS_FMT = null;\nconst _MKT_HOLIDAY_CACHE = {};\n' + src('app.js').match(/\nconst _mktISO = .*\nconst _mktAddDays = .*\n/)[0];
+const FED_PRE = CLOCK_PRE + (() => { const s = src('app.js'); const i = s.indexOf('const FOMC_SCHEDULE_2026 = ['), j = s.indexOf('// Decision history', i); return s.slice(i, j); })();
+const CAL = () => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'macro_calendar_2027.json'), 'utf8'));
+// app.js' own clock and exchange calendar, at a chosen moment
+function clockAt(iso) {
+  const RealDate = Date;
+  class At extends RealDate { constructor(...a) { if (a.length) super(...a); else super(iso); } static now() { return RealDate.parse(iso); } }
+  return At;
+}
+// planning.js as it ships: `files` answers fetch by the end of the address (missing = a 404), `now` is the moment it runs at
+function planning(files, now) {
+  const D = clockAt(now || '2026-12-26T20:00:00Z');
+  const t = load(['_etParts', 'etTradingDate', '_mktNthWeekday', '_mktLastWeekday', '_mktEaster', '_mktObserved', 'marketHolidays', 'marketEarlyCloses'], { pre: CLOCK_PRE, globals: { Date: D } });
+  const win = {}, log = [];
+  const f = async url => { log.push(url); const k = Object.keys(files).find(x => url.split('?')[0].endsWith(x)); return k ? { ok: true, status: 200, json: async () => files[k] } : { ok: false, status: 404, json: async () => { throw new Error('404'); } }; };
+  new Function('window', 'fetch', 'Date', 'etTradingDate', 'marketHolidays', 'marketEarlyCloses', src('planning.js'))(win, f, D, t.etTradingDate, t.marketHolidays, t.marketEarlyCloses);
+  return Object.assign(win.Planning, { log });
+}
+const words = html => String(html).replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+
+test('Z315 the next meeting is found across the year change, on New York\'s date, and never the strategy meeting', () => {
+  const at = iso => load(['_etParts', 'etTradingDate', 'nextFomcMeeting'], { pre: FED_PRE, globals: { Date: clockAt(iso) } }).nextFomcMeeting();
+  assert.strictEqual(at('2026-12-26T19:00:00Z').date, '2027-01-27', 'a closed Saturday in December: January, not nothing');
+  assert.strictEqual(at('2027-01-01T05:30:00Z').date, '2027-01-27', 'the first minutes of 2027');
+  assert.strictEqual(at('2027-01-28T01:00:00Z').date, '2027-01-27', '8 PM on the decision day is still that day in New York');
+  assert.strictEqual(at('2027-01-28T15:00:00Z').date, '2027-03-17');
+  assert.strictEqual(at('2027-10-01T15:00:00Z').date, '2027-11-17', 'October 26-27 takes no rate decision');
+  assert.strictEqual(at('2027-12-20T15:00:00Z').date, '2028-01-26');
+  assert.strictEqual(at('2028-02-01T15:00:00Z'), null);
+});
+test('Z315 the page\'s meeting dates are the ones the Fed publishes (the calendar file)', () => {
+  const { s } = new Function(FED_PRE + '\nreturn { s: FOMC_SCHEDULE };')();
+  const fed = CAL().fed.meetings;
+  assert.deepStrictEqual(s.filter(m => m.date > '2026-12-31').map(m => [m.start, m.date, !!m.sep, m.decision !== false]), fed.map(m => [m.start, m.date, !!m.sep, m.decision !== false]));
+  assert.strictEqual(fed.length, 9);
+});
+test('Z315 without odds "no change" is named an assumption, and the engine\'s number doesn\'t move', () => {
+  const st = { currentRange: { low: 4, high: 4.25 }, marketOdds: {}, userOdds: {}, blendWeight: 0.6, history: [] };
+  const run = (iso, s) => load(['_etParts', 'etTradingDate', 'nextFomcMeeting', 'fedRateExpectation'], { pre: FED_PRE, globals: { Date: clockAt(iso), loadFedState: () => s,
+    blendedOddsFor: (d, f) => f.userOdds[d] || null, lastFomcDecision: () => null } }).fedRateExpectation();
+  for (const iso of ['2026-12-26T19:00:00Z', '2026-12-31T23:00:00Z', '2027-01-01T06:00:00Z']) {
+    const e = run(iso, st);
+    assert.deepStrictEqual([e.year, e.noOdds, e.stance, e.expectedBpsChange, e.expectedYearEndRate, e.cumulativeCutProb], ['2027', true, 'on-hold', 0, 4.125, 0], iso);
+  }
+  const e = run('2026-12-26T19:00:00Z', Object.assign({}, st, { userOdds: { '2027-01-27': { cut: 0, hold: 0.2, hike: 0.8 }, '2027-10-27': { cut: 1, hold: 0, hike: 0 }, '2028-01-26': { cut: 1, hold: 0, hike: 0 } } }));
+  assert.deepStrictEqual([e.noOdds, e.meetingsAhead, Math.round(e.expectedBpsChange), e.stance], [false, 1, 20, 'tightening'], 'his own odds for January count; the strategy meeting and 2028 don\'t');
+  const pr = src('pages/probability.js');
+  assert.ok(!/Planning|projections|macro\/calendar/.test(pr), 'the Fed\'s forecast isn\'t wired into Probability');
+});
+test('Z315 the Fed\'s forecast: its own numbers, its own date, said to be a forecast and not odds', async () => {
+  const P = planning({ 'data/macro/calendar.json': CAL() });
+  const host = { innerHTML: '' };
+  await P.renderFed(host);
+  const t = words(host.innerHTML);
+  assert.ok(/The Fed's own forecast US · the officials' projections, not market odds/.test(t), t.slice(0, 200));
+  assert.ok(t.includes('The middle official puts the rate at 4.625% at the end of 2027, against 4.125% at the end of 2026: two quarter-point hikes. 17 of 18 officials expect a higher rate at the end of 2027 than at the end of 2026, 1 a lower one.'));
+  assert.ok(/Fed funds rate, end of year 4\.1% 4\.6% was 4\.1% 4\.1% was 3\.9% 3\.6% 3\.4% was 3\.2%/.test(t));
+  assert.ok(/Real GDP growth 2\.9% was 2\.3% 2\.5% was 2\.4%/.test(t) && /Core PCE inflation 3\.3% was 3\.4% 2\.7% was 2\.5% 2\.3% was 2\.2% 2\.0% —/.test(t));
+  assert.ok(t.includes('Meeting of Dec 9, 2026, 18 officials') && t.includes('"was" = the Sep 16, 2026 projections') && t.includes('read Dec 26, 2026'));
+  const d = P.dotsRead(CAL().fed.projections, 2027);
+  assert.deepStrictEqual([d.from, d.to, d.bp, d.higher, d.same, d.lower, d.total], [4.125, 4.625, 50, 17, 0, 1, 18]);
+  // the dots and the published median agree in every year
+  const p = CAL().fed.projections;
+  p.years.forEach((y, i) => { const v = p.dots[y].flatMap(([l, n]) => Array(n).fill(l)).sort((a, b) => a - b), m = (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2; near(m, p.rows.fedFunds.median[i], 0.051, y); });
+});
+test('Z315 the year\'s market holidays: 2027\'s ten and the early close, from December 26 through the year', async () => {
+  const at = async (iso, files) => { const P = planning(files || { 'data/macro/calendar.json': CAL() }, iso), h = { innerHTML: '' }; await P.renderFed(h); return words(h.innerHTML); };
+  let t = await at('2026-12-26T19:00:00Z');
+  assert.ok(/2027 market holidays US · NYSE closed all day Fri, Jan 1 New Year's Day Mon, Jan 18 Martin Luther King Jr\. Day Mon, Feb 15 .* Fri, Mar 26 Good Friday Mon, May 31 .* Fri, Jun 18 .* Mon, Jul 5 .* Mon, Sep 6 Labor Day Thu, Nov 25 .* Fri, Nov 26 Day after Thanksgiving: closes 1 PM ET Fri, Dec 24 /.test(t), t.slice(-900));
+  assert.ok((await at('2027-01-01T06:00:00Z')).includes('2027 market holidays'), 'the year change');
+  assert.ok((await at('2027-06-18T15:00:00Z')).includes('2027 market holidays'), 'on a closed day');
+  assert.ok((await at('2026-12-24T15:00:00Z')).includes('2026 market holidays'), 'this year until its last holiday is past');
+  // the published list and the rules the site already runs on say the same days
+  const P = planning({}, '2026-12-26T19:00:00Z');
+  assert.deepStrictEqual(P.holidays(null, 2027).days.map(d => d.date), CAL().holidays.filter(h => h.date < '2028').map(h => h.date));
+  assert.deepStrictEqual(P.holidays(null, 2027).early.map(d => d.date), ['2027-11-26']);
+});
+test('Z315 a missing or broken calendar file: it says so, the holidays stay, nothing is made up', async () => {
+  for (const files of [{}, { 'data/macro/calendar.json': { schema: 'something else' } }]) {
+    const P = planning(files), h = { innerHTML: '' };
+    await P.renderFed(h);
+    const t = words(h.innerHTML);
+    assert.ok(t.includes('The Fed\'s projections couldn\'t be read') && !/4\.6%|4\.625/.test(t), t.slice(0, 300));
+    assert.ok(t.includes('2027 market holidays') && t.includes('Mon, Jan 18') && t.includes('Computed from the exchange\'s holiday rules'));
+  }
+  // one source failed at the last reading: the last good numbers stay, and it says since when
+  const c = CAL(); c.sources.sep = Object.assign({}, c.sources.sep, { ok: false, checkedAt: '2027-01-04T12:00:00Z' });
+  const P = planning({ 'data/macro/calendar.json': c }), h = { innerHTML: '' };
+  await P.renderFed(h);
+  assert.ok(words(h.innerHTML).includes('couldn\'t be read again on Jan 4, 2027: these are the last good numbers'));
+});
+test('Z315 the Fed page says what reads its path, and every version line moved together', () => {
+  const s = src('app.js'), h = src('index.html');
+  assert.ok(s.includes('<strong>Regime, Bonds and Scenarios</strong> don\'t read it.') && !s.includes('the expected path shifts the modeled yield curve'));
+  for (const f of ['pages/bonds.js', 'pages/scenarios.js']) if (fs.existsSync(path.join(ROOT, f))) assert.ok(!src(f).includes('fedRateExpectation'), f);
+  assert.ok(h.indexOf('planning.js?v=') > h.indexOf('app.js?v='), 'loaded after app.js');
+});
+
 test('Z252 health score growth (SR-F1) - the SEC TTM against the TTM a year earlier when the SEC revenue is trusted; every figure says its period', () => {
   const asf = { MSFT: { end: '2026-09-30', t: { rev: 346445000000 }, b: {}, m: {}, use: { rev: 'sec' }, g: { rev: [0.1791, '2025-09-30', 293812000000] } },
                 QLYS: { end: '2026-09-30', t: { rev: 700e6 }, b: {}, m: {}, use: { rev: 'yahoo' }, g: { rev: [0.107, '2025-09-30', 632e6] } },

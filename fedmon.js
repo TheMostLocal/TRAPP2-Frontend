@@ -68,8 +68,8 @@
 
   function nextMinutes() {
     try {
-      const sched = (typeof FOMC_SCHEDULE_2026 !== 'undefined') ? FOMC_SCHEDULE_2026 : [];
-      const today = new Date().toISOString().slice(0, 10);
+      const sched = ((typeof FOMC_SCHEDULE !== 'undefined') ? FOMC_SCHEDULE : []).filter(x => x.decision !== false);   // z315: across years; a strategy meeting has no statement
+      const today = (typeof etTradingDate === 'function') ? etTradingDate() : new Date().toISOString().slice(0, 10);
       const next = sched.find(x => x.date >= today);
       const prev = [...sched].reverse().find(x => x.date < today);
       const plus21 = d => new Date(Date.parse(d + 'T00:00:00Z') + 21 * 864e5).toISOString().slice(0, 10);
@@ -96,7 +96,7 @@
     const p = m.projections;
     if (!p) return '';
     const last = s => s && s.series && s.series.length ? s.series[s.series.length - 1] : null;
-    const cells = Object.entries(p).map(([k, s]) => { const l = last(s); return l ? kv(esc(s.label.toUpperCase()), `${(+l[1]).toFixed(2)}%`, `latest SEP · ${esc(l[0])}`) : ''; }).join('');
+    const cells = Object.entries(p).map(([k, s]) => { const l = last(s); return l ? kv(esc(s.label.toUpperCase()), `${(+l[1]).toFixed(2)}%`, l[0].slice(5) === '01-01' ? `end of ${esc(l[0].slice(0, 4))}` : `longer run · ${esc(day(l[0]))}`) : ''; }).join('');
     const path = p.FEDTARMD && p.FEDTARMD.series ? p.FEDTARMD.series.slice(-4).map(([d, v]) => `${d.slice(0, 4)}: ${(+v).toFixed(2)}%`).join(' · ') : '';
     return `<div style="margin-top:12px;font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:var(--ink-dim)">SUMMARY OF ECONOMIC PROJECTIONS · MEDIANS</div>
       <div class="fm-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 14px;margin-top:6px">${cells}</div>
