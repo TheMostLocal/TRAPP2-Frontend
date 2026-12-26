@@ -2495,12 +2495,13 @@ test('Z310 Saudi riyal - its history is the official series in every chart, and 
 test('Z309 (1) every visitor loads the books at start-up; the tape shows the backend tape\'s price when the book has none; DES waits for the books', () => {
   const app = src('app.js');
   assert.ok(!app.includes('if (getSheetUrls().length > 0) {\n  loadStockBook(false).catch(() => {});\n}'), 'no longer only for browsers that already had sources');
-  assert.ok(app.includes("the bond ETFs read '—'. loadStockBook seeds the five books' public files, so it runs for all.\nloadStockBook(false).catch(() => {});"));
+  assert.ok(app.includes("the bond ETFs read '—'. loadStockBook seeds the five books' public files, so it runs for all.\nloadStockBook(false).catch(() => {});")
+         || app.includes('function _z313LoadBooksAtStart() { loadStockBook(false).catch(() => {}); }'));   // z313: the same load, after the script is read
   const { _tapePriceOf } = load(['_tapePriceOf'], { globals: { vTapePrice: t => (t === 'SPY' ? { price: 740.23, changePct: 0.4 } : null) } });
   assert.strictEqual(_tapePriceOf('SPY', { ticker: 'SPY', price: null }), 740.23);   // SR-76: a % and no price before
   assert.strictEqual(_tapePriceOf('SPY', { ticker: 'SPY', price: 741 }), 741);       // the book's row first
   assert.strictEqual(_tapePriceOf('XYZ', { ticker: 'XYZ', price: null }), null);
-  assert.ok(app.includes('price: _tapePriceOf(ticker, row),') || app.includes('let price = _tapePriceOf(ticker, row);'))   // z311: the tape then falls back to the dated last close;
+  assert.ok(app.includes('price: _tapePriceOf(ticker, row),') || app.includes('let price = _tapePriceOf(ticker, row);'));   // z311: the tape then falls back to the dated last close
   assert.ok(app.includes("if (!((state.stockbook && state.stockbook.rows) || []).length) { try { await loadStockBook(false); } catch (e) {} }"));
 });
 test('Z309 (2) analyst list calls save - a move the live table refuses ("target") goes as NULL, the call still goes', async () => {
@@ -2681,7 +2682,8 @@ test('Z311 SR-76 the tape shows the last close, dated, when nothing is current -
     MSFT: { price: 480, prevClose: 482, currency: 'USD', converted: true, asOf: '2026-12-25T00:59:00Z' },          // no date: the ET day of asOf
     SAMS: { price: 90000, currency: 'KRW', converted: false, asOf: '2026-12-25T00:59:00Z' },
   } };
-  const f = load(['vTapeLastClose'], { pre: 'const V_TAPE_STALE_MAX_MIN = 24 * 60;\nconst V_TAPE_LAST_CLOSE_MAX_MIN = 7 * 24 * 60;', globals: { VTAPE } });
+  const f = load(['_closeLabelFor', 'vTapeCloseOf', 'vTapeLastClose'], {   // z313: + the helpers it now calls
+ pre: 'const V_TAPE_STALE_MAX_MIN = 24 * 60;\nconst V_TAPE_LAST_CLOSE_MAX_MIN = 7 * 24 * 60;', globals: { VTAPE } });
   const sat = Date.parse('2026-12-26T17:25:00Z');            // the audit: Saturday 12:25 ET, the tape 35 h old
   const lc = f.vTapeLastClose('aapl', sat);
   assert.strictEqual(lc.price, 272.5); assert.strictEqual(lc.label, 'Dec 24 close'); near(lc.changePct, 0.926, 0.001);
@@ -2691,8 +2693,8 @@ test('Z311 SR-76 the tape shows the last close, dated, when nothing is current -
   assert.strictEqual(f.vTapeLastClose('AAPL', Date.parse('2027-01-02T12:00:00Z')), null, 'over 7 days is not a last close');
   assert.strictEqual(f.vTapeLastClose('NOPE', sat), null);
   // the tape uses it only when there's no current price, and the date is in the text itself
-  const b = extract('buildTickerTapeContent');
-  assert.ok(/if \(price == null\) \{[\s\S]*vTapeLastClose\(ticker\)/.test(b));
+  const b = extract('_tapeQuote');   // z313: the rule moved out of buildTickerTapeContent
+  assert.ok(/if \(price == null\) \{[\s\S]*vTapeLastClose\(ticker, nowMs\)/.test(b));
   const fmtRowPrice = (it, p) => '$' + p.toFixed(2);
   const t = load(['_tapePriceText'], { globals: { fmtRowPrice } });
   assert.strictEqual(t._tapePriceText({ price: 272.5, closeLabel: 'Dec 24 close' }), '$272.50 · Dec 24 close');
@@ -2700,6 +2702,111 @@ test('Z311 SR-76 the tape shows the last close, dated, when nothing is current -
   assert.ok(extract('_updateTickerTapePricesInPlace').includes("classList.toggle('is-close', !!it.closeLabel)"), 'a live price replaces the dated close');
   // vTapePrice - which feeds prices into math elsewhere - keeps its 24-hour limit
   assert.ok(extract('vTapePrice').includes('if (age != null && age > V_TAPE_STALE_MAX_MIN) return null;'));
+});
+
+// ------------------------------------------------------------------------------- z313 (Claude Duet, 12-26) ---
+test('Z313 books for every visitor: a browser with nothing stored seeds the five books and loads them (no "0 tickers loaded")', () => {
+  const a = src('app.js');
+  const start = a.indexOf('function _z313LoadBooksAtStart()');
+  const decl = a.indexOf('\nconst DEFAULT_DATA_REPOS = ');
+  assert.ok(start > 0 && decl > start, 'the start-up load sits above the const it needs - so it must wait');
+  const block = a.slice(start, a.indexOf('\n}\n', a.indexOf('} else {', start)) + 3);
+  // the file's own order: the start-up block, then (thousands of lines later) the const and the seeder
+  const seeder = extract('ensureDefaultDataSources');
+  const constLine = /\nconst DEFAULT_DATA_REPOS = [^\n]*\n/.exec(a)[0];
+  const run = (startupCode) => {
+    const stored = [];                                     // a first visit: no sheet URLs, nothing cached
+    const listeners = [];
+    const document = { readyState: 'loading', addEventListener: (ev, fn) => listeners.push([ev, fn]) };
+    const warns = [];
+    const console = { log() {}, warn: (...m) => warns.push(m.join(' ')) };
+    // loadStockBook's first, synchronous step - as in app.js, declared in the same script
+    const stub = 'async function loadStockBook() { ensureDefaultDataSources(); }';
+    const body = `${stub}\n${startupCode}\n${constLine}\n${seeder}\nreturn { fire: () => listeners.forEach(([ev, fn]) => ev === 'DOMContentLoaded' && fn()) };`;
+    const env = new Function('document', 'console', 'GH_RAW', 'getSheetUrls', 'setSheetUrls', 'listeners', 'setTimeout', body)(
+      document, console, 'https://raw.githubusercontent.com/TheMostLocal', () => stored.slice(), u => { stored.length = 0; stored.push(...u); },
+      listeners, fn => fn());
+    return { env, stored, warns };
+  };
+  // before z313: the call ran while the script was read - DEFAULT_DATA_REPOS not yet initialized, the seed failed quietly
+  const old = run('loadStockBook(false).catch(() => {});');
+  assert.strictEqual(old.stored.length, 0, 'nothing seeded');
+  assert.ok(old.warns.some(w => /default-seed failed/.test(w) && /before initialization/.test(w)), old.warns.join(' | '));
+  // z313: the load waits for the whole script, then seeds the five books' master.csv + history manifest
+  const now = run(block);
+  assert.strictEqual(now.stored.length, 0, 'nothing yet while the page is still loading');
+  now.env.fire();
+  assert.strictEqual(now.stored.length, 10);
+  assert.ok(now.stored.includes('https://raw.githubusercontent.com/TheMostLocal/TRAPP2-4/main/data/master.csv'));
+  assert.strictEqual(now.warns.length, 0);
+});
+function z313Tape({ tape, stalePct } = {}) {   // stalePct: what the price-history fallback would say (another day's move)
+  const a = src('app.js');
+  const pre = 'const V_TAPE_STALE_MAX_MIN = 24 * 60;\nconst V_TAPE_LAST_CLOSE_MAX_MIN = 7 * 24 * 60;\nvar _ET_PARTS_FMT = null;\n'
+            + a.slice(a.indexOf('\nconst MKT_OPEN_MIN'), a.indexOf('\n// Kept for back-compat with every existing call site'));   // the market clock: constants, holidays, marketSession, lastTradingDate
+  const names = ['_etParts',
+                 '_closeLabelFor', 'vTapeCloseOf', 'vTapeLastClose', '_tapePriceOf', '_tapeClosedNow', '_tapeRowDate', '_tapeRowDayPct',
+                 '_tapeFallbackCloseDate', '_tapeQuote'];
+  const missing = names.filter(n => !new RegExp('\\n(async )?function ' + n + '\\(').test(a));
+  if (missing.length) throw new Error('missing ' + missing.join(','));
+  const VTAPE = { byTicker: tape || {} };
+  const vTapePrice = () => null;                              // a weekend: the backend tape is past its 24 h limit
+  return load(names.concat(['_tapeChangePctStub']).filter(n => n !== '_tapeChangePctStub'), {
+    pre: pre + 'const _tapeChangePct = () => (typeof STALE_PCT === "number" ? STALE_PCT : null);\n', globals: { VTAPE, vTapePrice, STALE_PCT: stalePct } });
+}
+test('Z313 SR-76 after a reload the tape still dates every old price and shows its %, from the book or the tape', () => {
+  const sat = Date.parse('2026-12-26T18:30:00Z');                  // Saturday 1:30 PM ET, the site check
+  const tape = { MSFT: { price: 466.10, prevClose: 460.21, currency: 'USD', converted: true, asOf: '2026-12-25T00:59:00Z', date: '2026-12-24' } };
+  const f = z313Tape({ tape });
+  // the books loaded (a reload reads them from the 5-minute cache at once): the row's own price, date and move
+  const msft = { ticker: 'MSFT', price: 466.63, rawRow: { date: '2026-12-24', changepct: '1.395015', closeyest: '460.21' } };
+  let q = f._tapeQuote('MSFT', msft, sat);
+  assert.strictEqual(q.price, 466.63); assert.strictEqual(q.closeLabel, 'Dec 24 close'); near(q.pct, 0.01395, 1e-5);
+  // a row with no changepct: price vs closeyest
+  q = f._tapeQuote('GOOGL', { ticker: 'GOOGL', price: 292.91, rawRow: { date: '2026-12-24', closeyest: '289.42' } }, sat);
+  assert.strictEqual(q.closeLabel, 'Dec 24 close'); near(q.pct, 0.01206, 1e-5);
+  // before the books load (z311's case): the tape's close, dated, with its %
+  q = f._tapeQuote('MSFT', { ticker: 'MSFT', price: null }, sat);
+  assert.strictEqual(q.price, 466.10); assert.strictEqual(q.closeLabel, 'Dec 24 close'); near(q.pct, 0.0128, 1e-4);
+  // a row whose sheet 'date' is old: the newer tape close wins
+  q = f._tapeQuote('MSFT', { ticker: 'MSFT', price: 450, rawRow: { date: '2026-12-22' } }, sat);
+  assert.strictEqual(q.price, 466.10);
+  // an index or currency row with no date and no tape point: the last trading day (Dec 25 is a holiday)
+  // the % belongs to the close shown or is left off: a price-history fallback can give another day's move (entry 110:
+  // AMZN +1.91 % and GLD -1.53 %, Dec 18's, beside Dec 24 closes)
+  const g = z313Tape({ tape: { GLD: { price: 412.4, currency: 'USD', converted: true, asOf: '2026-12-25T00:59:00Z', date: '2026-12-24' } }, stalePct: -0.0153 });
+  q = g._tapeQuote('GLD', { ticker: 'GLD', price: null }, sat);
+  assert.strictEqual(q.closeLabel, 'Dec 24 close'); assert.strictEqual(q.pct, null, 'no prevClose on the tape point: no %, not Dec 18');
+  q = g._tapeQuote('AMZN', { ticker: 'AMZN', price: 231.2, rawRow: { date: '2026-12-24' } }, sat);
+  assert.strictEqual(q.pct, null, 'a book row with no move of its own: no %');
+  q = g._tapeQuote('AMZN', { ticker: 'AMZN', price: 231.2, rawRow: { date: '2026-12-24', changepct: '0.35' } }, sat);
+  near(q.pct, 0.0035, 1e-9);
+  // in a session the history fallback still counts (it guards its own date there)
+  assert.strictEqual(g._tapeQuote('AMZN', { ticker: 'AMZN', price: 231.2 }, Date.parse('2026-12-29T16:00:00Z')).pct, -0.0153);
+  q = f._tapeQuote('^GSPC', { ticker: '^GSPC', price: 7400.12, rawRow: { changepct: '0.3' } }, sat);
+  assert.strictEqual(q.closeLabel, 'Dec 24 close'); near(q.pct, 0.003, 1e-9);
+  // a weekday before the open: yesterday's close, not today's
+  const tueEarly = Date.parse('2026-12-29T12:00:00Z');            // Tue 7:00 AM ET
+  assert.strictEqual(f._tapeClosedNow(tueEarly), false, 'pre-market is a session (extended) - unchanged');
+  const tue3am = Date.parse('2026-12-29T08:00:00Z');              // Tue 3:00 AM ET
+  assert.strictEqual(f._tapeQuote('X', { ticker: 'X', price: 10 }, tue3am).closeLabel, 'Dec 28 close');
+  // in a session nothing is dated when a price is current
+  const tueOpen = Date.parse('2026-12-29T16:00:00Z');             // Tue 11:00 AM ET
+  q = f._tapeQuote('MSFT', msft, tueOpen);
+  assert.strictEqual(q.closeLabel, null); assert.strictEqual(q.price, 466.63);
+  // buildTickerTapeContent takes all three from _tapeQuote, and the movers use the same %
+  const b = extract('buildTickerTapeContent');
+  assert.ok(b.includes('const { price, pct, closeLabel } = _tapeQuote(ticker, row);'));
+  assert.ok(b.includes('_pct: _tapeQuote(r.ticker, r).pct'));
+});
+test('Z313 the tape\'s TOP LOSERS lists only names that fell, TOP GAINERS only names that rose', () => {
+  const b = extract('buildTickerTapeContent');
+  assert.ok(b.includes('const topGainers = withMoves.filter(r => r._pct > 0)'));
+  assert.ok(b.includes('const topLosers  = withMoves.filter(r => r._pct < 0)'));
+  // the rule on Dec 24's numbers: KO +0.51 % and XLY +0.52 % were the 'losers' of an up day
+  const withMoves = [{ t: 'KO', _pct: 0.0051 }, { t: 'XLY', _pct: 0.0052 }, { t: 'NVDA', _pct: -0.012 }, { t: 'MU', _pct: 0.03 }];
+  const losers = withMoves.filter(r => r._pct < 0).sort((x, y) => x._pct - y._pct).slice(0, 5).map(r => r.t);
+  assert.deepStrictEqual(losers, ['NVDA']);
 });
 
 // ------------------------------------------------------------------------------------------------ z312 ---
