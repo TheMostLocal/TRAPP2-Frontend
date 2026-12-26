@@ -2702,6 +2702,122 @@ test('Z311 SR-76 the tape shows the last close, dated, when nothing is current -
   assert.ok(extract('vTapePrice').includes('if (age != null && age > V_TAPE_STALE_MAX_MIN) return null;'));
 });
 
+// ------------------------------------------------------------------------------------------------ z312 ---
+// Claude Duet (main channel), 12-26 - Collin's "Fix the Sign out button" (SR-128). A stand-in for the portfolio project's Supabase
+// Auth: the scope rules are those of its own logout handler (supabase/auth internal/api/logout.go, read 12-26) - it reads
+// ?scope= from the query string only, no scope means 'global', an unknown one is a 400 and changes nothing. An access token works
+// until its session ends (it is a signed token); a refresh token is replaced each time it is used.
+function fakeAuth() {
+  const sessions = new Map(), rows = [{ id: 'AAPL-1', position: { ticker: 'AAPL', qty: 100 } }, { id: 'txn:tx-1', position: { ticker: 'AAPL', type: 'buy' } }];
+  const log = [];
+  let n = 0;
+  const srv = { sessions, rows, log, down: false, hold: null };
+  const reply = (status, j) => ({ ok: status < 300, status, json: async () => { if (j === undefined) throw new Error('no body'); return j; } });
+  const grant = (id, user) => { const t = ++n, s = sessions.get(id) || { user, access: [] }; s.access.push(`at-${t}`); s.refresh = `rt-${t}`; sessions.set(id, s); return { access_token: `at-${t}`, refresh_token: `rt-${t}`, expires_in: 3600, user: { id: user, email: `${user}@example.com` } }; };
+  srv.fetch = async (url, opt) => {
+    const u = new URL(url), method = (opt && opt.method) || 'GET', path = u.pathname, bearer = opt.headers.Authorization.replace('Bearer ', '');
+    log.push(`${method} ${path}${u.search}`);
+    if (srv.down) throw new TypeError('Failed to fetch');
+    const mine = [...sessions].find(([, s]) => s.access.includes(bearer));
+    if (path === '/auth/v1/token' && u.searchParams.get('grant_type') === 'password') return reply(200, grant(`s${n + 1}`, JSON.parse(opt.body).email.split('@')[0]));
+    if (path === '/auth/v1/token') {
+      const s = [...sessions].find(([, x]) => x.refresh === JSON.parse(opt.body).refresh_token);
+      const r = s ? reply(200, grant(s[0], s[1].user)) : reply(400, { error_description: 'Invalid Refresh Token: Refresh Token Not Found' });
+      if (srv.hold) await srv.hold;                                      // renewed on the server, the answer still on its way
+      return r;
+    }
+    if (path === '/auth/v1/logout') {
+      if (!mine) return reply(403, { msg: 'invalid JWT' });
+      const scope = u.searchParams.get('scope') || 'global', user = mine[1].user;
+      if (!['global', 'local', 'others'].includes(scope)) return reply(400, { msg: `Unsupported logout scope "${scope}"` });
+      for (const [id, s] of [...sessions]) if (s.user === user && (scope === 'global' || (scope === 'local') === (id === mine[0]))) sessions.delete(id);
+      return reply(204);
+    }
+    if (path === '/rest/v1/portfolio_positions' && method === 'GET') return reply(200, mine ? rows : []);
+    throw new Error('the stand-in got an unexpected request: ' + method + ' ' + url);
+  };
+  return srv;
+}
+// One browser: its own storage, the shipped sign-in functions and the shipped button handler.
+const Z312_CONSTS = ["const PORT_SUPABASE_URL_STORAGE = 'valuatio.portSupabase.url';", "const PORT_SUPABASE_ANON_STORAGE = 'valuatio.portSupabase.anon';", "const PORT_AUTH_STORAGE = 'valuatio.portSupabase.session';"];
+function authBrowser(srv) {
+  const localStorage = fakeStorage(), els = {}, said = [];
+  const el = id => els[id] || (els[id] = { style: {}, textContent: '', value: '', on: {}, addEventListener(t, f) { this.on[t] = f; } });
+  localStorage.setItem('valuatio.portSupabase.url', 'https://port.example');
+  localStorage.setItem('valuatio.portSupabase.anon', 'anon-key');
+  // what else a real browser holds: none of it may change
+  localStorage.setItem('valuatio.portfolio.v1', JSON.stringify([{ id: 'AAPL-1', ticker: 'AAPL', qty: 100 }, { id: 'NEW-1', ticker: 'COST', qty: 5 }]));   // COST: added here, not synced yet
+  localStorage.setItem('valuatio.transactions.v1', '[{"id":"tx-1"}]');
+  localStorage.setItem('valuatio.cashPosition.v1', '94640');
+  localStorage.setItem('valuatio.sheet.url', 'https://sheet.example/a.csv');
+  const names = ['getPortSupabaseUrl', 'getPortSupabaseAnon', 'portSupabaseConfigured', '_portAuthGet', '_portAuthSave', 'portAuthSignedIn', 'portAuthEmail',
+    '_portAuthPost', '_portAuthErr', 'portAuthEnsureFresh', 'portAuthSignIn', 'portAuthSignOut', 'portAuthRender'];
+  const f = load(names, { pre: Z312_CONSTS.join('\n') + '\nlet _portAuthRefreshing = null;', globals: { localStorage, fetch: srv.fetch, document: { getElementById: el } } });
+  const btn = /\ndocument\.getElementById\('port-auth-signout-btn'\)\?\.addEventListener\([\s\S]*?\n\}\);\n/.exec(src('app.js'))[0];
+  new Function('document', 'portAuthSignOut', 'portAuthRender', 'flashStatus', btn)({ getElementById: el }, f.portAuthSignOut, f.portAuthRender, m => said.push(m));
+  return Object.assign(f, { localStorage, els, said, press: () => el('port-auth-signout-btn').on.click(), all: () => Object.fromEntries(localStorage._m) });
+}
+test('Z312 SR-128 Sign out ends that device\'s sign-in only - the iPhone stays signed in and keeps working', async () => {
+  for (const c of Z312_CONSTS) assert.ok(src('app.js').includes(c), c);
+  const srv = fakeAuth(), laptop = authBrowser(srv), phone = authBrowser(srv), other = authBrowser(srv);
+  for (const b of [laptop, phone]) assert.deepStrictEqual(await b.portAuthSignIn('owner@example.com', 'pw'), { ok: true });
+  await other.portAuthSignIn('someone@example.com', 'pw');
+  assert.strictEqual(srv.sessions.size, 3);
+  await laptop.press();
+  assert.ok(!laptop.portAuthSignedIn() && !laptop.portSupabaseConfigured(), 'the laptop is signed out');
+  assert.strictEqual(laptop.els['port-auth-status'].textContent, '○ signed out · the portfolio stays in this browser only');
+  assert.strictEqual(laptop.els['port-auth-signout-btn'].style.display, 'none');
+  assert.ok(/^Signed out on this device · your other devices stay signed in/.test(laptop.said[0]), laptop.said[0]);
+  assert.strictEqual(srv.sessions.size, 2, 'the laptop\'s session is ended on the server, the other two are not');
+  assert.strictEqual(await phone.portAuthEnsureFresh(true), true, 'the phone can still renew its sign-in');
+  assert.ok(phone.portAuthSignedIn() && other.portAuthSignedIn());
+  const r = await srv.fetch('https://port.example/rest/v1/portfolio_positions', { headers: { Authorization: `Bearer ${phone._portAuthGet().access_token}` } });
+  assert.strictEqual((await r.json()).length, 2, 'and still reads the portfolio');
+  // the stand-in does show the old fault: the same call with no scope ends the phone's session too
+  await phone._portAuthPost('logout', {}, phone._portAuthGet().access_token);
+  assert.strictEqual(srv.sessions.size, 1);
+  assert.strictEqual(await phone.portAuthEnsureFresh(true), false);
+});
+test('Z312 SR-128 signing out saves, syncs and removes nothing else - one request, one key', async () => {
+  const srv = fakeAuth(), b = authBrowser(srv);
+  await b.portAuthSignIn('owner@example.com', 'pw');
+  const before = b.all(), rows = JSON.stringify(srv.rows), at = srv.log.length;
+  await b.press();
+  const { 'valuatio.portSupabase.session': gone, ...rest } = before;
+  assert.ok(gone);
+  assert.deepStrictEqual(b.all(), rest, 'only the session key leaves this browser');
+  assert.deepStrictEqual(srv.log.slice(at), ['POST /auth/v1/logout?scope=local'], 'the only request');
+  assert.strictEqual(JSON.stringify(srv.rows), rows);
+  await b.press();                                                       // signed out already: nothing is sent
+  assert.strictEqual(srv.log.length, at + 1);
+});
+test('Z312 SR-128 a token refresh under way can\'t sign the device back in; offline, it still signs out here', async () => {
+  const srv = fakeAuth(), b = authBrowser(srv), phone = authBrowser(srv);
+  await b.portAuthSignIn('owner@example.com', 'pw'); await phone.portAuthSignIn('owner@example.com', 'pw');
+  let go; srv.hold = new Promise(r => { go = r; });
+  const refresh = b.portAuthEnsureFresh(true);                           // coming back to the tab starts one
+  const out = b.press();
+  assert.ok(!b.portAuthSignedIn(), 'signed out at the press, not after the network');
+  go(); srv.hold = null;
+  await Promise.all([refresh, out]);
+  assert.ok(!b.portAuthSignedIn(), 'and still signed out when the refresh lands');
+  assert.strictEqual(srv.sessions.size, 1, 'its session is ended on the server, the phone\'s is not');
+  assert.strictEqual(await phone.portAuthEnsureFresh(true), true);
+  srv.down = true;
+  await phone.press();
+  assert.ok(!phone.portAuthSignedIn());
+});
+test('Z312 SR-128 no other call in the site signs anyone out, and the page says what the button does', () => {
+  const files = fs.readdirSync(ROOT).filter(f => f.endsWith('.js')).concat(fs.readdirSync(path.join(ROOT, 'pages')).map(f => 'pages/' + f), 'index.html');
+  const calls = files.flatMap(f => [...src(f).matchAll(/(?:['"`\/])logout\b[^'"`]*['"`]|\bauth\.signOut\(/g)].map(m => `${f} ${m[0]}`));
+  assert.deepStrictEqual(calls, ["app.js 'logout?scope=local'"]);
+  const h = src('index.html');
+  assert.ok(/id="port-auth-signout-btn"[^>]*title="Signs out this browser only; your other devices stay signed in"/.test(h));
+  assert.ok(h.includes('Each device signs in once and signs out on its own;'));
+  const b = +/var APP_JS_BUILD = '20260615z(\d+)'/.exec(src('app.js'))[1];
+  assert.ok(b >= 312 && h.includes(`app.js?v=20260615z${b}"`) && h.includes(`var want = '20260615z${b}'`));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;
