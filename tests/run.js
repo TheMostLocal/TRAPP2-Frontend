@@ -1201,7 +1201,7 @@ test('Z257 site check SR-79 / SR-80 - the trends board says its time; the bot\'s
   const tr = src('trends.js');
   assert.ok(tr.includes('insideCard(doc, now)') && tr.includes('boardCard(doc, now)') && tr.includes("'Markets board' + asOfNote(doc, now)"));
   assert.ok(/as of \$\{esc\(doc\.etTime\)\} ET, the trends run - the headline is the/.test(tr));
-  assert.ok(src('index.html').includes('trends.js?v=20260615z257'));
+  assert.ok(+(/trends\.js\?v=20260615z(\d+)/.exec(src('index.html')) || [])[1] >= 257);                        // z257 or later (z319 bumped it)
   assert.ok(extract('loadBotPriceHistories').includes('Object.assign(_botCloseCache, gotC)') && !extract('loadBotPriceHistories').includes('_botCloseCache[t] = '), 'the closes switch in at once');
   const mk = (series, closes, bets) => load(['_betTrimEvents', '_betExitRealized', 'botTradePl', 'botSettledStats', '_botSectorBreakdown', 'botRiskMetrics'], { pre: `
     const _botDailySeries = () => ${JSON.stringify(series)};
@@ -2297,7 +2297,7 @@ test('Z298 SR-85 a ticker with no shares cancels the last ticker\'s Monte Carlo 
   assert.strictEqual(timers.filter(t => t.live).length, 0);
   for (const t of timers) t.fn();                                     // even a stray timer lands nowhere
   assert.ok(!globals.mcDrawn);
-  assert.deepStrictEqual(S.mcResults, []);
+  assert.strictEqual(S.mcResults, null);                              // z319: a summary or nothing
   assert.deepStrictEqual(S.results, {});
   assert.strictEqual(els['v-fair'].textContent, '—');
   assert.strictEqual(els['v-mos'].textContent, '—');
@@ -2732,7 +2732,7 @@ test('Z310 Saudi riyal - a Stock Book row like the other pairs: Currencies tab, 
   assert.strictEqual(await F.withOfficialFxRows(null), null);
   // both ways out of the book loader add it
   const f = extract('fetchSheetData');
-  assert.ok(f.includes('return withOfficialFxRows(await fetchAnyDataSource(urls[0]));') && f.includes('return withOfficialFxRows({'));
+  assert.ok(f.includes('return withOfficialFxRows(tagBookPrices(urls[0], await fetchAnyDataSource(urls[0])));') && f.includes('return withOfficialFxRows({'));
   assert.ok(/PRIMED_REFERENCE_TICKERS = \[[\s\S]*?'USDSAR=X'[\s\S]*?\];/.test(src('app.js')));
 });
 test('Z310 Saudi riyal - its history is the official series in every chart, and the Units picker lists it by name', async () => {
@@ -2759,6 +2759,244 @@ test('Z310 Saudi riyal - its history is the official series in every chart, and 
   assert.strictEqual(u.length, 30); near(u[0].v, 1 / 3.75, 1e-12);
   assert.ok(src('numeraire.js').includes("SAR: 'Saudi riyal'"));
   for (const f of ['app.js', 'charts.js', 'numeraire.js']) assert.ok(new RegExp(f.replace('.', '\\.') + '\\?v=20260615z(31\\d|3[2-9]\\d|[4-9]\\d\\d)').test(src('index.html')), f);
+});
+
+// ------------------------------------------------------------------------------- z319 (Claude Duet, 12-26) ---
+// Collin's "Fix those four": the Monte Carlo that dropped its high runs (SR-140) and kept the last ticker's card (SR-119),
+// the yield curve that stopped at Dec 22 (SR-103), the missing 'last saved price' label (SR-92), 'Health Care' (SR-107).
+const MC_FNS = ['costOfEquity', 'wacc', 'dcfValue', 'fallbackDcf', 'monteCarlo', 'mcSummary', 'boxMuller', 'mcCount', 'mcAtText', 'mcRangeText', 'mcStatusText', 'mcWithheldText', 'mcMethodCard', 'deltaTag'];
+function seededMath(seed) {                                     // the shipped code draws from Math.random: a fixed sequence for the tests
+  const M = Object.create(Math); let s = seed >>> 0;
+  M.random = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  return M;
+}
+const mcLoad = (seed = 7) => load(MC_FNS, { pre: `const MC_MIN_IN_RANGE = 0.5; const fmt$ = v => v == null || !isFinite(v) ? '—' : Math.abs(v) >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : '$' + v.toFixed(2);`, globals: { Math: seededMath(seed) } });
+const MC_BASE = { riskFreeRate: 4.5, matureERP: 5.5, domesticCRP: 0, foreignRevenuePct: 30, foreignCRP: 1.5, preTaxCostOfDebt: 6, taxRate: 21, growthYears: 10,
+  terminalGrowth: 2.5, expectedInflation: 2.5, operatingMargin: 15, granularity: 'annual', growthVol: 3, marginVol: 2, discountVol: 1.5 };
+// 2222.SR in dollars: price $7.01, 52-week high $7.46, beta -0.03, 26 % first-year growth; cash flow set so its DCF reads the page's $58
+const ARAMCO = { ...MC_BASE, currentPrice: 7.01, high52: 7.46, low52: 6.05, beta: -0.03, growthRate: 26, fcf: 92.1e9, revenue: 460e9, sharesOutstanding: 242e9, marketCap: 1.696e12, totalDebt: 88e9, cash: 60e9 };
+const PLAIN = { ...MC_BASE, currentPrice: 100, high52: 120, low52: 80, beta: 1, growthRate: 6, fcf: 5e9, revenue: 60e9, sharesOutstanding: 1e9, marketCap: 1e11, totalDebt: 1e10, cash: 5e9 };
+
+test('Z319 SR-140 Aramco: the runs over the cap are counted and there is no percentage - never "100% undervalued" on 47 of 10,000', () => {
+  const f = mcLoad();
+  const mc = f.monteCarlo(ARAMCO, 10000);
+  assert.strictEqual(mc.inRange + mc.high + mc.low + mc.noValue, 10000, 'every run is accounted for');
+  assert.ok(mc.high > 9500 && mc.inRange < 500, JSON.stringify([mc.inRange, mc.high, mc.low]));
+  assert.ok(!mc.ok && mc.median === null && mc.mean === null && mc.probUnder === null);
+  const c = f.mcMethodCard(mc, 7.01, ARAMCO), all = c.sub + c.value + c.delta + c.detail;
+  assert.strictEqual(c.value, '—');
+  assert.ok(/no percentage: too few runs in range/.test(c.delta) && !/P\(undervalued\)/.test(all) && !/100\.0%/.test(all));
+  assert.ok(all.includes(`Only ${mc.inRange} of 10,000 runs landed in $1.51 – $22.38 (a quarter of the 52-week low to three times the 52-week high); ${mc.high.toLocaleString('en-US')} came out above it.`), all);
+  assert.ok(all.includes('beta -0.03, year-1 growth 26.0%, free cash flow $92.10B'), 'it names the inputs to look at');
+  assert.ok(f.mcStatusText(mc).startsWith(`10,000 simulations · ${mc.inRange} in range, ${mc.high.toLocaleString('en-US')} above it`));
+});
+
+test('Z319 SR-140 a company whose runs all land in range reads exactly as before (same draws: median, band, percentage, mean)', () => {
+  const f = mcLoad(11), g = mcLoad(11);
+  const mc = f.monteCarlo(PLAIN, 4000);
+  // the code before z319: keep what is strictly inside, drop the rest
+  const old = [], inp = { ...PLAIN }, mult = Math.max(0.5, Math.min(2.5, ((120 - 80) / 100) / 0.30));
+  for (let k = 0; k < 4000; k++) {
+    inp.growthRate = PLAIN.growthRate + g.boxMuller() * (3 * mult); inp.operatingMargin = Math.max(0, 15 + g.boxMuller() * (2 * mult));
+    inp.beta = Math.max(0.1, 1 + g.boxMuller() * (1.5 * mult / 5));
+    const v = g.dcfValue(inp).perShare; if (v > 20 && v < 360) old.push(v);
+  }
+  old.sort((a, b) => a - b);
+  const pct = p => old[Math.min(Math.floor(old.length * p), old.length - 1)];
+  assert.strictEqual(old.length, 4000, 'none dropped');
+  assert.ok(mc.ok && mc.outside === 0 && mc.noValue === 0);
+  assert.strictEqual(mc.median, pct(0.5)); assert.strictEqual(mc.at(0.05).v, pct(0.05)); assert.strictEqual(mc.at(0.95).v, pct(0.95));
+  near(mc.probUnder, old.filter(v => v > 100).length / 4000, 1e-12); near(mc.mean, old.reduce((a, b) => a + b, 0) / 4000, 1e-9);
+  const c = f.mcMethodCard(mc, 100, PLAIN);
+  assert.strictEqual(c.sub, '4,000 simulations');
+  assert.ok(/P\(undervalued\):<\/strong> \d+\.\d%/.test(c.detail) && !/fell outside/.test(c.detail));
+  assert.strictEqual(f.mcStatusText(mc), '4,000 simulations, all in range');
+});
+
+test('Z319 SR-140 when the cap cuts part of the runs, the percentage and the ranks cover all of them, not the survivors', () => {
+  const { mcSummary, mcAtText, mcMethodCard } = mcLoad();
+  // 100 runs: 5 under the floor ($10), 65 at $11..$75, 30 over the cap ($80); price $40 -> above = $41..$75 + 30 = 65
+  const values = Array.from({ length: 65 }, (_, k) => 11 + k);
+  const mc = mcSummary({ n: 100, values, low: 5, high: 30, above: values.filter(v => v > 40).length + 30, cap: 80, floor: 10, from52: true });
+  assert.ok(mc.ok); assert.strictEqual(mc.usable, 100);
+  assert.strictEqual(mc.probUnder, 0.65, 'the survivors alone said 35 / 65 = 54 %');
+  assert.strictEqual(mc.median, values[45], 'the 51st of all 100 runs, not the middle survivor');
+  assert.strictEqual(mcAtText(mc.at(0.95)), 'over $80.00'); assert.strictEqual(mcAtText(mc.at(0.01)), 'under $10.00');
+  near(mc.mean, (values.reduce((a, b) => a + b, 0) + 30 * 80 + 5 * 10) / 100, 1e-9);
+  const c = mcMethodCard(mc, 40, PLAIN);
+  assert.ok(c.detail.includes('$11.00 – over $80.00') && c.detail.includes('65.0%') && c.detail.includes('35 runs fell outside $10.00 – $80.00'), c.detail);
+  assert.strictEqual(c.sub, '100 simulations · 65 in range');
+  // the line: under half in range, or a middle run beyond an edge -> no numbers at all
+  assert.strictEqual(mcSummary({ n: 100, values: values.slice(0, 49), high: 51, above: 60, cap: 80, floor: 10 }).ok, false);
+  assert.strictEqual(mcSummary({ n: 100, values: values.slice(0, 50), high: 50, above: 60, cap: 80, floor: 10 }).ok, false);
+  assert.strictEqual(mcSummary({ n: 100, values: values.slice(0, 51), high: 49, above: 60, cap: 80, floor: 10 }).ok, true);
+});
+
+test('Z319 SR-140 a run with no finite value is not a low one; a fund with no cash flow or revenue is not simulated', () => {
+  const f = mcLoad();
+  // cheap debt drowning the equity: the discount rate falls under the 2.5 % growth rate
+  const sunk = f.monteCarlo({ ...PLAIN, preTaxCostOfDebt: 0.5, totalDebt: 5e12, marketCap: 1e9 }, 500);
+  assert.strictEqual(sunk.noValue, 500); assert.strictEqual(sunk.low, 0); assert.ok(!sunk.ok);
+  assert.ok(/500 had no value \(discount rate at or below growth\)/.test(f.mcWithheldText(sunk, PLAIN)));
+  const fund = f.monteCarlo({ ...PLAIN, fcf: 0, revenue: 0 }, 500);
+  assert.strictEqual(fund.n, 0); assert.ok(!fund.ok);
+  const c = f.mcMethodCard(fund, 100, PLAIN);
+  assert.ok(c.value === '—' && c.sub === 'Not run' && /no positive free cash flow and no revenue on file/.test(c.detail));
+  // no 52-week range: the bounds are 0 to 20 times the price, and the text says so
+  const no52 = f.monteCarlo({ ...ARAMCO, high52: 0, low52: 0, currentPrice: 1 }, 500);
+  assert.ok(/\$0 – \$20\.00 \(up to 20 times the price\)/.test(f.mcRangeText(no52)));
+});
+
+test('Z319 SR-119 the Monte Carlo card is redrawn when its run lands, and a new ticker starts empty - not with the last one\'s result', () => {
+  const timers = [], seen = [];
+  const globals = {
+    state: { inputs: null, stock: null, results: {}, mcResults: null, mcTimer: null },
+    document: { getElementById: () => ({ textContent: '' }) }, performance: { now: () => 0 },
+    setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: h => { if (h) timers[h - 1] = () => {}; },
+    dcfValue: () => ({}), relativeValue: () => ({}), capmJustified: () => ({}), costOfEquity: () => ({}), wacc: () => 0.08,
+    monteCarlo: i => ({ run: i.ticker }), mcStatusText: () => 'x', renderMonteCarlo: () => {}, renderProjection: () => {}, renderDcfCashNote: () => {},
+    renderResults: () => seen.push([globals.state.stock.ticker, globals.state.mcResults && globals.state.mcResults.run]),
+  };
+  const { recalculate } = load(['clearValuationView', 'recalculate'], { globals });
+  const go = t => { globals.state.stock = { ticker: t }; globals.state.inputs = { sharesOutstanding: 1, currentPrice: 1, ticker: t }; recalculate(); };
+  go('COST'); timers[timers.length - 1]();
+  go('XLE');
+  assert.deepStrictEqual(seen, [['COST', null], ['COST', 'COST'], ['XLE', null]], 'XLE never shows COST\'s run');
+  timers[timers.length - 1]();
+  assert.deepStrictEqual(seen[3], ['XLE', 'XLE']);
+  // the 52-week range that arrives after the first run (it sets the Monte Carlo's range) starts a new one
+  assert.strictEqual((src('app.js').match(/try \{ renderSummary\(stock\); recalculate\(\); \} catch \(e\) \{\}/g) || []).length, 2);
+});
+
+test('Z319 SR-140 the distribution panel: too few runs clears the chart and says why; otherwise it draws the runs in range', () => {
+  const f = mcLoad();
+  const els = {}, calls = [];
+  const ctx = new Proxy({}, { get: (o, k) => k in o ? o[k] : (...a) => { calls.push([k, ...a]); }, set: (o, k, v) => { o[k] = v; return true; } });
+  const el = id => els[id] || (els[id] = { id, innerHTML: 'LAST TICKER', clientWidth: 600, clientHeight: 280, width: 1200, height: 280, getContext: () => ctx });
+  const st = { inputs: ARAMCO, mcResults: f.monteCarlo(ARAMCO, 3000) };
+  const { renderMonteCarlo } = load(['renderMonteCarlo', 'percentile', 'escapeHtml'], { globals: { state: st, document: { getElementById: el }, window: { devicePixelRatio: 1 }, renderValuationConfidenceAudit: () => {},
+    mcWithheldText: f.mcWithheldText, mcAtText: f.mcAtText, mcCount: f.mcCount, mcRangeText: f.mcRangeText, fmt$: v => '$' + (+v).toFixed(2) } });
+  renderMonteCarlo();
+  assert.ok(calls.some(c => c[0] === 'clearRect') && !calls.some(c => c[0] === 'fillRect'), 'an empty chart');
+  assert.ok(/No percentage/.test(els['mc-stats'].innerHTML) && /came out above it/.test(els['mc-stats'].innerHTML) && !/LAST TICKER|P\(undervalued\)/.test(els['mc-stats'].innerHTML));
+  st.inputs = PLAIN; st.mcResults = f.monteCarlo({ ...PLAIN, high52: 58, low52: 42, currentPrice: 50 }, 3000);
+  assert.ok(st.mcResults.ok && st.mcResults.outside > 0, 'a case with part of its runs outside');
+  renderMonteCarlo();
+  assert.ok(calls.filter(c => c[0] === 'fillRect').length === 60);
+  assert.ok(/P\(undervalued\)/.test(els['mc-stats'].innerHTML) && /count in the ranks and the percentage/.test(els['mc-stats'].innerHTML));
+});
+
+test('Z319 SR-92 with the default source setting the books\' price is labelled as saved; a Google Sheet\'s live quote is not', async () => {
+  const run = async (sources, pref = 'auto', quotes = {}) => {
+    const { fetchSheetData, findSheetRow } = load(['fetchSheetData', 'tagBookPrices', 'isRawGitHubUrl', 'findSheetRow'], { globals: {
+      getSheetUrls: () => Object.keys(sources), getSourcePref: () => pref, withOfficialFxRows: d => d, console: { log() {}, warn() {} },
+      fetchAnyDataSource: async u => JSON.parse(JSON.stringify(sources[u])) } });
+    const row = findSheetRow(await fetchSheetData(), 'COST');
+    const { normalizeStock } = load(['normalizeStock', 'sheetNum', 'sheetStr', '_bookFraction', '_earliestIso'], { pre: 'const avNum = v => (v == null || !isFinite(+v)) ? null : +v; const DEFAULTS = { defaultBeta: 1 };', globals: { getHistoryForTicker: () => null } });
+    return normalizeStock({ ticker: 'COST', sheetRow: row, sourcePref: pref, ...quotes });
+  };
+  const BOOK = 'https://raw.githubusercontent.com/TheMostLocal/TRAPP2/main/data/master.csv', SHEET = 'https://docs.google.com/spreadsheets/d/e/x/pub?output=csv';
+  const book = { headers: ['ticker', 'price', 'fetched_at'], rows: [{ ticker: 'COST', price: '1051.810059', fetched_at: '2026-12-26T06:33:39+00:00' }] };
+  const sheet = p => ({ headers: ['ticker', 'price'], rows: [{ ticker: 'COST', price: p, _tab: '0' }] });
+  const { priceAsOf } = load(['priceAsOf'], { pre: 'const fmtNum = v => v.toFixed(2);' });
+  for (const s of [await run({ [BOOK]: book }), await run({ [BOOK]: book, [BOOK + '#2']: { headers: ['ticker'], rows: [] } })]) {   // one source, and merged
+    assert.strictEqual(s.price, 1051.810059); assert.strictEqual(s.priceSaved, true, 'the default setting takes the books first - this read "Sheet (live)"');
+    assert.strictEqual(s.dataSource, "Books' last saved price");
+    assert.ok(priceAsOf(s, Date.parse('2026-12-26T19:00:00Z')).text.startsWith('last saved price (books, not live) · pulled '));
+  }
+  // a live quote answered as well, but the setting put the books first: still saved, and the tooltip gives the quote
+  const both = await run({ [BOOK]: book }, 'auto', { stooq: { close: 1049.5 } });
+  assert.ok(both.priceSaved && /A live quote answered too: 1049\.50/.test(priceAsOf(both).title));
+  // his own Google Sheet quoting live, with the book's row filling its gaps: not a saved price, and the book's time isn't its time
+  const live = await run({ [SHEET]: sheet('1060.25'), [BOOK]: book });
+  assert.strictEqual(live.price, 1060.25); assert.strictEqual(live.priceSaved, false); assert.strictEqual(live.priceSource, 'Sheet (live)');
+  // the sheet has no price (#N/A): the book's fills in, and says so
+  const gap = await run({ [SHEET]: sheet('#N/A'), [BOOK]: book });
+  assert.strictEqual(gap.price, 1051.810059); assert.strictEqual(gap.priceSaved, true);
+  assert.strictEqual(priceAsOf({ ...gap, _priceOverridden: true }).text, 'your price');
+});
+
+test('Z319 SR-107 the Market Wrap and Today\'s Trends say Healthcare, in names and sentences; a fund\'s own name stays', () => {
+  const { sectorWords } = load(['sectorWords']);
+  const w = sectorWords({ periods: { daily: { markets: [{ sym: 'XLV', name: 'Health Care', chg: 0.6 }],
+    notable: ['Health Care: 7 straight higher closes (from Dec 16, 2026)'], bullets: ['Sectors: 11 of 11 up · best Health Care +1.21%'] } }, n: 3, x: null, ok: true });
+  assert.deepStrictEqual(w.periods.daily, { markets: [{ sym: 'XLV', name: 'Healthcare', chg: 0.6 }], notable: ['Healthcare: 7 straight higher closes (from Dec 16, 2026)'], bullets: ['Sectors: 11 of 11 up · best Healthcare +1.21%'] });
+  assert.ok(w.n === 3 && w.x === null && w.ok === true);
+  assert.strictEqual(sectorWords('State Street Health Care Select Sector SPDR ETF'), 'State Street Health Care Select Sector SPDR ETF');
+  assert.ok(src('wrap.js').includes("st.wrap = typeof sectorWords === 'function' ? sectorWords(w) : w;") && src('trends.js').includes("S.doc = typeof sectorWords === 'function' ? sectorWords(doc) : doc;"));
+});
+
+// the Treasury's table as published (home.treasury.gov, read 12-26), in the file's shape
+const TSY_DOC = { tenors: ['1mo', '1.5mo', '2mo', '3mo', '4mo', '6mo', '1yr', '2yr', '3yr', '5yr', '7yr', '10yr', '20yr', '30yr'], rows: [
+  ['2025-12-24', 3.8, null, 3.75, 3.7, 3.68, 3.6, 3.52, 3.5, 3.55, 3.7, 3.9, 4.15, 4.8, 4.82],
+  ['2026-12-21', 4.31, 4.38, 4.45, 4.45, 4.54, 4.65, 4.76, 4.86, 4.86, 4.86, 4.93, 5.02, 5.44, 5.41],
+  ['2026-12-22', 4.34, 4.41, 4.45, 4.45, 4.55, 4.65, 4.74, 4.85, 4.85, 4.86, 4.92, 5.02, 5.44, 5.41],
+  ['2026-12-23', 4.35, 4.42, 4.46, 4.46, 4.57, 4.66, 4.75, 4.86, 4.86, 4.87, 4.93, 5.03, 5.45, 5.42],
+  ['2026-12-24', 4.35, 4.44, 4.48, 4.46, 4.57, 4.66, 4.77, 4.85, 4.85, 4.86, 4.93, 5.04, 5.46, 5.43]] };
+function curveLoad(names, { files = {}, now = '2026-12-26T19:30:00Z', fetched = [], more = {} } = {}) {
+  const a = src('app.js');
+  const cal = a.slice(a.indexOf('\nfunction _etParts('), a.indexOf('\nfunction marketSession('));       // the app's own market calendar
+  class D extends Date { constructor(...x) { super(...(x.length ? x : [Date.parse(now)])); } static now() { return Date.parse(now); } }
+  const srcs = a.slice(a.indexOf('\nconst CURVE_SOURCES = {'), a.indexOf('\n};', a.indexOf('\nconst CURVE_SOURCES = {')) + 3);
+  return load(names, { pre: 'var _ET_PARTS_FMT = null;' + cal + srcs + "\nconst _tsyCurve = { rows: null, at: 0, pending: null }; const GH_RAW = 'https://raw.githubusercontent.com/TheMostLocal';", globals: { Date: D, console: { log() {}, warn() {} }, window: {},
+    fetch: async u => { fetched.push(u); const k = Object.keys(files).find(x => u.includes(x)); return k ? { ok: true, json: async () => JSON.parse(JSON.stringify(files[k])) } : { ok: false, status: 404 }; }, ...more } });
+}
+test('Z319 SR-103 the yield curve is the Treasury\'s own, through Dec 24, and nothing else is fetched; the status gives its date and source', async () => {
+  const fetched = [];
+  const f = curveLoad(['curveDaysBehind', 'treasuryCurveRows', 'loadTreasuryCurve', 'fetchTreasuryYieldCurve', 'curveAsOfText', 'curveForCache'], { files: { 'TRAPP2-ANALYTICS/main/data/macro/treasury_curve.json': TSY_DOC }, fetched,
+    more: { fetchGitHubYieldCurve: async () => { throw new Error('not needed'); }, fetchJsonWithProxies: async () => { throw new Error('not needed'); } } });
+  const c = await f.fetchTreasuryYieldCurve();
+  assert.strictEqual(c.source, 'treasury'); assert.strictEqual(fetched.length, 1);
+  const last = c.rows[c.rows.length - 1];
+  assert.strictEqual(last.date, '2026-12-24'); assert.strictEqual(last['10yr'], 5.04);
+  assert.strictEqual(c.rows.find(r => r.date === '2026-12-22')['2mo'], 4.45, 'the Treasury\'s 2-month, not the halfway 4.39');
+  assert.deepStrictEqual(f.curveAsOfText(c.rows, 'treasury', false), { late: false, text: 'As of Thu, Dec 24, 2026 · U.S. Treasury, daily par yields' });
+  assert.deepStrictEqual(f.curveForCache(c.rows).map(r => r.date), ['2025-12-24', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'], 'the browser copy keeps the day a year back');
+  // how late is late: weekends and holidays don't count, a session counts from 7 PM ET
+  const at = (d, now) => f.curveDaysBehind(d, new Date(now));
+  assert.strictEqual(at('2026-12-22', '2026-12-26T19:30:00Z'), 2);           // Dec 23 and 24; Christmas and the weekend don't count
+  assert.strictEqual(at('2026-12-24', '2026-12-26T19:30:00Z'), 0);
+  assert.strictEqual(at('2026-12-24', '2026-12-28T20:00:00Z'), 0);           // Monday 3 PM ET: not posted yet
+  assert.strictEqual(at('2026-12-24', '2026-12-29T00:30:00Z'), 1);           // Monday 7:30 PM ET
+});
+test('Z319 SR-103 without the Treasury file the page falls back to FRED\'s copy, says so and says it is late; the 2-month bridge is marked', async () => {
+  const obs = (id, v) => ({ observations: [{ date: '2026-12-21', value: v }, { date: '2026-12-22', value: v }] });
+  const files = {}; for (const [id, v] of [['DGS1MO', 4.34], ['DGS3MO', 4.45], ['DGS2', 4.85], ['DGS10', 5.02]]) files[`/macro/${id}.json`] = obs(id, v);
+  const a = src('app.js'), fy = a.slice(a.indexOf('\nconst FRED_YIELD_SERIES = {'), a.indexOf('\n};', a.indexOf('\nconst FRED_YIELD_SERIES = {')) + 3);
+  const mk = extra => { const g = curveLoad(['curveDaysBehind', 'treasuryCurveRows', 'loadTreasuryCurve', 'fetchTreasuryYieldCurve', 'curveAsOfText'], { files: extra, more: {
+    fetchGitHubYieldCurve: load(['fetchGitHubYieldCurve'], { pre: fy, globals: { resolveMacroBase: () => 'https://x/macro/', fetch: async u => { const k = Object.keys(files).find(x => u.endsWith(x)); return k ? { ok: true, json: async () => files[k] } : { ok: false }; } } }).fetchGitHubYieldCurve,
+    fetchJsonWithProxies: async () => null, fetchFredYieldCurve: async () => null, fetchStooqYieldCurve: async () => null } }); return g; };
+  const f = mk({}), c = await f.fetchTreasuryYieldCurve();
+  assert.strictEqual(c.source, 'fred');
+  const t = f.curveAsOfText(c.rows, c.source, false);
+  assert.ok(t.late && t.text === "As of Tue, Dec 22, 2026 · FRED's copy of the Fed's H.15 release, which comes a business day later · 2 trading days behind", t.text);
+  assert.deepStrictEqual(c.rows[1]._est, ['2mo']);
+  assert.ok(extract('renderYieldCurveTable').includes("(today._est || []).includes(key) ? '≈ ' : ''"));
+  // our Treasury job stuck for days: FRED's newer days are added, the Treasury's stand
+  const old = { tenors: TSY_DOC.tenors, rows: [['2026-12-17', 4.31, 4.34, 4.44, 4.4, 4.52, 4.6, 4.73, 4.81, 4.81, 4.82, 4.89, 4.99, 5.41, 5.38]] };
+  const m = await mk({ 'treasury_curve.json': old }).fetchTreasuryYieldCurve();
+  assert.strictEqual(m.source, 'mixed'); assert.deepStrictEqual(m.rows.map(r => r.date), ['2026-12-17', '2026-12-21', '2026-12-22']);
+  // the Bonds tab draws what came back, and keeps its source with the browser copy
+  const lb = extract('loadBondsTab');
+  assert.ok(lb.includes('setCurveStatus(ycStatus, yieldCurve, curve.source);') && lb.includes('curveSource: curve && curve.source') && lb.includes("cached.curveSource || 'fred', true"));
+  assert.ok(extract('renderYieldCurveSvg').includes('findByDaysAgo(365) || yieldCurveData[0]'));
+});
+test('Z319 SR-103 Data > Yield curve and the Regime card end on the same day as the Bonds tab', async () => {
+  const vm = require('vm');
+  const fred = { observations: [{ date: '2026-12-21', value: 4.8 }, { date: '2026-12-22', value: 4.9 }] };
+  const { treasuryCurveRows } = load(['treasuryCurveRows']);
+  const sb = { console, Date, JSON, Math, String, Number, Array, Object, Promise, Map, Set, isFinite, setTimeout: () => 0, document: { addEventListener() {}, getElementById: () => null },
+    fetch: async u => /\/macro\/(DGS\w+)\.json/.test(u) ? { ok: true, json: async () => JSON.parse(JSON.stringify(fred)) } : { ok: false, status: 404 },
+    loadTreasuryCurve: async () => treasuryCurveRows(TSY_DOC) };
+  sb.window = sb; vm.createContext(sb); vm.runInContext(src('datatab.js'), sb);
+  const D = await sb.DataTab._curve.yieldDaily();
+  assert.deepStrictEqual([...D.dates], ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24']);
+  assert.strictEqual(D.tsyFrom, '2026-12-23');
+  assert.deepStrictEqual([...D.rows[3]], [4.35, 4.46, 4.66, 4.77, 4.85, 4.85, 4.86, 4.93, 5.04, 5.46, 5.43], 'Dec 24, 1M to 30Y, the Treasury\'s');
+  assert.deepStrictEqual([...D.rows[1]], Array(11).fill(4.9), 'a day FRED has stays FRED\'s');
+  assert.strictEqual((await sb.DataTab.curveSnapshot()).date, '2026-12-24');
+  sb.loadTreasuryCurve = async () => null;                                  // the file missing: as before
+  assert.deepStrictEqual([...(await sb.DataTab._curve.yieldDaily()).dates], ['2026-12-21', '2026-12-22']);
 });
 
 // ------------------------------------------------------------------------------- z309 (Claude Duet, 12-26) ---
@@ -2898,8 +3136,9 @@ test('Z308 SR-92 the books\' saved price is labelled as saved, not live - with t
   // the cascade order is unchanged: a live quote still wins over the saved price
   const iStooq = ns.indexOf("priceSource = 'Stooq (last close)'"), iYahoo = ns.indexOf("priceSource = 'Yahoo (live)'"), iBooks = ns.indexOf(`priceSource = "Books' last saved price"`);
   assert.ok(iStooq > 0 && iYahoo > iStooq && iBooks > iYahoo);
-  const rs = extract('renderSummary');
-  assert.ok(rs.includes("s.priceSaved ? 'last saved price (books, not live) · ' : ''"));
+  const { priceAsOf } = load(['priceAsOf'], { pre: "const fmtNum = v => v.toFixed(2);" });              // z319: the text itself
+  assert.ok(/^last saved price \(books, not live\) · pulled .* · 13h ago$/.test(priceAsOf({ priceSaved: true, fetched_at: '2026-12-26T06:33:39+00:00' }, Date.parse('2026-12-26T19:33:39Z')).text));
+  assert.ok(extract('renderSummary').includes('const a = priceAsOf(s); asofEl.textContent = a.text; asofEl.title = a.title;'));
   // the build stamp moves with app.js (z223)
   const b = /var APP_JS_BUILD = '(20260615z\d+)'/.exec(a)[1];
   assert.ok(+b.slice(9) >= 308 && src('index.html').includes(`app.js?v=${b}`) && src('index.html').includes(`var want = '${b}'`));

@@ -93,7 +93,7 @@
   async function loadWrap(force) {
     if (!force && st.wrap && Date.now() - st.wrapAt < 300000) return st.wrap;
     const w = await getJSON(`${RAW()}/TRAPP2-ANALYTICS/main/data/wrap/latest.json?_=${Math.floor(Date.now() / (force ? 1000 : 300000))}`);
-    if (w && w._schema) { st.wrap = w; st.wrapAt = Date.now(); st.wrapErr = ''; } else if (!st.wrap) st.wrapErr = 'no wrap file yet (TRAPP2-ANALYTICS data/wrap/latest.json)';
+    if (w && w._schema) { st.wrap = typeof sectorWords === 'function' ? sectorWords(w) : w; st.wrapAt = Date.now(); st.wrapErr = ''; } else if (!st.wrap) st.wrapErr = 'no wrap file yet (TRAPP2-ANALYTICS data/wrap/latest.json)';
     badge();
     return st.wrap;
   }
