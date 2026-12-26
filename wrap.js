@@ -29,6 +29,7 @@
 //  (no token here: nothing is sent, and the Checks tab says so). Only when it changed (its checks, or the wrap behind
 //  it), at most every 15 minutes (and once in 6 hours to show it's alive). The scheduled triage run reads it with the
 //  wrap, Review and the bot's ledger audit and files what it found and fixed in TRAPP2-FIRM reports/.
+//  z317 - YEARLY: the calendar year to date against the S&P 500, last year's final results under it (wrapyear.js draws it).
 //  The button's badge counts errors + stale inputs (red when there is an error). Public files only; stores one
 //  preference (the last tab) and when the report was last sent in localStorage.
 // ============================================================
@@ -37,10 +38,10 @@
   if (typeof window === 'undefined' || window.__valuatioWrap) return;
   window.__valuatioWrap = true;
 
-  const VER = 'z251';
+  const VER = 'z317';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const TAB_KEY = 'valuatio.wrap.tab';
-  const TABS = [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['checks', 'Checks']];
+  const TABS = [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['yearly', 'Yearly'], ['checks', 'Checks']];
   const SEV = {
     error: { icon: '✖', label: 'ERROR', color: 'var(--red)' },
     stale: { icon: '◷', label: 'STALE', color: 'var(--amber)' },
@@ -302,6 +303,7 @@
         if (k === 'daily') ctxFacts(w).forEach(f => L.push('- in context: ' + f.text));
       });
       [['prevWeek', 'LAST WEEK'], ['prevMonth', 'LAST MONTH']].forEach(([k, t]) => { const x = P[k]; if (x) L.push('', `${t} - ${x.headline}`); });
+      if (window.WrapYear) window.WrapYear.lines(w).forEach(x => L.push(x));   // z317
       L.push('', 'INPUTS (as the wrap read them)');
       (w.inputs || []).forEach(i => L.push(`${i.ok ? '' : 'MISSING '}${i.name} · ${i.repo} ${i.path} · ${i.asOf ? fmtET(i.asOf) + ' (' + ago(i.asOf) + ')' : 'n/a'}`));
       if ((w.missingHistory || []).length) L.push('no history: ' + w.missingHistory.join(', '));
@@ -464,6 +466,7 @@
   function periodView(k) {
     const w = st.wrap;
     if (!w) return emptyView();
+    if (k === 'yearly') return window.WrapYear ? window.WrapYear.view(w) : '<div class="wrap-sec wrap-small">The yearly page did not load: reload the page.</div>';   // z317
     const p = (w.periods || {})[k];
     if (!p) return '<div class="wrap-sec wrap-small">No ' + k + ' wrap in the file.</div>';
     const meta = `${dshort(p.from)} close → ${dshort(p.through)} · ${p.sessions} session${p.sessions === 1 ? '' : 's'} · ${p.final ? 'final' : 'provisional'}${p.complete ? '' : (k === 'daily' ? '' : ' · to date')}`;
@@ -538,7 +541,7 @@
     b.style.background = n.error ? 'var(--neg)' : 'var(--amber)';
     b.style.color = n.error ? '#fff' : 'var(--bg)';
     const btn = $('wrap-btn');
-    if (btn) btn.title = `Market wrap · daily / weekly / monthly · ${n.error || 0} error, ${n.stale || 0} stale, ${n.divergence || 0} divergence`;
+    if (btn) btn.title = `Market wrap · daily / weekly / monthly / yearly · ${n.error || 0} error, ${n.stale || 0} stale, ${n.divergence || 0} divergence`;
   }
 
   // ---------------------------------------------------------------- open / close ----
@@ -633,7 +636,7 @@
     btn.className = 'masthead-icon-btn';
     btn.id = 'wrap-btn';
     btn.type = 'button';
-    btn.title = 'Market wrap · daily / weekly / monthly · data checks';
+    btn.title = 'Market wrap · daily / weekly / monthly / yearly · data checks';
     btn.setAttribute('aria-label', 'Open the market wrap');
     btn.innerHTML = ICON + '<span class="notif-badge" id="wrap-badge" style="display:none">0</span>';
     notif.insertAdjacentElement('afterend', btn);
