@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z313';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z314';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -5736,7 +5736,9 @@ function normalizeStock(envelope) {
 // ---------- BUILD INPUT FORM FROM STOCK DATA ----------
 function buildInputs(stock) {
   // Compute initial values (auto-derived, but user can override every one)
-  const fcf = stock.freeCashFlow || ((stock.operatingCashFlow || 0) - stock.capex);
+  // z314 (SR-123): from the statements, dated (dcfcash.js) - never the book's Yahoo freeCashflow estimate. In manual mode
+  // (no stock._dcf) the figures typed or fetched stand as before.
+  const fcf = stock._dcf ? stock._dcf.v : (stock.freeCashFlow || ((stock.operatingCashFlow || 0) - stock.capex));
 
   // Foreign revenue: Yahoo doesn't directly expose it. Use heuristic:
   // - Default 0% for US-only signaling, user adjusts
@@ -5802,8 +5804,52 @@ function buildInputs(stock) {
     granularity: state.inputs.granularity || DEFAULTS.granularity,
     displayMode: state.inputs.displayMode || DEFAULTS.displayMode,
   };
+  applyDcfCash(stock);
 
   renderInputs();
+}
+
+// z314 (Claude Duet, 12-26; SR-123, Collin "Do all five"): the DCF's cash flow from the statements the Financials page shows
+// (dcfcash.js pick(): operating cash flow - capital spending, twelve months, dated and named), with the reason when there is
+// none to trust. `docP` is fetchRepoFinancials(ticker), started with the stock's own fetch; waits `ms` for it, then goes on
+// and marks the figure pending (loadValuation redoes it when the statements land).
+async function dcfCashFor(stock, docP, ms = 4000) {
+  const D = (typeof window !== 'undefined') ? window.DcfCash : null;
+  if (!D || !stock || !stock.ticker) return null;
+  const LATE = {};
+  const doc = await Promise.race([Promise.resolve(docP).catch(() => null), new Promise(r => setTimeout(() => r(LATE), ms))]);
+  const row = stock.sheetRow || {}, tk = String(stock.ticker).toUpperCase();
+  const usd = String(stock.currency || 'USD').toUpperCase() === 'USD' && !/\.[A-Z]{1,4}$/.test(tk);       // asfiled.js's rule
+  const entry = usd && window.AsFiled && typeof window.AsFiled.entry === 'function' ? window.AsFiled.entry(tk) : null;
+  const yes = v => /^(true|1|yes)$/i.test(String(v == null ? '' : v));
+  const p = D.pick({ ticker: tk, industry: row.industry || stock.industry, entry, doc: doc === LATE ? null : doc, rate: _fxRateToUSD, fund: yes(stock.isEtf) || yes(stock.isFund) });
+  if (doc === LATE) p.pending = true;
+  // an ADR's book row is in its reporting currency (TSM: NT$) and _valuationToUsd leaves a USD listing alone: the DCF's
+  // other amounts need the same rate
+  const fin = D.CCY(row.financialcurrency);
+  p.finRate = usd && fin !== 'USD' ? (_fxRateToUSD(fin) || null) : 1;
+  if (p.finRate == null) { p.ok = false; p.code = 'fx'; p.why = `reports in ${fin} and no exchange rate is loaded`; }
+  return p;
+}
+// The figures that go with that cash flow, into state.inputs: revenue, EBITDA, debt and cash in dollars, and the company's
+// own operating margin (every company ran on the 15 % default).
+function applyDcfCash(stock) {
+  const p = stock && stock._dcf, D = (typeof window !== 'undefined') ? window.DcfCash : null, i = state.inputs;
+  if (!p || !D) return;
+  i.fcf = p.v || 0;
+  if (p.finRate > 0 && p.finRate !== 1) for (const k of ['revenue', 'ebitda', 'totalDebt', 'cash']) i[k] = (stock[k] || 0) * p.finRate;
+  if (p.margin != null) i.operatingMargin = p.margin * 100;
+}
+// the source line under "Assumptions" and the cash flow box's label
+function renderDcfCashNote() {
+  const D = (typeof window !== 'undefined') ? window.DcfCash : null, p = state.stock && state.stock._dcf;
+  const el = document.getElementById('dcf-cash-note'), lab = document.querySelector('[data-dcf-label]');
+  if (!D) return;
+  if (lab) lab.textContent = D.label(p);
+  if (!el) return;
+  const out = D.lines(p, v => (v < 0 ? '−' : '') + fmt$(Math.abs(v)), state.results && state.results.noVerdict);
+  el.style.display = out.length ? '' : 'none';
+  el.innerHTML = out.map(x => `<div${/^No verdict/.test(x) ? ' style="color:var(--amber)"' : ''}>${escapeHtml(x)}</div>`).join('');
 }
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -5850,7 +5896,7 @@ const INPUT_GROUPS = [
   // [key, label, unit, tooltip]
   ['currentPrice', 'Current Price', '$', 'Latest market price per share'],
   ['sharesOutstanding', 'Shares Outstanding', '#', 'Diluted shares — used to convert enterprise value to per-share value'],
-  ['fcf', 'Free Cash Flow (TTM)', '$', 'Trailing twelve-month free cash flow. The cash the business actually generates after reinvestment.'],
+  ['fcf', 'Free Cash Flow (TTM)', '$', 'Operating cash flow less capital spending, from the company\'s statements. The line above the boxes gives its dates and source.'],
   ['growthRate', 'Growth Rate (Year 1)', '%', 'NOMINAL expected near-term growth (includes inflation). Damodaran: anchor to history but check feasibility at scale.'],
   ['growthYears', 'Projection Horizon', 'yrs', 'Years until the company reaches stable growth. 5–10 typical, 15–20 for high-growth firms with durable advantages. Cash flows fade linearly to terminal growth.'],
   ['terminalGrowth', 'Terminal Growth (nominal)', '%', 'Perpetual nominal growth after high-growth phase. CANNOT exceed the risk-free rate (the proxy for long-run nominal economic growth).'],
@@ -5985,13 +6031,15 @@ const LARGE_INPUTS = new Set([
 
 function renderInputs() {
   const wrap = document.getElementById('inputs');
-  wrap.innerHTML = INPUT_GROUPS.map(([key, label, unit, tip]) => {
+  const _p = state.stock && state.stock._dcf;                       // z314: the cash flow's source
+  wrap.innerHTML = '<div id="dcf-cash-note" style="grid-column:1/-1;font-family:var(--mono);font-size:11px;line-height:1.5;color:var(--ink-dim);display:none"></div>' + INPUT_GROUPS.map(([key, label, unit, tip]) => {
     const v = state.inputs[key];
     let formatted;
     // z301 (SR-86): no 52-week figure for the listing (7203.T has no daily history in any book and none reported) is
     // 'not known' - the box stays empty with a note, never a 0 that reads as a price
     const unknown52 = (key === 'high52' || key === 'low52') && !(v > 0);
-    if (unknown52) {
+    const unknown = unknown52 || (key === 'fcf' && !!_p && _p.v == null);   // z314: nor a 0 for a cash flow nobody filed
+    if (unknown) {
       formatted = '';
     } else if (typeof v !== 'number') {
       formatted = v;
@@ -6005,13 +6053,14 @@ function renderInputs() {
     return `
       <div class="input-cell">
         <label>
-          <span data-tip="${tip}">${label}</span>
+          <span data-tip="${tip}"${key === 'fcf' ? ' data-dcf-label' : ''}>${label}</span>
           <span class="unit">${unit}</span>
         </label>
-        <input type="text" data-key="${key}" value="${formatted}"${unknown52 ? ' placeholder="not known"' : ''} />
+        <input type="text" data-key="${key}" value="${formatted}"${unknown ? ' placeholder="not known"' : ''} />
       </div>
     `;
   }).join('');
+  renderDcfCashNote();
 
   wrap.querySelectorAll('input').forEach(inp => {
     inp.addEventListener('input', e => {
@@ -6021,6 +6070,12 @@ function renderInputs() {
         : parseFloat(e.target.value);
       if (!isNaN(val)) {
         state.inputs[key] = val;
+        // z314: a cash flow or margin typed in is yours: the DCF runs on it
+        if (state.stock && state.stock._dcf && window.DcfCash) {
+          const p = state.stock._dcf;
+          if (key === 'fcf') state.stock._dcf = Object.assign(window.DcfCash.own(p, val), { was: p.user ? p.was : p.v });
+          if (key === 'operatingMargin') p.userMargin = true;
+        }
         // If the user edited the price, mirror it into state.stock so summary card reflects it
         if (key === 'currentPrice' && state.stock) {
           state.stock.price = val;
@@ -6336,22 +6391,27 @@ function percentile(sorted, p) {
 // coin, an FX pair - SOL-USD, NG=F) returned here before the Monte Carlo timer was cleared, so the LAST ticker's run
 // (7203.T's) landed on its page 200 ms later, and the fair value / margin of safety / method cards kept the last ticker's
 // numbers ("+203.6 % undervalued"). Now the pending run is cancelled, the results are emptied and the page says why.
-function clearValuationView(i) {
+function clearMonteCarlo(why) {                       // z314: also when the DCF has no cash flow to run on
   clearTimeout(state.mcTimer);
   state.mcRunFor = null;
-  state.results = {};
   state.mcResults = [];
+  const get = id => (typeof document !== 'undefined' ? document.getElementById(id) : null);
+  const s = get('mc-status'); if (s) s.textContent = why;
+  for (const id of ['mc-stats', 'val-confidence-audit']) { const el = get(id); if (el) el.innerHTML = ''; }
+  const cv = get('mc-canvas');
+  if (cv && cv.getContext) { const c = cv.getContext('2d'); if (c) c.clearRect(0, 0, cv.width, cv.height); }
+}
+function clearValuationView(i) {
+  state.results = {};
   const t = (state.stock && state.stock.ticker) || (i && i.ticker) || 'This ticker';
   const why = !i || !i.currentPrice ? `${t}: no price yet - no valuation`
     : `${t} has no shares outstanding (a future, a coin, a currency or a fund) - DCF, CAPM, multiples and Monte Carlo don't apply`;
   const set = (id, v) => { const el = typeof document !== 'undefined' ? document.getElementById(id) : null; if (el) el.textContent = v; return el; };
+  const note = typeof document !== 'undefined' ? document.getElementById('dcf-cash-note') : null; if (note && note.style) note.style.display = 'none';   // z314: `why` says it all
   set('v-fair', '—'); set('v-fair-sub', why);
   const mos = set('v-mos', '—'); if (mos) mos.style.color = '';
   const sub = set('v-mos-sub', ''); if (sub) sub.className = 'sub';
-  set('mc-status', why);
-  const st = typeof document !== 'undefined' ? document.getElementById('mc-stats') : null; if (st) st.innerHTML = '';
-  const cv = typeof document !== 'undefined' ? document.getElementById('mc-canvas') : null;
-  if (cv && cv.getContext) { const c = cv.getContext('2d'); if (c) c.clearRect(0, 0, cv.width, cv.height); }
+  clearMonteCarlo(why);
   const m = typeof document !== 'undefined' ? document.getElementById('methods') : null; if (m) m.innerHTML = `<div class="empty">${typeof escapeHtml === 'function' ? escapeHtml(why) : why}</div>`;
   const pw = typeof document !== 'undefined' ? document.getElementById('projection-table-wrap') : null; if (pw) pw.innerHTML = '<div class="empty">DCF unavailable for this instrument</div>';
 }
@@ -6360,13 +6420,26 @@ function recalculate() {
   const i = state.inputs;
   if (!i.sharesOutstanding || !i.currentPrice) { clearValuationView(i); return; }   // z298 (SR-85)
 
-  const dcf = dcfValue(i);
+  // z314 (SR-123): no trustworthy cash flow (a bank, a finance arm, none filed ...) - no DCF, no CAPM perpetuity, no verdict,
+  // and the page says why. What was left, the multiples, is the stock's own P/E and EV/EBITDA x 0.9: not a second opinion.
+  const D = (typeof window !== 'undefined') ? window.DcfCash : null, cash = state.stock && state.stock._dcf;
+  const gate = D ? D.gate(cash, i.fcf, i.operatingMargin) : null;
   const rel = relativeValue(i);
-  const capm = capmJustified(i);
   const coeData = costOfEquity(i);
+  const dcf = gate ? null : dcfValue(i);
+  const capm = gate ? { perShare: null, coe: coeData.coe, why: D.brief(gate) } : capmJustified(i);
   const w = wacc(i);
+  let noVerdict = gate;
+  if (!gate && D && cash && cash.other) {              // two sources > 10 % apart: a verdict only if both give the same one
+    const j = { ...i, fcf: cash.other.v }, v1 = D.verdict(blendFairValue(dcf, rel, capm), i.currentPrice);
+    const v2 = D.gate(cash, j.fcf, j.operatingMargin) ? null : D.verdict(blendFairValue(dcfValue(j), rel, capmJustified(j)), i.currentPrice);
+    if (v1 !== v2) noVerdict = { code: 'dispute', why: 'the two cash flow figures above give different verdicts' };
+  }
+  if (!noVerdict && D && cash && blendFairValue(dcf, rel, capm) == null) noVerdict = { code: 'debt', why: 'no method leaves the shares a value above zero after debt' };
 
-  state.results = { dcf, rel, capm, coeData, wacc: w };
+  state.results = { dcf, rel, capm, coeData, wacc: w, noVerdict };
+  renderDcfCashNote();
+  if (gate) { clearMonteCarlo(`No simulation: ${D.brief(gate)}`); renderResults(); renderProjection(); return; }
 
   // Run Monte Carlo (debounced)
   clearTimeout(state.mcTimer);
@@ -7054,17 +7127,9 @@ function renderResults() {
   const { dcf, rel, capm, coeData, wacc: w } = state.results;
   const price = i.currentPrice;
 
-  // Blended fair value: average of available estimates, weighted toward DCF
-  const candidates = [];
-  if (dcf?.perShare > 0) candidates.push({ v: dcf.perShare, weight: 2 });
-  if (rel.blended > 0) candidates.push({ v: rel.blended, weight: 1 });
-  if (capm.perShare > 0) candidates.push({ v: capm.perShare, weight: 1 });
-
-  let blended = null;
-  if (candidates.length) {
-    const sumW = candidates.reduce((a, c) => a + c.weight, 0);
-    blended = candidates.reduce((a, c) => a + c.v * c.weight, 0) / sumW;
-  }
+  // Blended fair value: average of available estimates, weighted toward DCF (z314: one rule with the saved figure)
+  const none = state.results.noVerdict;
+  const blended = getBlendedFairValue();
 
   document.getElementById('v-fair').textContent = fmt$(blended);
   document.getElementById('v-fair-sub').textContent =
@@ -7073,7 +7138,7 @@ function renderResults() {
   if (!(blended && price)) {                                    // z298 (SR-85): nothing to compare - not the last ticker's
     const el0 = document.getElementById('v-mos'), sub0 = document.getElementById('v-mos-sub');
     if (el0) { el0.textContent = '—'; el0.style.color = ''; }
-    if (sub0) { sub0.textContent = ''; sub0.className = 'sub'; }
+    if (sub0) { sub0.textContent = none ? `NO VERDICT — ${none.why}` : ''; sub0.className = 'sub'; }   // z314
   }
   if (blended && price) {
     const mos = (blended - price) / price;
@@ -7098,8 +7163,8 @@ function renderResults() {
       detail: `
         <strong>WACC:</strong> ${fmtPct(w)}<br>
         <strong>Terminal value share:</strong> ${fmtPct(dcf?.tvFraction)}<br>
-        <strong>Method:</strong> ${dcf?.fallback ? 'Margin-based (FCF≤0)' : 'FCF-based'}<br>
-        <em style="color:var(--ink-faint)">Cash flows projected ${i.growthYears} years, then perpetuity.</em>
+        ${dcf ? `<strong>Method:</strong> ${dcf.fallback ? `Margin-based (FCF≤0), at a ${(+i.operatingMargin).toFixed(1)}% operating margin` : 'FCF-based'}<br>
+        <em style="color:var(--ink-faint)">Cash flows projected ${i.growthYears} years, then perpetuity.</em>` : `<strong>No value:</strong> ${none ? escapeHtml(window.DcfCash.brief(none)) : 'check inputs'}`}
       `
     },
     {
@@ -7134,15 +7199,15 @@ function renderResults() {
       sub: '10,000 simulations',
       value: state.mcResults && state.mcResults.length
         ? fmt$(percentile(state.mcResults, 0.5))
-        : '…',
+        : none && !dcf ? '—' : '…',
       delta: state.mcResults && state.mcResults.length
         ? deltaTag(percentile(state.mcResults, 0.5), price)
-        : '<span style="color:var(--ink-faint)">computing…</span>',
+        : `<span style="color:var(--ink-faint)">${none && !dcf ? '—' : 'computing…'}</span>`,
       detail: state.mcResults && state.mcResults.length ? `
         <strong>5th–95th pctile:</strong> ${fmt$(percentile(state.mcResults, 0.05))} – ${fmt$(percentile(state.mcResults, 0.95))}<br>
         <strong>P(undervalued):</strong> ${(state.mcResults.filter(v => v > price).length / state.mcResults.length * 100).toFixed(1)}%<br>
         <em style="color:var(--ink-faint)">Probability bands across uncertainty in growth, margin, discount.</em>
-      ` : '<em style="color:var(--ink-faint)">Running simulations…</em>'
+      ` : none && !dcf ? `<strong>No value:</strong> ${escapeHtml(window.DcfCash.brief(none))}` : '<em style="color:var(--ink-faint)">Running simulations…</em>'
     },
   ].map(m => `
     <div class="method-card" data-num="${m.num}">
@@ -7170,7 +7235,8 @@ function renderProjection() {
   if (!wrap) return;
   const dcf = state.results.dcf;
   if (!dcf?.schedule) {
-    wrap.innerHTML = '<div class="empty">DCF unavailable — check inputs</div>';
+    const nv = state.results.noVerdict;                 // z314
+    wrap.innerHTML = `<div class="empty">DCF unavailable — ${nv ? escapeHtml(window.DcfCash.brief(nv)) : 'check inputs'}</div>`;
     return;
   }
 
@@ -7369,7 +7435,7 @@ function renderValuationConfidenceAudit() {
   // Reported / computed inputs — high trust
   if (s.price) taggedInputs.push(tagValue(s.price, 'reported', 'Current price (Alpha Vantage / FMP)', null));
   if (s.marketCap) taggedInputs.push(tagValue(s.marketCap, 'reported', 'Market capitalization (live quote)', null));
-  if (i.fcf) taggedInputs.push(tagValue(i.fcf, 'reported', 'TTM free cash flow (filed statements via FMP)', null));
+  if (i.fcf) taggedInputs.push(tagValue(i.fcf, 'reported', s._dcf ? `Free cash flow: ${s._dcf.user ? 'your figure' : s._dcf.savedAt ? 'as saved' : `${s._dcf.src}, ${window.DcfCash.period(s._dcf)}`}` : 'Free cash flow', null));
   if (i.sharesOut) taggedInputs.push(tagValue(i.sharesOut, 'reported', 'Shares outstanding (10-Q via FMP)', null));
   if (i.eps) taggedInputs.push(tagValue(i.eps, 'reported', 'TTM earnings per share (filed)', null));
   if (i.bookValue) taggedInputs.push(tagValue(i.bookValue, 'reported', 'Book value per share (filed)', null));
@@ -7459,6 +7525,7 @@ function saveCurrent() {
     price: state.inputs.currentPrice,
     fairValue: getBlendedFairValue(),
     inputs: { ...state.inputs },
+    cash: state.stock._dcf ? { user: !!(state.stock._dcf.user || state.stock._dcf.savedAt), end: state.stock._dcf.end, src: state.stock._dcf.src } : null,   // z314
     savedAt: new Date().toISOString(),
   };
   // Replace previous valuation for the same ticker
@@ -7471,7 +7538,11 @@ function saveCurrent() {
 
 function getBlendedFairValue() {
   if (!state.results || !state.results.rel) return null;      // z298: no valuation for this ticker (clearValuationView)
+  if (state.results.noVerdict) return null;                   // z314: no verdict on the page, none saved
   const { dcf, rel, capm } = state.results;
+  return blendFairValue(dcf, rel, capm);
+}
+function blendFairValue(dcf, rel, capm) {
   const cands = [];
   if (dcf?.perShare > 0) cands.push({ v: dcf.perShare, w: 2 });
   if (rel.blended > 0) cands.push({ v: rel.blended, w: 1 });
@@ -7498,7 +7569,7 @@ function renderSaved() {
         <div class="s-name">${v.name}</div>
         <div class="s-val">
           ${fmt$(v.price, 2, v.savedAt)} → ${fmt$(v.fairValue, 2, v.savedAt)}
-          <span style="color:${mosColor}">(${mos >= 0 ? '+' : ''}${mos?.toFixed(1)}%)</span>
+          <span style="color:${mosColor}">(${mos == null ? 'no verdict' : `${mos >= 0 ? '+' : ''}${mos.toFixed(1)}%`})</span>
         </div>
         <div class="s-date">${new Date(v.savedAt).toLocaleString()}</div>
       </div>
@@ -8056,8 +8127,11 @@ async function loadValuation(savedRecord = null) {
   let _ok = false;
   if (_ls) _ls.begin(ticker);
   try {
+    const _docP = Promise.all([/[=^]|-USD$/.test(ticker) ? null : fetchRepoFinancials(ticker), window.AsFiled ? window.AsFiled.load() : null]).then(x => x[0]);   // z314: the statements, alongside the quote
+    _docP.catch(() => {});
     const raw = await fetchStock(ticker);
     const stock = _valuationToUsd(normalizeStock(raw));   // z258: a foreign listing's model runs in USD
+    stock._dcf = await dcfCashFor(stock, _docP);
     state.stock = stock;
     // Merge any richer fetched financial fields back into the stockbook row so
     // the Research tab gains coverage from what valuation pulled (foreign ADRs
@@ -8093,7 +8167,13 @@ async function loadValuation(savedRecord = null) {
     // If we're loading a saved valuation, overlay the saved inputs on top
     // of the freshly-fetched data so the user's manual overrides persist.
     if (savedRecord && savedRecord.inputs) {
+      // z314: a cash flow you typed (or saved before the source was recorded) stays yours; one the page read is read again
+      const _own = !savedRecord.cash || savedRecord.cash.user, _now = state.inputs.fcf;
       Object.assign(state.inputs, savedRecord.inputs);
+      if (stock._dcf) {
+        if (_own && savedRecord.inputs.fcf) stock._dcf = Object.assign(window.DcfCash.own(stock._dcf, savedRecord.inputs.fcf), { user: false, savedAt: savedRecord.savedAt, now: stock._dcf.v, userMargin: true });
+        else state.inputs.fcf = _now;
+      }
       // Sync overridden price / market cap back to state.stock for the summary card
       if (savedRecord.inputs.currentPrice) {
         state.stock.price = savedRecord.inputs.currentPrice;
@@ -8108,6 +8188,11 @@ async function loadValuation(savedRecord = null) {
     renderSummary(stock);
     recalculate();
     if (_models) _models(true);
+    // z314: the statements took longer than the wait - redo the cash flow when they land, unless you typed your own
+    if (stock._dcf && stock._dcf.pending) dcfCashFor(stock, _docP, 60000).then(p => {
+      if (!p || state.stock !== stock || !stock._dcf || stock._dcf.user || stock._dcf.savedAt) return;
+      p.pending = false; stock._dcf = p; applyDcfCash(stock); renderInputs(); recalculate();
+    }).catch(() => {});
     // z301 (Claude Duet, SR-86): no reported 52-week range (7203.T) - take it from the book's daily closes, the
     // same history the TA chart draws, converted at the listing's rate; then refresh the card and the inputs
     fill52wFromBook(stock).then(ok => {
@@ -18245,7 +18330,8 @@ function fnPORT() {
   const totalUpside = saved.reduce((sum, v) => {
     if (v.fairValue && v.price) return sum + (v.fairValue - v.price) / v.price;
     return sum;
-  }, 0) / saved.length;
+  }, 0) / (saved.filter(v => v.fairValue && v.price).length || 1);
+  const none = saved.filter(v => !v.fairValue).length;          // z314: saved with no verdict - in no count and not in the average
   setFnOverlayBody(`
     <div class="fn-section">
       <h3>Portfolio Summary · ${saved.length} saved valuations</h3>
@@ -18253,7 +18339,8 @@ function fnPORT() {
         <div><div class="l">Avg Margin of Safety</div><div class="v" style="color:${totalUpside > 0 ? 'var(--pos)' : 'var(--neg)'}">${(totalUpside * 100).toFixed(1)}%</div></div>
         <div><div class="l">Undervalued</div><div class="v up">${saved.filter(v => v.fairValue > v.price * 1.1).length}</div></div>
         <div><div class="l">Fair</div><div class="v">${saved.filter(v => v.fairValue && Math.abs(v.fairValue - v.price) <= v.price * 0.1).length}</div></div>
-        <div><div class="l">Overvalued</div><div class="v down">${saved.filter(v => v.fairValue < v.price * 0.9).length}</div></div>
+        <div><div class="l">Overvalued</div><div class="v down">${saved.filter(v => v.fairValue && v.fairValue < v.price * 0.9).length}</div></div>${none ? `
+        <div><div class="l">No verdict</div><div class="v">${none}</div></div>` : ''}
       </div>
     </div>
     <div class="fn-section">
@@ -19764,13 +19851,6 @@ async function autoMergeFmpToAssumptions(ticker) {
       touched = true;
     }
   };
-  // Always overwrite (use FMP as truth source for these specific values)
-  const setAlways = (key, val) => {
-    if (val == null || !isFinite(val)) return;
-    i[key] = val;
-    touched = true;
-  };
-
   if (income && income.length > 0) {
     const inc = income[0];
     setIfEmpty('revenue', inc.revenue);
@@ -19780,7 +19860,7 @@ async function autoMergeFmpToAssumptions(ticker) {
     if (inc.operatingIncome && inc.revenue) {
       const opMargin = (inc.operatingIncome / inc.revenue) * 100;
       // Only auto-fill if current is the default 15
-      if (Math.abs(i.operatingMargin - 15) < 0.5) {
+      if (Math.abs(i.operatingMargin - 15) < 0.5 && !(state.stock && state.stock._dcf && state.stock._dcf.margin != null)) {   // z314: not over the company's own
         i.operatingMargin = opMargin;
         touched = true;
       }
@@ -19797,21 +19877,19 @@ async function autoMergeFmpToAssumptions(ticker) {
 
   if (balance && balance.length > 0) {
     const bal = balance[0];
-    setAlways('totalDebt', bal.totalDebt);
-    setAlways('cash', bal.cashAndCashEquivalents);
+    // z314 (SR-123): the last fiscal year's balance only where the book has none - it replaced the newest quarter's
+    setIfEmpty('totalDebt', bal.totalDebt);
+    setIfEmpty('cash', bal.cashAndCashEquivalents);
   }
 
   if (cashflow && cashflow.length > 0) {
-    const cf = cashflow[0];
-    // Use Free Cash Flow if available, otherwise OCF - CapEx
-    let fcf = cf.freeCashFlow;
-    if (fcf == null && cf.operatingCashFlow != null && cf.capitalExpenditure != null) {
-      fcf = cf.operatingCashFlow + cf.capitalExpenditure; // capex is negative
-    }
-    if (fcf != null && isFinite(fcf)) {
-      // Always overwrite when FMP provides — this is the most accurate source
-      i.fcf = fcf;
-      touched = true;
+    // z314 (SR-123): the last FISCAL YEAR's cash flow used to replace the trailing figure under the same 'TTM' label (UNH
+    // $16.07B for FY2025 against $22.83B). Now it only fills in for a company whose statements we don't hold, and says so.
+    const s = state.stock, D = window.DcfCash;
+    if (D && s && s._dcf && s._dcf.code === 'none' && !s._dcf.user && s.ticker === ticker) {
+      const p = D.pick({ ticker, industry: (s.sheetRow || {}).industry || s.industry, entry: null, rate: _fxRateToUSD,
+        doc: { cashflow: [{ ...cashflow[0], _src: 'fmp' }], income: (income || []).slice(0, 1), financialCurrency: cashflow[0].reportedCurrency || 'USD' } });
+      if (p.v != null) { p.finRate = s._dcf.finRate; s._dcf = p; applyDcfCash(s); touched = true; }
     }
   }
 
