@@ -3610,6 +3610,25 @@ test('Z314 wiring - the page reads the statements, FMP no longer overwrites with
   near(state.inputs.fcf, 16.1e9, 1); assert.deepStrictEqual([D.label(state.stock._dcf), state.stock._dcf.src], ['Free Cash Flow (fiscal year)', 'FMP\'s copy of the statements']);
 });
 
+// ------------------------------------------------------------------------------- z320 (Claude Duet, 12-26) ---
+test('Z320 the tape dates a book price by its close, not by the day the pipeline ran ("Dec 26 close" on a Saturday)', () => {
+  const f = z313Tape({});
+  const sat = Date.parse('2026-12-26T19:52:00Z');                 // the live check, Saturday 2:52 PM ET
+  // TRAPP2's master.csv on 12-26: date 2026-12-26 (the run) over Dec 24's close
+  let q = f._tapeQuote('AAPL', { ticker: 'AAPL', price: 345.67, rawRow: { date: '2026-12-26', changepct: '0.95' } }, sat);
+  assert.strictEqual(q.closeLabel, 'Dec 24 close'); near(q.pct, 0.0095, 1e-9);
+  // a Sunday run, Christmas Day: still the Dec 24 close
+  assert.strictEqual(f._tapeQuote('X', { ticker: 'X', price: 1, rawRow: { date: '2026-12-27' } }, Date.parse('2026-12-27T15:00:00Z')).closeLabel, 'Dec 24 close');
+  assert.strictEqual(f._tapeQuote('X', { ticker: 'X', price: 1, rawRow: { date: '2026-12-25' } }, sat).closeLabel, 'Dec 24 close');
+  // a trading day's own date, after its close, stays that day; before the open it can't be that day's close yet
+  assert.strictEqual(f._tapeQuote('X', { ticker: 'X', price: 1, rawRow: { date: '2026-12-28' } }, Date.parse('2026-12-29T01:00:00Z')).closeLabel, 'Dec 28 close');
+  assert.strictEqual(f._tapeQuote('X', { ticker: 'X', price: 1, rawRow: { date: '2026-12-29' } }, Date.parse('2026-12-29T08:00:00Z')).closeLabel, 'Dec 28 close');
+  // the tape's own close and a row's now agree, so the newer-wins test compares real closes
+  const g = z313Tape({ tape: { MSFT: { price: 466.10, prevClose: 460.21, currency: 'USD', converted: true, asOf: '2026-12-25T00:59:00Z', date: '2026-12-24' } } });
+  q = g._tapeQuote('MSFT', { ticker: 'MSFT', price: 466.63, rawRow: { date: '2026-12-26', changepct: '1.395015' } }, sat);
+  assert.strictEqual(q.closeLabel, 'Dec 24 close'); assert.strictEqual(q.price, 466.63, 'a tie keeps the book row');
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;
