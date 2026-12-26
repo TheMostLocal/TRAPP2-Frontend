@@ -941,6 +941,89 @@ test('Z315 the Fed page says what reads its path, and every version line moved t
   assert.ok(h.indexOf('planning.js?v=') > h.indexOf('app.js?v='), 'loaded after app.js');
 });
 
+// ------------------------------------------------------------------------------------------------ z316 ---
+// The calendar page: one month with the Fed, inflation, jobs and growth dates, the closed days and earnings - each date
+// confirmed or estimated, never guessed.
+const EARN = () => ({ asOf: '2026-12-26T19:32:24Z', tickers: {
+  AAPL: { next: { date: '2027-01-28', time: 'AMC', est: 2.96, st: 'e' }, last: '2026-11-02' },
+  JPM: { next: { date: '2027-01-14', time: 'BMO', est: 5.87, st: 'c', call: '2027-01-14T08:30' }, last: '2026-10-13' },
+  STZ: { next: { date: '2027-01-06', time: 'AMC', est: 2.75, st: 'c', call: '2027-01-07T08:00' }, last: '2026-10-06' },
+  NKE: { next: null, last: '2026-12-17' },
+  OLD: { next: { date: '2026-12-22', time: 'AMC', est: 1, st: 'e' }, last: '2026-09-22' },
+  'BRK-B': { next: { date: '2027-02-27', time: 'BMO', est: 5, st: 'e' }, last: '2026-11-07' },
+  ZZZ: { next: { date: '2027-01-14', st: 'c' }, last: null } } });                     // not a member: never shown
+const UNI = { indices: { SPY: { name: 'S&P 500', members: [['AAPL', 0.078], ['BRK-B', 0.016], ['JPM', 0.014], ['NKE', 0.001], ['OLD', 0.0005], ['STZ', 0.0004], ['GONE', 0.0001]].map(([ticker, weight]) => ({ ticker, weight, name: ticker + ' INC', sector: 'Technology' })) },
+  DIA: { name: 'Dow 30', members: [{ ticker: 'JPM', weight: 0.04, name: 'JPM', sector: 'Financials' }] } } };
+async function calendar(iso, over = {}) {
+  const files = Object.assign({ 'data/macro/calendar.json': CAL(), 'data/earnings/calendar.json': EARN(), 'data/earnings/universe.json': UNI }, over);
+  Object.keys(files).forEach(k => files[k] || delete files[k]);
+  const D = clockAt(iso), P = planning(files, iso), t = load(['_etParts', 'etTradingDate'], { pre: CLOCK_PRE, globals: { Date: D } });
+  const f = async url => { const k = Object.keys(files).find(x => url.split('?')[0].endsWith(x)); return k ? { ok: true, status: 200, json: async () => files[k] } : { ok: false, status: 404 }; };
+  const win = { Planning: P }, sch = new Function(FED_PRE + '\nreturn FOMC_SCHEDULE;')();
+  new Function('window', 'fetch', 'Date', 'etTradingDate', 'FOMC_SCHEDULE', src('calendar.js'))(win, f, D, t.etTradingDate, sch);
+  const C = win.CalendarTab;
+  C._S.ym = C.startMonth(t.etTradingDate());
+  await C.load();
+  return { C, S: C._S, text: () => words(C.view().replace(/<style>[^]*?<\/style>/g, '')) };
+}
+test('Z316 the calendar opens on the month that matters: January from a week before December ends, then with the year', async () => {
+  const ym = async iso => (await calendar(iso)).S.ym;
+  assert.strictEqual(await ym('2026-12-23T17:00:00Z'), '2026-12');
+  assert.strictEqual(await ym('2026-12-26T17:00:00Z'), '2027-01', 'a closed Saturday, five days left');
+  assert.strictEqual(await ym('2027-01-01T04:30:00Z'), '2027-01', '11:30 PM on New Year\'s Eve in New York');
+  assert.strictEqual(await ym('2027-01-01T05:30:00Z'), '2027-01', 'the first minutes of 2027');
+  assert.strictEqual(await ym('2027-01-27T17:00:00Z'), '2027-02');
+  const { C } = await calendar('2026-12-26T17:00:00Z');
+  assert.deepStrictEqual([C.addMonth('2026-12', 1), C.addMonth('2027-01', -1), C.addMonth('2027-11', 3)], ['2027-01', '2026-12', '2028-02']);
+});
+test('Z316 January 2027: every date in its place, closed days said, a date confirmed only when the company set it', async () => {
+  const k = await calendar('2026-12-26T17:00:00Z'), t = k.text();
+  assert.ok(t.includes('Fed decision Jan 27 · CPI Jan 13 · PCE Jan 28 · jobs report Jan 8 · 3 S&P 500 companies due to report: 2 confirmed, 1 estimated.'), t.slice(0, 500));
+  assert.ok(/Fri 1 Market closed New Year's Day/.test(t) && /Mon 18 Market closed Martin Luther King Jr\. Day/.test(t));
+  assert.ok(/Wed 13 Consumer prices \(CPI\) 8:30 AM ET · December 2026/.test(t) && /Wed 27 Fed rate decision 2:00 PM ET · meeting of Jan 26-27/.test(t));
+  assert.ok(/Thu 14 1 report Producer prices \(PPI\) 8:30 AM ET · December 2026 JPM Fri 15/.test(t) && /Thu 28 1 report .* ~AAPL Fri 29/.test(t), 'the estimate carries its mark');
+  assert.ok(!t.includes('ZZZ') && !t.includes('GONE') && !t.includes('OLD'));
+  k.S.open = '2027-01-06';
+  const d = k.text();
+  assert.ok(d.includes('Wednesday, January 6, 2027') && /after the close STZ STZ INC Technology confirmed by the company call Jan 7, 8:00 AM ET \$2\.75/.test(d), d.slice(-900));
+  k.S.open = '2027-01-28';
+  assert.ok(/8:30 AM GDP US Q4 2026, first estimate scheduled by the BEA/.test(k.text()) && /~AAPL AAPL INC Technology estimated \$2\.96/.test(k.text()));
+  k.S.show = 'fed'; k.S.open = null;
+  assert.ok(!/~AAPL Fri|Consumer prices/.test(k.text()) && k.text().includes('Fed rate decision'));
+  k.S.show = 'all'; k.S.ix = 'DIA';
+  assert.ok(k.text().includes('1 of the Dow 30 due to report: 1 confirmed, 0 estimated'));
+});
+test('Z316 the months around it: who reported, a date that passed, a Saturday report, the strategy meeting, the early close', async () => {
+  const k = await calendar('2026-12-26T17:00:00Z');
+  k.S.ym = '2026-12';
+  let t = k.text();
+  assert.ok(/Thu 17 1 report ✓NKE/.test(t) && t.includes('1 expected date passed with no report on file: left out.') && !/~OLD/.test(t), t.slice(0, 700));
+  assert.ok(t.includes("The inflation, jobs and growth dates on file are 2027's: none for December 2026."));
+  assert.ok(/Fri 25 Market closed/.test(t) && /Wed 9 Fed rate decision|Thu 24 Closes 1 PM ET/.test(t));
+  k.S.ym = '2027-02'; assert.ok(/On a weekend: Sat, Feb 27 ~BRK-B/.test(k.text()));
+  k.S.ym = '2027-10'; t = k.text();
+  assert.ok(/Wed 27 Fed strategy meeting no rate decision/.test(t) && t.includes('no Fed decision'));
+  k.S.ym = '2027-11'; assert.ok(/Fri 26 Closes 1 PM ET/.test(k.text()) && /Thu 25 Market closed Thanksgiving/.test(k.text()));
+  k.S.ym = '2028-03'; assert.ok(k.text().includes("dates on file are 2027's: none for March 2028."));
+});
+test('Z316 a source is down: the page names it and shows the rest', async () => {
+  let t = (await calendar('2026-12-26T17:00:00Z', { 'data/macro/calendar.json': null })).text();
+  assert.ok(t.includes("The inflation, jobs and growth dates couldn't be read (HTTP 404).") && t.includes('Fed decision Jan 27') && /Mon 18 Market closed/.test(t) && /JPM/.test(t) && !/Consumer prices/.test(t), t.slice(0, 600));
+  t = (await calendar('2026-12-26T17:00:00Z', { 'data/earnings/calendar.json': null })).text();
+  assert.ok(t.includes("The earnings dates couldn't be read (HTTP 404).") && /Wed 13 Consumer prices/.test(t) && !/JPM/.test(t));
+  t = (await calendar('2026-12-26T17:00:00Z', { 'data/earnings/universe.json': null })).text();
+  assert.ok(t.includes("The list of index members couldn't be read (HTTP 404), so earnings are left out.") && /Fed rate decision/.test(t));
+  const old = EARN(); Object.values(old.tickers).forEach(r => { if (r.next) { delete r.next.st; delete r.next.call; } });
+  t = (await calendar('2026-12-26T17:00:00Z', { 'data/earnings/calendar.json': old })).text();
+  assert.ok(t.includes('0 confirmed, 3 estimated') && t.includes('every one is shown as an estimate') && /~JPM/.test(t), 'the file from before z316');
+});
+test('Z316 the page is reachable, and the Earnings pages say whose date it is', () => {
+  const h = src('index.html'), n = src('navgroups.js'), e = src('earnings.js');
+  assert.ok(h.includes('data-panel="calendar"') && h.includes('id="calendar-mount"') && n.includes("['calendar', 'Calendar']") && n.includes("tab === 'calendar'"));
+  assert.ok(h.indexOf('calendar.js?v=') > h.indexOf('planning.js?v=') && /navgroups\.js\?v=20260615z316/.test(h) && /earnings\.js\?v=20260615z316/.test(h));
+  assert.ok(e.includes('setBy(nx.status)') && e.includes("u.st === 'c' ? 'confirmed' : 'estimated'"));
+});
+
 test('Z252 health score growth (SR-F1) - the SEC TTM against the TTM a year earlier when the SEC revenue is trusted; every figure says its period', () => {
   const asf = { MSFT: { end: '2026-09-30', t: { rev: 346445000000 }, b: {}, m: {}, use: { rev: 'sec' }, g: { rev: [0.1791, '2025-09-30', 293812000000] } },
                 QLYS: { end: '2026-09-30', t: { rev: 700e6 }, b: {}, m: {}, use: { rev: 'yahoo' }, g: { rev: [0.107, '2025-09-30', 632e6] } },
