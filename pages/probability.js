@@ -255,7 +255,8 @@ function probCrossSignals(thesis, sbRow, currentPrice) {
   // Rate-sensitive sectors (real estate, utilities, regional banks, long-duration
   // growth, homebuilders) move with the expected rate path. An easing bias is a
   // tailwind for rate-cut beneficiaries; tightening is a headwind. Uses the
-  // blended market+user expectation from the Fed tab.
+  // blended market+user expectation from the Fed tab; z324: with no odds
+  // entered, the Fed's own forecast (Collin 12-26); without that, no change.
   try {
     if (typeof fedRateExpectation === 'function') {
       const fed = fedRateExpectation();
@@ -275,6 +276,7 @@ function probCrossSignals(thesis, sbRow, currentPrice) {
         subSignals.fed = direction === 'above' ? pAbove : 1 - pAbove;
         diag.fed = {
           stance: fed.stance,
+          basis: fed.basis,
           expectedBpsChange: +fed.expectedBpsChange.toFixed(0),
           sectorSensitivity: sensitivity,
           push: +push.toFixed(2),
@@ -433,6 +435,8 @@ async function computeThesisProbability(thesis) {
   // Single component (with internal sub-signal breakdown) to avoid double-counting
   // overlap with AI Inference and to keep the UI uncluttered. Each sub-signal is
   // independently calibrated and weak ones (missing data) drop out gracefully.
+  // z324: the Fed's forecast and today's rate are read first (shared by all theses, 4 seconds at most)
+  try { if (window.Planning && window.Planning.ready) await window.Planning.ready(); } catch (e) {}
   const crossResult = probCrossSignals(thesis, sbRow, currentPrice);
 
   const components = {
@@ -1428,7 +1432,7 @@ function renderThesisCard(thesis, result) {
               cd?.note || 'No peers/sector/fundamentals/technicals available');
           }
           const subs = cd.subSignals || {};
-          const labelByKey = { peer: 'Peers', etf: 'Sector ETF', fund: 'Fundamentals', tech: 'Technicals' };
+          const labelByKey = { peer: 'Peers', etf: 'Sector ETF', fund: 'Fundamentals', tech: 'Technicals', fed: 'Fed' };
           // Show abbreviated breakdown in the hint
           const inputs = Object.keys(subs);
           const hintParts = inputs.map(k => {
@@ -1437,7 +1441,10 @@ function renderThesisCard(thesis, result) {
             const color = v > 0.55 ? 'var(--pos)' : v < 0.45 ? 'var(--neg)' : 'var(--ink-faint)';
             return `<span style="color:${color}">${labelByKey[k] || k} ${pct}%</span>`;
           });
-          const hint = `${cd.inputCount}/4 inputs: ${hintParts.join(' · ')}`;
+          // z324: what the Fed number rests on
+          const fd = cd.diag?.fed || {}, bps = fd.expectedBpsChange;
+          const fedFrom = subs.fed == null ? '' : ` · Fed: ${fd.basis === 'forecast' ? `its own forecast, ${bps >= 0 ? '+' : ''}${bps}bps by year-end` : fd.basis === 'odds' ? 'the odds on the Fed page' : 'no change assumed'}`;
+          const hint = `${cd.inputCount}/5 inputs: ${hintParts.join(' · ')}${fedFrom}`;
           return compCell('cross', 'Cross-Signals', cd.p, weights.cross, hint);
         })()}
         ${compCell('manual', 'Your Prior', components.manual, weights.manual,

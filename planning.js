@@ -1,10 +1,11 @@
 /* ==========================================================================
-   planning.js — THE YEAR AHEAD (z315). Loaded after app.js and fedmon.js.
+   planning.js — THE YEAR AHEAD (z315, z324). Loaded after app.js and fedmon.js.
 
    Off-day inspection 12-26 (STATUS §1r entry 110): nothing on the site said what the Fed plans for 2027 or when
    anything happens. On the Fed tab, above the odds table:
      • THE FED'S OWN FORECAST - the officials' projections (medians, the previous ones, and next year's dots). It is what
-       the officials expect, never market odds, and nothing here feeds the engine.
+       the officials expect, never market odds. z324 (Collin 12-26, "Use the Fed's forecast"): while no odds are
+       entered, forecastPath() gives app.js' fedRateExpectation() its middle, and Probability reads that.
      • MARKET HOLIDAYS - the NYSE's closed days and early closes of the year.
    Data: TRAPP2-ANALYTICS/data/macro/calendar.json (pipeline/macro_calendar.py: federalreserve.gov, BLS, BEA, NYSE - each
    source with the date it was published and read). Without the file: the holidays still show (app.js computes the
@@ -71,6 +72,38 @@
     const n = f => d.filter(([l]) => f(l)).reduce((s, x) => s + x[1], 0);
     const total = n(() => true), moves = Math.round(Math.abs(b - a) / 0.25);
     return { from: a, to: b, now: prior == null, bp: Math.round((b - a) * 100), moves, total, higher: n(l => l > a + 1e-9), same: n(l => Math.abs(l - a) <= 1e-9), lower: n(l => l < a - 1e-9) };
+  }
+  // z324: the forecast as the engine's path to the end of `year`: { year, from, to, bp, meeting }, or { why } in words
+  // when it can't be used. `range` = the target range app.js holds, with the decision it was read after (asOf).
+  // It must not call fedRateExpectation(): that function calls this one.
+  function forecastPath(year, range) {
+    const p = ((S.doc || {}).fed || {}).projections, t = today();
+    const to = p && median((p.dots || {})[String(year)]);
+    if (to == null) return { why: S.doc ? `the projections have no rate for ${year}` : S.err ? `it couldn't be read (${S.err})` : 'it is still loading' };
+    const sch = (typeof FOMC_SCHEDULE !== 'undefined' ? FOMC_SCHEDULE : []).filter(m => m.date < t);
+    const ago = d => Math.round((Date.parse(t) - Date.parse(d)) / 864e5);
+    const sep = sch.filter(m => m.sep).pop();
+    if (sep && p.meeting < sep.date && ago(sep.date) > 7) return { why: `newer projections came out on ${day(sep.date)} and haven't been read` };
+    // today's rate: the held range if it was read after the last decision (FRED needs a few days). A device that never
+    // opened the Fed page may hold an old one; December's table ends with the rate just set, good until the next decision.
+    const dec = sch.filter(m => m.decision !== false).map(m => m.date), last = dec[dec.length - 1] || '';
+    const need = last && ago(last) <= 4 ? dec[dec.length - 2] || '' : last;
+    const held = range && range.asOf >= need && isFinite(range.low) && isFinite(range.high) ? (range.low + range.high) / 2 : null;
+    const set = p.meeting >= last ? median((p.dots || {})[String(+year - 1)]) : null;
+    const from = set != null ? set : held;
+    if (from == null) return { why: `today's rate hasn't been read since the decision of ${day(last)}` };
+    const bp = Math.round((to - from) * 100);
+    return { year: String(year), from, to, bp, meeting: day(p.meeting) };
+  }
+  // Both inputs in memory before a number is computed. A slow or failed read never holds the page: 4 seconds at most.
+  let _ready = null, _readyAt = 0;
+  function ready() {
+    if (_ready && Date.now() - _readyAt < 60000) return _ready;
+    _readyAt = Date.now();
+    const both = Promise.all([load(), typeof syncFedDecisionsFromFred === 'function' ? syncFedDecisionsFromFred() : null].map(x => Promise.resolve(x).catch(() => null)));
+    let timer = null;
+    const limit = new Promise(r => { timer = setTimeout(r, 4000); });
+    return (_ready = Promise.race([both, limit]).then(() => { clearTimeout(timer); return !!S.doc; }));
   }
   const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
   function dotsSentence(p, year) {
@@ -148,5 +181,5 @@
     if (host.isConnected !== false) paint();
   }
 
-  window.Planning = { load, renderFed, forecastCard, holidayCard, holidays, holidayYear, dotsRead, dotsSentence, sourceLine, tag, _S: S };
+  window.Planning = { load, renderFed, forecastCard, holidayCard, holidays, holidayYear, dotsRead, dotsSentence, forecastPath, ready, sourceLine, tag, _S: S };
 })();

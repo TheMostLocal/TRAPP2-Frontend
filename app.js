@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z320';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z324';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z307';   // pages/*.js: z307 probability.js (range calls in the paste preview and the calls list); z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z324';   // pages/*.js: z324 probability.js (the Fed's own forecast behind the Fed signal); z307 probability.js (range calls in the paste preview and the calls list); z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -10174,12 +10174,23 @@ function blendedOddsFor(meetingDate, f) {
   return null;
 }
 
+// z324 (Collin 12-26 1751 ET, "Use the Fed's forecast"): with no odds entered, the path is the Fed's own forecast -
+// the middle official's rate at the end of the year (planning.js forecastPath) against today's rate. Odds, once
+// entered, replace it. Without a usable forecast it stays "no change", and says why.
+function fedForecastPath(year, f) {
+  try {
+    const P = typeof window !== 'undefined' && window.Planning;
+    return P && typeof P.forecastPath === 'function' ? P.forecastPath(year, f.currentRange) : { why: 'the forecast is not loaded' };
+  } catch (e) { return { why: String((e && e.message) || e) }; }
+}
+
 // THE engine hook. Returns a structured rate expectation other modules use:
 //   {
 //     currentRange, nextMeeting, nextOdds,
 //     expectedYearEndRate, expectedBpsChange (negative = cuts),
 //     netCutProbability (0..1), netHikeProbability,
 //     stance: 'easing'|'tightening'|'on-hold',
+//     basis: 'odds' | 'forecast' (the Fed's own) | 'assumption' (no change),   z324
 //   }
 function fedRateExpectation() {
   const f = loadFedState();
@@ -10206,7 +10217,11 @@ function fedRateExpectation() {
     netCutProb += odds.cut;
     netHikeProb += odds.hike;
   }
-  const expectedBpsChange = (expectedRate - mid) * 100;
+  let expectedBpsChange = (expectedRate - mid) * 100;
+  const noOdds = meetingsAhead === 0;
+  const fc = noOdds && year ? fedForecastPath(year, f) : null;   // z324
+  const forecast = fc && fc.to != null ? fc : null;
+  if (forecast) { expectedRate = forecast.to; expectedBpsChange = forecast.bp; }
   const stance = expectedBpsChange < -10 ? 'easing'
                : expectedBpsChange > 10 ? 'tightening'
                : 'on-hold';
@@ -10220,7 +10235,10 @@ function fedRateExpectation() {
     expectedBpsChange,
     year,                          // z315: the year the path runs to the end of
     meetingsAhead,                 // decisions left in it WITH odds
-    noOdds: meetingsAhead === 0,   // z315: nothing to go on - "on-hold" is then an assumption, not a reading
+    noOdds,                        // z315: no odds entered for any of them
+    basis: noOdds ? (forecast ? 'forecast' : 'assumption') : 'odds',   // z324: 'assumption' = nothing to go on, "on-hold" is no reading
+    forecast,                      // z324: { year, from, to, bp, meeting }
+    forecastWhy: noOdds && !forecast ? (fc && fc.why) || '' : '',
     cumulativeCutProb: netCutProb,
     cumulativeHikeProb: netHikeProb,
     stance,
@@ -10392,9 +10410,11 @@ function renderFedTab() {
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">${exp.nextOdds ? exp.nextOdds.source + ' blend' : 'no market odds on file for this meeting'}</div>
       </div>
       <div class="company-card" style="margin:0;border-left:3px solid ${stanceColor}">
-        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">${exp.noOdds ? 'No-Change Assumption' : 'Expected Year-End'}${exp.year ? ' · ' + exp.year : ''}</div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);letter-spacing:0.1em;text-transform:uppercase">${exp.basis === 'forecast' ? "Fed's Own Forecast" : exp.noOdds ? 'No-Change Assumption' : 'Expected Year-End'}${exp.year ? ' · ' + exp.year : ''}</div>
         <div style="font-family:var(--mono);font-size:24px;font-weight:700;color:${stanceColor};margin-top:4px">${exp.expectedYearEndRate.toFixed(2)}%</div>
-        ${exp.noOdds
+        ${exp.basis === 'forecast'
+          ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">${exp.expectedBpsChange >= 0 ? '+' : ''}${exp.expectedBpsChange.toFixed(0)}bps by year-end · the middle official on ${exp.forecast.meeting} · not odds</div>`
+          : exp.noOdds
           ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">today's rate carried forward: no odds entered yet</div>`
           : `<div style="font-family:var(--mono);font-size:9px;color:${stanceColor};margin-top:2px;text-transform:uppercase">${exp.stance} · ${exp.expectedBpsChange >= 0 ? '+' : ''}${exp.expectedBpsChange.toFixed(0)}bps</div>`}
       </div>
@@ -10430,7 +10450,7 @@ function renderFedTab() {
       <h4>Rate Path · Market vs Your Prediction</h4>
       <div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin-bottom:10px;line-height:1.6">
         Each cell is <strong>cut / hold / hike</strong> probability (%). Market odds are seeded from CME FedWatch.
-        Enter your own prediction as three numbers like <code>40/55/5</code>. The blend (weighted ${(f.blendWeight*100).toFixed(0)}% market / ${((1-f.blendWeight)*100).toFixed(0)}% you) is what feeds the engine.${exp.noOdds ? ` <strong style="color:var(--amber)">No market odds are on file for ${exp.year || 'the next meetings'} yet</strong>, so until you type a prediction the engine carries today's rate forward (no change).` : ''}
+        Enter your own prediction as three numbers like <code>40/55/5</code>. The blend (weighted ${(f.blendWeight*100).toFixed(0)}% market / ${((1-f.blendWeight)*100).toFixed(0)}% you) is what feeds the engine.${exp.noOdds ? ` <strong style="color:var(--amber)">No market odds are on file for ${exp.year || 'the next meetings'} yet</strong>, so until you type a prediction the engine ${exp.basis === 'forecast' ? "uses the Fed's own forecast. Your odds then replace it for the whole year, so fill in every meeting you have a view on" : "carries today's rate forward (no change)"}.` : ''}
       </div>
       <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px">
         <label style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">Blend weight (market %):</label>
@@ -10489,8 +10509,10 @@ function renderFedTab() {
     <div class="company-card" style="border-left:3px solid ${stanceColor}">
       <h4>How This Feeds the Engine</h4>
       <div style="font-size:13px;color:var(--ink);line-height:1.7">
-        ${exp.noOdds
-          ? `With no odds for ${exp.year || 'the next meetings'}, the engine assumes <strong style="color:${stanceColor}">no change</strong>: <strong>${exp.expectedYearEndRate.toFixed(2)}%</strong> at year-end. That is an assumption, not a forecast. The Fed's own forecast above doesn't feed it.`
+        ${exp.basis === 'forecast'
+          ? `With no odds for ${exp.year}, the engine uses <strong style="color:${stanceColor}">the Fed's own forecast</strong>: <strong>${exp.forecast.to.toFixed(3)}%</strong> at the end of ${exp.year}, against ${exp.forecast.from.toFixed(3)}% today (${exp.expectedBpsChange >= 0 ? '+' : ''}${exp.expectedBpsChange.toFixed(0)}bps). It is the middle official's view on ${exp.forecast.meeting}, not market odds. Odds you type above replace it.`
+          : exp.noOdds
+          ? `With no odds for ${exp.year || 'the next meetings'}, the engine assumes <strong style="color:${stanceColor}">no change</strong>: <strong>${exp.expectedYearEndRate.toFixed(2)}%</strong> at year-end. That is an assumption, not a forecast.${exp.forecastWhy ? ` The Fed's own forecast isn't used: ${escapeHtml(exp.forecastWhy)}.` : ''}`
           : `The blended expectation — <strong style="color:${stanceColor}">${exp.stance}</strong>, expected ${exp.year || ''} year-end
         <strong>${exp.expectedYearEndRate.toFixed(2)}%</strong> (${exp.expectedBpsChange >= 0 ? '+' : ''}${exp.expectedBpsChange.toFixed(0)}bps) — comes from the ${exp.meetingsAhead} meeting${exp.meetingsAhead === 1 ? '' : 's'} with odds above.`}
         <ul style="margin:8px 0 0;padding-left:20px;color:var(--ink-dim);font-size:12px;line-height:1.7">
@@ -10501,7 +10523,12 @@ function renderFedTab() {
     </div>`;
 
   body.innerHTML = headStrip + '<div id="fed-planning"></div>' + predictionTable + engineNote + historyTable;
-  try { if (window.Planning) window.Planning.renderFed(document.getElementById('fed-planning')); } catch (e) { console.warn('[planning]', e); }   // z315: the Fed's own forecast + the market holidays
+  try {   // z315: the Fed's own forecast + the market holidays; z324: once the forecast is in, the tiles that use it are drawn again
+    if (window.Planning) {
+      const had = !!window.Planning._S.doc;
+      window.Planning.renderFed(document.getElementById('fed-planning')).then(() => { if (!had && window.Planning._S.doc && !body.contains(document.activeElement)) renderFedTab(); }).catch(() => {});
+    }
+  } catch (e) { console.warn('[planning]', e); }
 
   // ---- Wire interactions ----
   body.querySelectorAll('.fed-user-odds').forEach(inp => {
