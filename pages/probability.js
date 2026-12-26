@@ -775,8 +775,8 @@ function renderCallsView(host) {
         const AC = window.AnalystCalls, mine = loadCalls().filter(c => c.ticker && (c.firmId || (c.source && String(c.source).toLowerCase() !== 'me')));   // z300: hand-logged calls too
         if (AC && mine.length) { const b = await AC.pushToBackend(mine); extra = b.why ? ` · analyst records: ${b.why}` : ` · analyst records: ${b.sent} sent (ones already there kept as they were)`; }
       } catch (e) {}
-      // z244: only the owner's device writes the shared record (GitHub token or the owner sign-in)
-      msg.textContent = (!n && why === 'not-owner' ? 'not sent - only your own device (GitHub token or the owner sign-in) writes the shared record' : `✓ pushed ${n} row(s)`) + extra;
+      // z244: only the owner's device writes the shared record; z318: and only signed in ('not-owner' / 'signed-out')
+      msg.textContent = (!n && why ? (typeof window.analyticsPushWhy === 'function' ? window.analyticsPushWhy(why) : 'not sent - sign in under Data Sources → Portfolio') : `✓ pushed ${n} row(s)`) + extra;
     }
     catch { msg.textContent = 'sync failed — check Analytics Supabase config'; }
   });
