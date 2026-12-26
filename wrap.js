@@ -37,7 +37,7 @@
   if (typeof window === 'undefined' || window.__valuatioWrap) return;
   window.__valuatioWrap = true;
 
-  const VER = 'z319';
+  const VER = 'z251';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const TAB_KEY = 'valuatio.wrap.tab';
   const TABS = [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['checks', 'Checks']];
