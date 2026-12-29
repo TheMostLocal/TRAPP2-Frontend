@@ -4228,6 +4228,92 @@ test('Z335 the admin feedback loop: where he is, the spot he points at, sent wit
   assert.ok(html.indexOf('feedback.js?v=') > html.indexOf('navgroups.js?v=') && html.indexOf('navgroups.js?v=') > html.indexOf('app.js?v='));
 });
 
+// ------------------------------------------------------------------------------------------------ z336 ---
+test('Z336 the news store: rows become feed articles with ms times; Supabase pages, then news/latest.json when the store fails', async () => {
+  const calls = [];
+  const rows = n => Array.from({ length: n }, (_, i) => ({ id: 'a' + i, url: 'https://x.com/' + i, headline: 'h' + i, summary: null, author: i ? null : 'Jane Roe',
+    source: 'Reuters', ticker: 'AAPL', tickers: ['AAPL', 'MSFT'], topics: ['analyst'], targets: [{ value: 350, quote: 'q' }], product: null, award_of: null,
+    published_at: '2026-12-29T14:00:00Z', time_check: 'ok', first_seen_at: '2026-12-29T15:00:0' + (i % 10) + 'Z', via: 'yfinance', confident: true, suggested: 'AAPL' }));
+  let mode = 'ok';
+  const fetch = async (u) => {
+    calls.push(u);
+    if (mode === 'down') return { ok: false, status: 404, json: async () => ({}) };
+    const off = +(/offset=(\d+)/.exec(u) || [0, 0])[1];
+    return { ok: true, status: 200, json: async () => rows(off === 0 ? 1000 : 250) };
+  };
+  const latest = { generatedAt: '2026-12-29T14:51:37+00:00', items: [{ url: 'https://y.com/1', headline: 'old', datetime: '2026-12-29T14:43:31Z', ticker: 'DX-Y.NYB' }] };
+  const F = load(['_newsMs', '_newsNormalize', '_newsFromRow', '_newsFromStore'], { pre: "const NEWS_STORE_COLS = 'id,url';", globals: {
+    fetch, getAnalyticsSupabaseUrl: () => 'https://p.supabase.co', getAnalyticsSupabaseAnon: () => 'anon', _analyticsSupabaseHeaders: () => ({ apikey: 'anon' }),
+    fetchJsonMaybeGz: async () => latest, ANALYTICS_BASE: 'https://raw/' } });
+  const a = F._newsFromRow(rows(1)[0]);
+  assert.strictEqual(a.datetime, Date.parse('2026-12-29T14:00:00Z'));                      // a number: the feed's range filter keeps it
+  assert.deepStrictEqual([a.publishedIso, a.ticker, a.tickers, a.author, a.timeCheck, a._fromStore, a._tickerConfident, a.summary], ['2026-12-29T14:00:00Z', 'AAPL', ['AAPL', 'MSFT'], 'Jane Roe', 'ok', true, true, '']);
+  let out = await F._newsFromStore(7);
+  assert.strictEqual(out.from, 'store');
+  assert.strictEqual(out.items.length, 1250);                                              // a full page of 1,000, then 250: done
+  assert.strictEqual(calls.length, 2);
+  assert.ok(/news_articles\?select=id,url&published_at=gte\.[^&]+&order=published_at\.desc,id\.asc&limit=1000&offset=1000$/.test(calls[1]), calls[1]);
+  assert.strictEqual(out.newestSeen, '2026-12-29T15:00:09Z');
+  mode = 'down';
+  out = await F._newsFromStore(7);
+  assert.strictEqual(out.from, 'latest.json');
+  assert.strictEqual(out.items[0].datetime, Date.parse('2026-12-29T14:43:31Z'));
+  assert.ok(/404/.test(out.error));
+  // the feed compares times as numbers; the loader asks the store first and keeps the old per-ticker fetch only as a fallback
+  const app = src('app.js');
+  assert.ok(app.includes("items = items.filter(a => (_newsMs(a.datetime) || 0) >= cutoff);"));
+  assert.ok(app.indexOf("const _store = await _newsFromStore(") < app.indexOf("let items = hasFinnhub ? await fetchFinnhubNews(ticker"));
+  assert.ok(app.includes("deduped = deduped.map(a => [score(a), a]).sort((x, y) => y[0] - x[0]).map(x => x[1]);"));
+  assert.ok(app.includes("const inBook = _bookSet.has(a.ticker);"));
+});
+
+test('Z336 newsread: the time in ET with its check, targets word for word with who said them, Unread / All, buzz, relevant values', () => {
+  const vm = require('vm');
+  const marked = [];
+  const sb = { window: {}, console, Intl, Date, Math, String, Number, Array, Object, Map, Set, JSON, isFinite, RegExp,
+    state: { news: { filterView: 'unread', page: 3, storeFrom: 'store' } }, setArticleState: (a, st) => marked.push([a.url, st]), renderNewsFeed: () => marked.push('render'),
+    _newsStoreLine: () => 'the news store (the whole book, every 2 h)', document: undefined };
+  // the page: app.js's functions are on window, its `state` (a top-level const) is shared by name only
+  sb.window = { setArticleState: sb.setArticleState, renderNewsFeed: sb.renderNewsFeed, _newsStoreLine: sb._newsStoreLine }; sb.globalThis = sb;
+  vm.createContext(sb); vm.runInContext(src('newsread.js'), sb);
+  Object.assign(sb, sb.window);
+  const at = Date.parse('2026-12-29T14:43:00Z');
+  let h = sb._newsTimeHtml({ datetime: at, timeCheck: 'ok', _fromStore: true, source: 'Reuters', firstSeen: '2026-12-29T15:00:00Z' }, '3h ago');
+  assert.ok(h.startsWith('3h ago · Dec 29, 9:43 AM ET') && h.includes('>✓</span>') && h.includes('Published 2026-12-29 14:43 UTC by Reuters'), h);
+  h = sb._newsTimeHtml({ datetime: at, timeCheck: 'estimated' }, '3h ago');
+  assert.ok(h.includes('>≈</span>') && h.includes('gave no publish time'), h);
+  assert.ok(!sb._newsTimeHtml({ datetime: at }, '1h ago').includes('</span>'));               // a browser-fetched article: no check claimed
+  const t = { value: 273, from: 252, cur: '$', action: 'raise', rating: 'Overweight', ticker: 'AAPL', quote: 'Morgan Stanley analyst Erik Woodring raised his price target on Apple to $273 from $252.',
+    where: 'summary', by: { kind: 'analyst', name: 'Erik Woodring', firm: 'Morgan Stanley' } };
+  const html = sb._newsTargetsHtml({ targets: [t, { value: 220, cur: '$', action: 'states', quote: 'Our price target for Nvidia is $220.', where: 'summary', by: { kind: 'author', name: 'Jane Doe' } }] });
+  assert.ok(html.includes('raised to <b style="color:var(--ink)">$273</b> from $252 · Overweight · on AAPL') && html.includes('said by Erik Woodring (Morgan Stanley)'), html);
+  assert.ok(html.includes('“Morgan Stanley analyst Erik Woodring raised his price target on Apple to $273 from $252.”') && html.includes('the summary, word for word'));
+  assert.ok(html.includes('said by Jane Doe (the author)'));
+  assert.strictEqual(sb._newsWhoSaid({ by: { kind: 'firm', firm: 'Wedbush' } }).long, "Wedbush's note - no analyst named; the article reports it");
+  assert.ok(sb._newsTargetChip(t).includes('🎯 $273 ← $252 · Erik Woodring (Morgan Stanley)'));
+  assert.ok(sb._NEWS_PCT_CONTEXT.test('shares rose') && !sb._NEWS_PCT_CONTEXT.test('of respondents'));
+  const chips = sb._newsTopicChips({ topics: ['macro', 'legal', 'award', 'product', 'earnings'], product: 'iPhone 18', awardOf: 'COST' });
+  assert.ok(/⚖ legal \/ scandal.*◆ product: iPhone 18.*🏆 award · COST/.test(chips) && !chips.includes('macro'), chips);
+  // Unread / All, and marking a page read
+  const bar = sb._newsViewBar('unread', { unread: 1234, all: 1500 }, [{ url: 'u1' }, { url: 'u2' }]);
+  assert.ok(bar.includes('Unread <b>1,234</b>') && bar.includes('All <b>1,500</b>') && bar.includes('✓ Mark these 2 read') && bar.includes('Read ones stay in All'));
+  sb._newsMarkPageRead();
+  assert.deepStrictEqual(marked, [['u1', 'read'], ['u2', 'read'], 'render']);
+  sb._newsSetView('all');
+  assert.deepStrictEqual([sb.state.news.filterView, sb.state.news.page], ['all', 1]);
+  // buzz: 6 in 24 h against 8 in a week is a burst; 3 in 24 h is not
+  const now = Date.now(), H = 3600000;
+  const items = [];
+  for (let i = 0; i < 6; i++) items.push({ url: 'n' + i, ticker: 'NVDA', datetime: now - i * H });
+  for (let i = 0; i < 2; i++) items.push({ url: 'o' + i, ticker: 'NVDA', datetime: now - (3 + i) * 24 * H });
+  for (let i = 0; i < 3; i++) items.push({ url: 'p' + i, ticker: 'PEP', datetime: now - i * H });
+  const b = sb._newsBuzz(items);
+  assert.ok(b.has('NVDA') && !b.has('PEP') && b.get('NVDA').n24 === 6 && b.get('NVDA').n7 === 8, JSON.stringify([...b]));
+  // the page loads it after app.js
+  const html2 = src('index.html');
+  assert.ok(html2.indexOf('newsread.js?v=') > html2.indexOf('app.js?v='));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;

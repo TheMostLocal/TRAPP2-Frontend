@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z335';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z336';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -31925,22 +31925,44 @@ async function loadPortfolioNews(forceRefresh = false) {
   }
 
   state.news.isLoading = true;
-  updateNewsStatus(`Fetching news for ${allTickers.length} tickers…`);
-
+  // z336 (Collin 12-29: "articles should just load… over an hour for the whole book… a browser error at 2,485 / 2,845"):
+  // the pipeline reads every book every 2 h into the news store (Supabase news_articles; news/latest.json when the store
+  // can't be read) - a few requests here, not one per ticker. The old per-ticker fetch below runs only when neither can.
+  updateNewsStatus('Loading the news store…');
+  const _store = await _newsFromStore(Math.max(state.news.filterRange || 7, 7));
+  const allItems = [];
+  let prioritized = allTickers;
+  if (_store.items.length) {
+    const _book = new Set(allTickers);
+    const _prio = new Map();
+    const prioFor = t => {
+      if (!_prio.has(t)) { let v = null; try { v = resolveTickerPriority(t); } catch {} _prio.set(t, v || { tier: 'low', label: '—', color: '', marketCap: 0, score: 0 }); }
+      return _prio.get(t);
+    };
+    for (const a of _store.items) {
+      if (a.ticker && !_book.has(a.ticker)) continue;                 // about a ticker outside the book: not this feed
+      const prio = prioFor(a.ticker || a._suggestedTicker || '');
+      let ex = a.summary || '';
+      try { ex = expandSummary(a, prio, prio.marketCap); } catch {}
+      allItems.push({ ...a, priority: prio.tier, priorityLabel: prio.label, priorityColor: prio.color, marketCap: prio.marketCap, expandedSummary: ex });
+    }
+    prioritized = [...new Set(allItems.map(a => a.ticker).filter(Boolean))];
+    state.news.storeFrom = _store.from;
+    state.news.storeAt = _store.newestSeen || _store.generatedAt || null;
+  } else {
   const hasFinnhub = !!getFinnhubKey();
   const hasFmp = !!getFmpKey();
   if (!hasFinnhub && !hasFmp) {
     state.news.isLoading = false;
-    updateNewsStatus(`No news API key configured. Add a Finnhub key in Data Sources (free tier, 60 calls/min).`);
+    updateNewsStatus(`The news store can't be read right now (${_store.error || 'no articles'}) - it fills every 2 hours; try Refresh shortly.`);
     return;
   }
 
   // Sort tickers by market cap priority so big names fetch first
-  const prioritized = allTickers.map(t => ({ ticker: t, prio: resolveTickerPriority(t) }))
+  prioritized = allTickers.map(t => ({ ticker: t, prio: resolveTickerPriority(t) }))
     .sort((a, b) => b.prio.score - a.prio.score)
     .map(x => x.ticker);
 
-  const allItems = [];
   let processed = 0;
 
   // Rate limiter — Finnhub allows ~60/min, so 1 req every 1.1s is safe.
@@ -31968,6 +31990,7 @@ async function loadPortfolioNews(forceRefresh = false) {
     // Throttle to stay under Finnhub's 60/min limit
     if (hasFinnhub) await new Promise(r => setTimeout(r, 1100));
   }
+  }   // z336: end of the old per-ticker fetch (the store couldn't be read)
 
   // Dedupe by article URL (sometimes the same wire story syndicates across sources)
   const seen = new Set();
@@ -31988,18 +32011,22 @@ async function loadPortfolioNews(forceRefresh = false) {
   // Validate ticker assignments with the confidence gate. Trusted company-feed
   // articles keep their tag; clear headline evidence auto-corrects; genuinely
   // ambiguous ones are BLANKED and queued to Review instead of guessed at.
-  deduped = deduped.map(validateAndFixTicker);
+  // z336: ~5 ms an article (every book name tried against each one) - 10 s for 2,000 in a browser. A story the store
+  // already ties to its ticker on evidence (the feed's own link, $X / (NYSE: X), the name in the text) keeps it; the
+  // rest (blank or unsure - ~3 %) still go through the gate.
+  deduped = deduped.map(a => (a._fromStore && a._tickerConfident && a.ticker) ? a : validateAndFixTicker(a));
 
   // After re-tagging, dedupe again — two articles tagged AAPL might now both
   // be tagged MSFT after correction; only keep the first. Blanked-for-review
   // articles fall out here too (held back from the feed until a human rules).
   const seen2 = new Set();
+  const _bookSet = new Set((state.stockbook?.rows || []).map(r => r.ticker));   // z336: was a scan of the book per article
   deduped = deduped.filter(a => {
     const k = a.url || a.id;
     if (seen2.has(k)) return false;
     seen2.add(k);
     // Also drop articles whose new ticker isn't in the stockbook (orphans)
-    const inBook = (state.stockbook?.rows || []).some(r => r.ticker === a.ticker);
+    const inBook = _bookSet.has(a.ticker);
     return inBook;
   });
 
@@ -32036,23 +32063,28 @@ async function loadPortfolioNews(forceRefresh = false) {
   // This applies the same multi-step financial-context logic the user requested:
   // big moves on strong companies matter most; weak-company headlines need to be
   // big news to outrank a fresh strong-company story.
-  deduped.sort((a, b) => {
+  const _healthBy = new Map();                                   // z336: one health read per ticker, one score per article
+  {
     const score = (article) => {
       // 1. Market-cap priority weight (1-4)
       const pw = { critical: 4, high: 3, medium: 2, low: 1 };
       const tierWeight = pw[article.priority] || 1;
       // 2. Financial health bonus — pull from stockbook canonical row → run health engine
-      const sbRow = getCanonicalStockData(article.ticker);
+      if (!_healthBy.has(article.ticker)) {
+        let h = null;
+        try { const row = getCanonicalStockData(article.ticker); h = row ? computeCompanyHealth(row) : null; } catch {}
+        _healthBy.set(article.ticker, h);
+      }
       let healthBonus = 0;
-      if (sbRow) {
-        const health = computeCompanyHealth(sbRow);
+      {
+        const health = _healthBy.get(article.ticker);
         if (health?.composite != null) {
           // Map 0-100 → -1.0 to +1.0 (poor company news is suppressed, strong company news is amplified)
           healthBonus = (health.composite - 50) / 50;
         }
       }
       // 3. Recency weight (0-1, decays over 7 days)
-      const hoursAgo = (Date.now() - article.datetime) / 3600000;
+      const hoursAgo = (Date.now() - (_newsMs(article.datetime) || 0)) / 3600000;
       const recencyWeight = Math.max(0, 1 - hoursAgo / 168);
       // 4. Information density — does the headline contain numbers/%/$?
       const headline = article.headline || '';
@@ -32064,8 +32096,8 @@ async function loadPortfolioNews(forceRefresh = false) {
       // Composite: tier×2 dominates ordering, recency + density break ties, health is multiplicative
       return (tierWeight * 2 + recencyWeight + densityBonus) * (1 + healthBonus * 0.15);
     };
-    return score(b) - score(a);
-  });
+    deduped = deduped.map(a => [score(a), a]).sort((x, y) => y[0] - x[0]).map(x => x[1]);
+  }
 
   state.news.items = deduped;
   state.news.loadedAt = Date.now();
@@ -32075,7 +32107,9 @@ async function loadPortfolioNews(forceRefresh = false) {
   renderBreakingBanner();
   updateTickerTapeNewsFromCache();
   renderTickerTape();
-  updateNewsStatus(`Loaded ${deduped.length} articles across ${prioritized.length} tickers · just now`);
+  updateNewsStatus(state.news.storeFrom
+    ? `${deduped.length.toLocaleString()} articles on ${prioritized.length.toLocaleString()} tickers · ${_newsStoreLine()}`
+    : `Loaded ${deduped.length} articles across ${prioritized.length} tickers · just now`);
 }
 
 function updateNewsStatus(text) {
@@ -32084,7 +32118,10 @@ function updateNewsStatus(text) {
   const sub = document.getElementById('news-subtitle');
   if (sub) {
     const portfolioCount = new Set([...(state.stockbook?.rows || []).map(r => r.ticker), ...(loadPortfolio() || []).map(p => p.ticker)]).size;
-    sub.textContent = `Real-time news for ${portfolioCount} tickers · prioritized by market cap`;
+    // z336: it was 'real-time' - the stories come from the news store, read for every book every 2 hours
+    sub.textContent = state.news.storeFrom === 'store'
+      ? `News for ${portfolioCount.toLocaleString()} tickers · read by the pipeline every 2 hours · prioritized by market cap`
+      : `News for ${portfolioCount.toLocaleString()} tickers · prioritized by market cap`;
   }
 }
 
@@ -32215,7 +32252,7 @@ function renderNewsFeed() {
 
   // 2. Time-range filter
   const cutoff = Date.now() - state.news.filterRange * 86400000;
-  items = items.filter(a => a.datetime >= cutoff);
+  items = items.filter(a => (_newsMs(a.datetime) || 0) >= cutoff);   // z336: ISO times (the store, latest.json) were dropped here
 
   // 3. "My News" preset — restrict to user-selected tickers OR
   //    fall back to portfolio (tracking/watching/holding) if no explicit selection
@@ -32250,20 +32287,27 @@ function renderNewsFeed() {
   // 5. Read/dismissed/reported filter
   const articleStates = loadArticleStates();
   const view = state.news.filterView || 'unread';
+  const _counts = { unread: 0, all: 0 };                                 // z336: the Unread / All bar
+  for (const a of items) {
+    const st = articleStates[articleKey(a)];
+    if (!st) _counts.unread++;
+    if (!st || st.status === 'read') _counts.all++;
+  }
   items = items.filter(a => {
     const st = articleStates[articleKey(a)];
     if (view === 'unread')   return !st;
     if (view === 'read')     return st && st.status === 'read';
     if (view === 'reported') return st && st.status === 'reported';
     if (view === 'dismissed')return st && st.status === 'dismissed';
+    if (view === 'all')      return !st || st.status === 'read';         // z336: All = unread + read (dismissed / reported keep their own views)
     return true;
   });
 
   // 6. Sort by time (newest or oldest first).
   const sortOrder = state.news.sortOrder || 'newest';
   items.sort((a, b) => sortOrder === 'oldest'
-    ? (a.datetime || 0) - (b.datetime || 0)
-    : (b.datetime || 0) - (a.datetime || 0));
+    ? (_newsMs(a.datetime) || 0) - (_newsMs(b.datetime) || 0)
+    : (_newsMs(b.datetime) || 0) - (_newsMs(a.datetime) || 0));
 
   const totalMatched = items.length;
 
@@ -32274,7 +32318,7 @@ function renderNewsFeed() {
                     : view === 'reported' ? 'No reported articles.'
                     : view === 'dismissed' ? 'No dismissed articles.'
                     : 'No articles match your current filters.';
-    feed.innerHTML = `
+    feed.innerHTML = _newsViewBar(view, _counts, []) + `
       <div class="news-empty">
         ${escapeHtml(emptyMsg)}<br>
         ${view === 'unread' && !q ? '<small>Articles you mark as read or dismiss will move to their respective tabs.</small>' : ''}
@@ -32305,9 +32349,10 @@ function renderNewsFeed() {
     } catch { return new Set(); }
   })();
 
-  feed.innerHTML = pageItems.map(article => {
-    const ts = new Date(article.datetime);
-    const hoursAgo = Math.round((Date.now() - article.datetime) / 3600000);
+  const _buzz = _newsBuzz(state.news.items);                               // z336: articles per ticker, 24 h against the week
+  feed.innerHTML = _newsViewBar(view, _counts, pageItems) + pageItems.map(article => {
+    const ts = new Date(_newsMs(article.datetime) || 0);
+    const hoursAgo = Math.round((Date.now() - ts.getTime()) / 3600000);
     const timeLabel = hoursAgo < 1 ? '< 1h ago'
                     : hoursAgo < 24 ? `${hoursAgo}h ago`
                     : `${Math.round(hoursAgo / 24)}d ago`;
@@ -32397,7 +32442,9 @@ function renderNewsFeed() {
       // ignored the editor's "additional tickers", so edits never showed.
       const _fx = (typeof getArticleFix === 'function') ? getArticleFix(article) : null;
       const _human = _fx && ['fixed', 'confirmed', 'noticker'].includes(_fx.verdict);
+      // z336: the store's list is evidence-only (the feed's own links, $X / (NYSE: X), an award's winner, a target's company)
       const otherTickers = _human ? (_fx.tickers || []).slice(1, 9)
+                                  : Array.isArray(article.tickers) && article._fromStore ? article.tickers.filter(t => t !== article.ticker).slice(0, 6)
                                   : entities.tickers.filter(t => t !== article.ticker).slice(0, 5);
       if (otherTickers.length > 0 || _human) {
         entityChips.push(`<span style="font-family:var(--mono);font-size:9px;color:var(--ink-faint)">ALSO MENTIONED${_human ? ' (edited)' : ''}:</span>`);
@@ -32406,12 +32453,12 @@ function renderNewsFeed() {
         });
       }
       entityChips.push(`<span class="news-entity-chip" onclick="openArticleEditor('${escapeHtml(articleKey(article))}')" style="cursor:pointer;padding:3px 8px;border:1px dashed var(--rule);border-radius:3px;font-family:var(--mono);font-size:10px;color:var(--ink-dim)" title="Change the main ticker, the tickers mentioned, or mark it general news">✎ edit tickers</span>`);
-      if (entities.dollarAmounts.length > 0) {
-        const top = entities.dollarAmounts[0];
-        entityChips.push(`<span style="font-family:var(--mono);font-size:10px;color:var(--ink-dim)">${escapeHtml(top.raw)}</span>`);
-      }
-      if (entities.percentages.length > 0) {
-        const top = entities.percentages.slice(0, 2);
+      // z336 (Collin: "the values beside Edit tickers are sometimes not relevant"): the first $ amount and % in the text
+      // were shown whatever they were about. Now: the analyst targets the article states, and a % only when its
+      // words say what moved (shares, revenue, EPS …).
+      for (const t of (article.targets || []).slice(0, 2)) entityChips.push(_newsTargetChip(t));
+      if (!(article.targets || []).length && entities.percentages.length > 0) {
+        const top = entities.percentages.filter(p => _NEWS_PCT_CONTEXT.test(String(p.context || ''))).slice(0, 2);
         top.forEach(p => {
           const ctx = p.context ? ` <span style="color:var(--ink-faint)">${escapeHtml(p.context)}</span>` : '';
           entityChips.push(`<span style="font-family:var(--mono);font-size:10px;color:${p.value >= 0 ? 'var(--pos)' : 'var(--neg)'}">${escapeHtml(p.raw)}${ctx}</span>`);
@@ -32450,7 +32497,7 @@ function renderNewsFeed() {
     const pubDateLabel = ts.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
     return `
-      <article class="news-item${isMyNews ? ' is-mynews' : ''}" data-article-key="${articleId}">
+      <article class="news-item${isMyNews ? ' is-mynews' : ''}${view === 'all' && getArticleState(article)?.status === 'read' ? ' is-read' : ''}" data-article-key="${articleId}">
         <div class="news-item-priority ${article.priority}"></div>
         <div class="news-item-header">
           <span class="news-item-ticker">${article.ticker ? escapeHtml(article.ticker) : `<span style="color:var(--ink-faint)" title="${article._noTicker ? 'General news (no ticker) — set by you' : 'No ticker yet — tap ✎ fix to assign one or mark it general news'}">${article._noTicker ? 'GENERAL' : 'NO TICKER'}</span>`}</span>
@@ -32459,8 +32506,9 @@ function renderNewsFeed() {
           ${breakingBadge}
           ${sentimentBadge}
           ${healthBadge}
-          <span class="news-item-source">${escapeHtml(article.source)}</span>
-          <span class="news-item-time">${timeLabel} · ${ts.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</span>
+          <span class="news-item-source">${escapeHtml(article.source)}${article.author ? ` · <span title="The byline in the article">by ${escapeHtml(article.author)}</span>` : ''}</span>
+          ${_newsTopicChips(article)}${_buzz.get(article.ticker) ? _newsBuzzChip(article.ticker, _buzz.get(article.ticker)) : ''}
+          <span class="news-item-time">${_newsTimeHtml(article, timeLabel)}</span>
           ${article._humanEdited ? '<span style="font-family:var(--mono);font-size:8px;color:var(--amber)" title="Human-corrected via Review/XTRAPP">✎ edited</span>' : ''}
           <button class="btn btn-ghost" style="font-size:9px;padding:1px 6px;margin-left:auto" onclick="openArticleEditor('${articleId}')" title="Fix ticker(s), headline, description, sentiment, impact">✎ fix</button>
         </div>
@@ -32468,6 +32516,7 @@ function renderNewsFeed() {
           <a href="${article.url}" target="_blank" rel="noopener" onclick="markArticleStateAndRender('${articleId}', 'read')">${escapeHtml(article.headline)}</a>
         </h3>
         <div class="news-item-summary">${escapeHtml(article.expandedSummary)}</div>
+        ${_newsTargetsHtml(article)}
         ${entitiesRow}
         <div class="news-item-stats">
           <div class="news-item-stat">
@@ -32758,6 +32807,8 @@ function onNewsTabActive() {
     renderBreakingBanner();
     updateTickerTapeNewsFromCache();
     renderTickerTape();
+    // z336: older than the cache's 30 minutes - read the store again by itself (a few requests, no Refresh needed)
+    if (!state.news.isLoading && Date.now() - (state.news.loadedAt || 0) > NEWS_CACHE_TTL_MS) loadPortfolioNews(false).catch(() => {});
   }
 }
 
@@ -36256,6 +36307,68 @@ async function loadBackendResearch() {
 }
 if (typeof window !== 'undefined') window.loadBackendResearch = loadBackendResearch;
 
+// ============================================================
+//   z336 - THE NEWS STORE. TRAPP2-ANALYTICS news.yml reads every book every 2 h (weekdays; once on weekends) and stores
+//   each story once in Supabase news_articles: the tickers it is about (on evidence), its byline, topics (products,
+//   legal / scandals, awards …), analyst targets with the sentence word for word and who said it, the time checked.
+//   The app reads the newest 6,000 in a few requests (the anon key reads news); news/latest.json when it can't.
+// ============================================================
+const NEWS_STORE_COLS = 'id,url,headline,summary,author,source,ticker,tickers,topics,targets,product,award_of,published_at,time_check,first_seen_at,via,confident,suggested';
+function _newsNormalize(a) {
+  if (!a || typeof a !== 'object') return a;
+  const ms = _newsMs(a.datetime);
+  if (ms != null && typeof a.datetime !== 'number') { a.publishedIso = a.datetime; a.datetime = ms; }
+  return a;
+}
+function _newsFromRow(r) {
+  return _newsNormalize({
+    id: r.id, url: r.url, headline: r.headline, summary: r.summary || '', author: r.author || null, source: r.source || '',
+    ticker: r.ticker || '', tickers: Array.isArray(r.tickers) ? r.tickers : [], topics: Array.isArray(r.topics) ? r.topics : [],
+    targets: Array.isArray(r.targets) ? r.targets : [], product: r.product || null, awardOf: r.award_of || null,
+    datetime: r.published_at, timeCheck: r.time_check || 'ok', firstSeen: r.first_seen_at || null, via: r.via || 'pipeline',
+    _tickerConfident: !!r.confident, _suggestedTicker: r.suggested || r.ticker || '', _fetchedByTicker: true, _fromStore: true,
+  });
+}
+async function _newsFromStore(days, opts = {}) {
+  const out = { items: [], from: null, error: null, newestSeen: null, generatedAt: null };
+  const since = new Date(Date.now() - Math.max(1, days || 7) * 86400000).toISOString();
+  const base = (typeof getAnalyticsSupabaseUrl === 'function') ? getAnalyticsSupabaseUrl() : '';
+  const anon = (typeof getAnalyticsSupabaseAnon === 'function') ? getAnalyticsSupabaseAnon() : '';
+  const pages = opts.pages || 6;
+  if (base && anon) {
+    try {
+      for (let page = 0; page < pages; page++) {
+        const u = `${base}/rest/v1/news_articles?select=${NEWS_STORE_COLS}&published_at=gte.${encodeURIComponent(since)}`
+          + `&order=published_at.desc,id.asc&limit=1000&offset=${page * 1000}`;
+        const r = await fetch(u, { headers: _analyticsSupabaseHeaders() });
+        if (!r.ok) { out.error = `the store answered ${r.status}`; break; }
+        const rows = await r.json();
+        for (const row of rows) {
+          out.items.push(_newsFromRow(row));
+          if (row.first_seen_at && (!out.newestSeen || row.first_seen_at > out.newestSeen)) out.newestSeen = row.first_seen_at;
+        }
+        if (rows.length < 1000) break;
+      }
+      if (out.items.length) out.from = 'store';
+    } catch (e) { out.error = e.message || String(e); }
+  } else out.error = 'no Supabase connection on this device';
+  if (!out.items.length) {
+    try {
+      const j = await fetchJsonMaybeGz(ANALYTICS_BASE + 'news/latest.json');
+      out.items = (Array.isArray(j?.items) ? j.items : []).map(_newsNormalize);
+      if (out.items.length) { out.from = 'latest.json'; out.generatedAt = j.generatedAt || null; }
+    } catch (e) { out.error = (out.error ? out.error + '; ' : '') + (e.message || String(e)); }
+  }
+  return out;
+}
+function _newsStoreLine() {
+  const at = state.news.storeAt ? Date.parse(state.news.storeAt) : NaN;
+  const age = isFinite(at) ? Math.max(0, Math.round((Date.now() - at) / 60000)) : null;
+  const ago = age == null ? '' : age < 60 ? ` · newest stored ${age} min ago` : ` · newest stored ${Math.round(age / 60)} h ago`;
+  return state.news.storeFrom === 'store' ? `the news store (the whole book, every 2 h)${ago}` : `news/latest.json (the store can't be read right now)${ago}`;
+}
+if (typeof window !== 'undefined') { window._newsFromStore = _newsFromStore; window._newsFromRow = _newsFromRow; }
+
 // Repo news corpus: backend-pulled articles merge in by URL (trusted per-ticker
 // pulls). Live API calls become the supplement, not the workhorse.
 async function loadRepoNews() {
@@ -36266,7 +36379,7 @@ async function loadRepoNews() {
     const have = new Set(cache.items.map(a => a.url));
     let added = 0;
     for (const a of j.items) {
-      if (a?.url && !have.has(a.url)) { cache.items.push(a); have.add(a.url); added++; }
+      if (a?.url && !have.has(a.url)) { cache.items.push(_newsNormalize(a)); have.add(a.url); added++; }   // z336: ms times
     }
     if (added) {
       _newsMemCache = cache;
