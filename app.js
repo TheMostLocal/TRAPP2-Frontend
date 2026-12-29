@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z326';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z332';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z325';   // pages/*.js: z325 company.js (no products picked from a fund's description); z324 probability.js (the Fed's own forecast behind the Fed signal); z307 probability.js (range calls in the paste preview and the calls list); z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z330';   // pages/*.js: z330 probability.js (the calls' results by Collin's rules, open calls, close out, the analyst); z325 company.js (no products picked from a fund's description); z324 probability.js (the Fed's own forecast behind the Fed signal); z307 probability.js (range calls in the paste preview and the calls list); z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -1551,7 +1551,7 @@ function detectDerivativeRelationship(tickerOrRow) {
   } else if (relationship === 'leveraged') {
     label = underlying ? `${multStr}leveraged to ${underlying} (daily)` : `Leveraged daily vehicle ${multStr}`.trim();
   } else {
-    label = underlying ? `Tracks ${underlying}` : 'Tracking vehicle';
+    label = underlying ? `Tracks ${underlying}` : 'Index / sector fund';   // z331: a fund, not a 'vehicle'
   }
 
   return { isRelated: true, relationship, multiplier, underlying, label };
@@ -4231,13 +4231,27 @@ function renderRegimeBadge() {
   }
   const info = REGIME_LABELS[r.regime] || REGIME_LABELS.neutral;
   const confPct = Math.round((r.confidence || 0) * 100);
+  // z331 (Opus; Collin 12-29 0841 ET 'not wise to show the regime and its confidence up here if it isn't agreeing with
+  // the quad - it could be misleading'): when the growth / inflation quad (the Macro Quad page's, or its saved copy)
+  // expects another regime, the header says they disagree instead of printing the engine's confidence alone. The rule is
+  // the Macro Quad page's own (quadToRegimes).
+  let quad = null;
+  try {
+    quad = (state.macro && state.macro.current && state.macro.current.quad) || null;
+    if (quad == null) {                                    // the last quad the Macro Quad page worked out (kept 3 days)
+      const kept = JSON.parse(localStorage.getItem('valuatio.lastQuad.v1') || 'null');
+      if (kept && kept.quad && Date.now() - (kept.at || 0) < 3 * 864e5) quad = kept.quad;
+    }
+  } catch (e) { quad = null; }
+  const quadToRegimes = { 1: ['expansion', 'risk_on_melt_up'], 2: ['risk_on_melt_up', 'inflation_shock'], 3: ['inflation_shock'], 4: ['recession_fear', 'risk_off'] };
+  const disagrees = quad != null && quadToRegimes[quad] && !quadToRegimes[quad].includes(r.regime);
   el.style.display = '';
-  el.style.borderColor = info.color;
+  el.style.borderColor = disagrees ? 'var(--data-amber)' : info.color;
   el.innerHTML = `
-    <div class="regime-badge-inner" style="cursor:pointer" onclick="openRegimeDetailModal()">
-      <div class="regime-badge-label">REGIME</div>
+    <div class="regime-badge-inner" style="cursor:pointer" onclick="openRegimeDetailModal()" title="${disagrees ? `The regime engine reads ${info.label} (${confPct}% sure of its own signals) but the growth / inflation quad is Quad ${quad} - they disagree. Macro Data → Macro Quad shows both.` : `${confPct}% confidence in its own signals`}">
+      <div class="regime-badge-label">REGIME${disagrees ? ' · MIXED READ' : ''}</div>
       <div class="regime-badge-value" style="color:${info.color}">${info.label}</div>
-      <div class="regime-badge-meta">${confPct}% confidence · ${r.date || ''}</div>
+      <div class="regime-badge-meta">${disagrees ? `<span style="color:var(--data-amber)">disagrees with Quad ${quad}</span>` : `${confPct}% confidence`} · ${r.date || ''}</div>
     </div>
   `;
 }
@@ -6938,7 +6952,12 @@ function renderSummary(s) {
     const jumpBtn = _rel.underlying
       ? ` <a href="#" onclick="event.preventDefault(); document.getElementById('ticker').value='${_rel.underlying}'; document.getElementById('fetch-btn').click();" style="color:var(--amber);text-decoration:underline;font-weight:700">→ Go to ${_rel.underlying}</a>`
       : '';
-    _descEl.innerHTML = `<strong style="color:#e0b04c">⚡ DERIVATIVE</strong> — this is a trading vehicle, not a company. It ${relWord}${_rel.underlying ? ' ' + _rel.underlying : ' its underlying'}${_rel.multiplier != null ? ` at ${_rel.multiplier > 0 ? '+' : ''}${_rel.multiplier}x daily` : ''}.${jumpBtn}`;
+    // z331 (Opus; Collin 12-29 0841 ET 'XLE is not necessarily a derivative, just a sector ETF'): only a leveraged or an
+    // inverse vehicle is called a derivative; a fund that simply tracks an index or a sector is called a fund
+    const _plainFund = _rel.relationship === 'tracking';
+    _descEl.innerHTML = _plainFund
+      ? `<strong style="color:#e0b04c">FUND</strong> — an exchange-traded fund, not a company: it holds a basket of shares and ${relWord}${_rel.underlying ? ' ' + _rel.underlying : ' its index'}. Its value is its holdings' (no DCF of its own).${jumpBtn}`
+      : `<strong style="color:#e0b04c">⚡ DERIVATIVE</strong> — this is a trading vehicle, not a company. It ${relWord}${_rel.underlying ? ' ' + _rel.underlying : ' its underlying'}${_rel.multiplier != null ? ` at ${_rel.multiplier > 0 ? '+' : ''}${_rel.multiplier}x daily` : ''}.${jumpBtn}`;
   } else if (['fx', 'index', 'future'].includes(_instrumentKind(s.ticker))) {   // z278: by the symbol - ^N225 is an index, not FX
     const _k = _instrumentKind(s.ticker);
     if (_k === 'fx') {
@@ -11846,6 +11865,9 @@ async function loadMacroTab(forceRefresh = false) {
       latestFed,
       tsyChange3mo,
     };
+    // z331: the header's regime badge compares itself with this quad - keep it for the next visit, and redraw the badge
+    try { if (state.macro.current && state.macro.current.quad) localStorage.setItem('valuatio.lastQuad.v1', JSON.stringify({ quad: state.macro.current.quad, at: Date.now() })); } catch (e) {}
+    try { if (typeof renderRegimeBadge === 'function') renderRegimeBadge(); } catch (e) {}
 
     // Render sector table immediately (with sheet data if present); fetch overlays
     renderSectorTable();
@@ -12613,9 +12635,19 @@ function populateSectorStocksList(etfTicker) {
     return;
   }
 
+  // z331 (Opus; Collin 12-29 0841 ET 'the sector performance ETF dropdown still doesn't load anything'): parsePct is
+  // a helper inside loadMacroTab's data code, not a global - calling it here threw a ReferenceError the moment a Stock
+  // Book row matched, and the open row stayed on 'Loading…'. Its own parse now.
+  const pctCell = v => {
+    if (v == null) return null;
+    const t = String(v).trim();
+    if (!t || t.startsWith('#')) return null;
+    const neg = /^\(|^-/.test(t), n = parseFloat(t.replace(/[%$,\s()+]/g, '').replace(/^-/, ''));
+    return isFinite(n) ? (neg ? -n : n) / 100 : null;
+  };
   const chgOf = (tic) => {
     const sb = sbRows.find(r => r.ticker === tic);
-    return sb?.rawRow ? parsePct(sb.rawRow['changepct']) : null;
+    return sb?.rawRow ? pctCell(sb.rawRow['changepct']) : null;
   };
   // Sort by ETF weight (largest holding first) when we have weights; else by move.
   if (weighted) {
@@ -19024,28 +19056,118 @@ function rangeCallOutcome(c, series, today) {
   return out;
 }
 
-// Score one call: return since the call date, signed by direction. A bullish
-// call wins when price is up; a bearish call wins when price is down.
-function scoreCall(c) {
-  if (c && c.kind === 'range') {                            // z307: inside the band or not - no return
-    let series = null;
-    try { series = (typeof getHistoryForTicker === 'function') ? getHistoryForTicker(c.ticker) : null; } catch {}
-    const range = rangeCallOutcome(c, series, new Date().toISOString());
-    const live = _callPriceAt(c.ticker, new Date().toISOString());
-    const entry = (c.priceAtCall != null && isFinite(c.priceAtCall)) ? +c.priceAtCall : null;
-    return { ...c, entry, live, rawPct: null, retPct: null, alpha: null, win: range.win, range, days: Math.max(0, Math.round((Date.now() - new Date(c.date).getTime()) / 86400000)) };
+// z330 (Opus; Collin 12-29 0841 ET - 'a loss is only a loss after a time line unless a range is specified'): one rule
+// set for every call's result - WIN, LOSS or OPEN, and never a loss while its clock is still running:
+//   a TARGET with a date ('SPY to $900 by end of 2027')    settles on the close at its date: at or past the target = WIN
+//   a TARGET with no date ('SPY to 800')                    WINS the day it is reached; until then OPEN (age, return since)
+//   a CEILING ('stays below 800', 'won't rise above 800')  LOSES at the first close (or live price) over it - at once
+//   a FLOOR ("won't sink to 650", 'stays above 650')       LOSES at the first close (or live price) under it - at once
+//   a RANGE ('stays within 500-800 by year end')           LOSES at the first close outside it (z307), held to its date = WIN
+//   a ceiling, floor or range unbroken at its date = WIN; with no date it stays OPEN
+//   a RATING with no level (Buy, Sell)                     OPEN with the return since; with a date, the return's sign then
+//   an OPEN call he closes out: a target = LOSS (his rule), a ceiling / floor / range = held (WIN)
+// The live price counts as a close for a break ('hits 801 tomorrow = a loss automatically').
+function _callCloses(series, start, today, end) {
+  const byDay = new Map();
+  for (const x of series || []) {
+    const d = String((Array.isArray(x) ? x[0] : x && (x.date || x.d)) || '').slice(0, 10);
+    const v = Array.isArray(x) ? x[1] : (x && (x.close != null ? x.close : x.c != null ? x.c : x.price));
+    if (!d || d < start || d >= today || (end && d > end) || !isFinite(v) || v <= 0) continue;
+    byDay.set(d, +v);
   }
-  const live = _callPriceAt(c.ticker, new Date().toISOString());
-  const entry = (c.priceAtCall != null && isFinite(c.priceAtCall)) ? +c.priceAtCall : _callPriceAt(c.ticker, c.date);
-  if (entry == null || live == null || entry <= 0) return { ...c, entry, live, retPct: null, alpha: null, win: null, days: null };
-  // z246: a Hold / Neutral / Equal Weight call (the paste import keeps them) is neither a win nor a loss
-  if (c.direction === 'neutral') return { ...c, entry, live, rawPct: +(((live - entry) / entry) * 100).toFixed(2), retPct: null, win: null, days: Math.max(0, Math.round((Date.now() - new Date(c.date).getTime()) / 86400000)) };
-  const dir = (c.direction === 'bearish' || c.direction === 'sell') ? -1 : 1;
-  const raw = ((live - entry) / entry) * 100;
-  const retPct = raw * dir;
-  const days = Math.max(0, Math.round((Date.now() - new Date(c.date).getTime()) / 86400000));
-  return { ...c, entry, live, rawPct: +raw.toFixed(2), retPct: +retPct.toFixed(2), win: retPct > 0, days };
+  return [...byDay.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
+function callOutcome(c, series, live, today, entry) {
+  today = String(today || new Date().toISOString()).slice(0, 10);
+  const start = String(c.date || '').slice(0, 10);
+  const end = c.horizon ? String(c.horizon).slice(0, 10) : null;
+  const $ = v => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const over = end && today > end;
+  const settledByUser = o => {
+    if (o.status !== 'open' || !c.closedOut || !c.closedOut.as) return o;
+    return { status: c.closedOut.as === 'win' ? 'win' : 'loss', reason: `closed out ${String(c.closedOut.at || '').slice(0, 10)} (${c.closedOut.as === 'win' ? 'held' : 'not reached'})`, on: String(c.closedOut.at || '').slice(0, 10), byUser: true };
+  };
+  if (c.kind === 'range') {
+    const rg = rangeCallOutcome(c, series, today);
+    if (rg.status === 'broken') return { status: 'loss', reason: `broke ${rg.side} ${rg.side === 'above' ? $(rg.high) : $(rg.low)} on ${rg.brokeOn} (${$(rg.brokeAt)})`, on: rg.brokeOn, range: rg };
+    if (rg.status === 'held') return { status: 'win', reason: `held through ${end} (${rg.sessions} closes)`, on: end, range: rg };
+    if (live != null && isFinite(live) && start <= today && !over && (live < rg.low || live > rg.high)) return { status: 'loss', reason: `at ${$(live)} now - outside ${$(rg.low)}-${$(rg.high)}`, on: today, range: rg };
+    return settledByUser({ status: 'open', reason: `${rg.status}${end ? ` · ${end}` : ''}`, range: rg });
+  }
+  let kind = c.kind;
+  let level = c.level != null ? +c.level : null;
+  if (kind === 'avoid' && level > 0) kind = entry != null && entry > 0 ? (level >= entry ? 'ceiling' : 'floor') : null;   // 'won't reach 900'
+  if ((kind === 'ceiling' || kind === 'floor') && level > 0) {
+    const pts = _callCloses(series, start, today, end);
+    const touch = c.touch || c.kind === 'avoid';
+    const breaks = v => (kind === 'ceiling' ? (touch ? v >= level : v > level) : (touch ? v <= level : v < level));
+    const b = pts.find(p => breaks(p[1]));
+    const word = kind === 'ceiling' ? 'over' : 'under';
+    if (b) return { status: 'loss', reason: `went ${touch ? (kind === 'ceiling' ? 'to' : 'down to') : word} ${$(level)} on ${b[0]} (${$(b[1])})`, on: b[0] };
+    if (!over && live != null && isFinite(live) && breaks(live)) return { status: 'loss', reason: `at ${$(live)} now - ${word} ${$(level)}`, on: today };
+    if (over) return { status: 'win', reason: `held ${word === 'over' ? 'under' : 'over'} ${$(level)} to ${end}`, on: end };
+    return settledByUser({ status: 'open', reason: `${kind === 'ceiling' ? 'under' : 'over'} ${$(level)} so far${end ? ` · until ${end}` : ' · no date'}` });
+  }
+  const target = c.target != null && isFinite(+c.target) && +c.target > 0 ? +c.target : null;
+  if (target != null) {
+    const up = entry != null && entry > 0 && target !== entry ? target > entry : c.direction !== 'bearish';
+    const reached = v => (up ? v >= target : v <= target);
+    if (end) {
+      if (!over) {
+        const away = live != null && live > 0 ? ((target - live) / live) * 100 : null;
+        return settledByUser({ status: 'open', reason: `settles ${end} on the close${away != null ? ` · ${away >= 0 ? '+' : ''}${away.toFixed(1)}% to ${$(target)}` : ''}` });
+      }
+      const pts = _callCloses(series, start, '9999-12-31', end);
+      const last = pts.length ? pts[pts.length - 1] : null;
+      if (!last || (Date.parse(end + 'T12:00:00Z') - Date.parse(last[0] + 'T12:00:00Z')) / 864e5 > 7) return { status: 'open', reason: `no close at ${end} on file` };
+      return reached(last[1]) ? { status: 'win', reason: `${$(last[1])} on ${last[0]} - at or ${up ? 'over' : 'under'} ${$(target)}`, on: last[0] }
+        : { status: 'loss', reason: `${$(last[1])} on ${last[0]} - short of ${$(target)}`, on: last[0] };
+    }
+    const hit = _callCloses(series, start, today, null).find(p => reached(p[1]));
+    if (hit) return { status: 'win', reason: `reached ${$(target)} on ${hit[0]} (${$(hit[1])})`, on: hit[0] };
+    if (live != null && isFinite(live) && reached(live)) return { status: 'win', reason: `at ${$(live)} now - ${$(target)} reached`, on: today };
+    const away = live != null && live > 0 ? ((target - live) / live) * 100 : null;
+    return settledByUser({ status: 'open', reason: `no date - ${away != null ? `${away >= 0 ? '+' : ''}${away.toFixed(1)}% to ${$(target)}` : `target ${$(target)}`}` });
+  }
+  // a rating with no level
+  if (end && over && entry > 0) {
+    const pts = _callCloses(series, start, '9999-12-31', end);
+    const last = pts.length ? pts[pts.length - 1] : null;
+    if (last) {
+      const ret = ((last[1] - entry) / entry) * (c.direction === 'bearish' ? -1 : 1);
+      if (c.direction !== 'neutral') return { status: ret > 0 ? 'win' : 'loss', reason: `${ret >= 0 ? '+' : ''}${(ret * 100).toFixed(1)}% to ${end}`, on: last[0] };
+    }
+  }
+  return settledByUser({ status: 'open', reason: c.direction === 'neutral' ? 'a hold - not scored' : end ? `until ${end}` : 'no level, no date' });
+}
+
+// Score one call: its result by the rules above, and the return since the call (signed by its direction) beside it.
+function scoreCall(c) {
+  if (!c) return c;
+  let series = null;
+  try { series = (typeof getHistoryForTicker === 'function') ? getHistoryForTicker(c.ticker) : null; } catch {}
+  const nowIso = new Date().toISOString();
+  const live = _callPriceAt(c.ticker, nowIso);
+  const entry = (c.priceAtCall != null && isFinite(c.priceAtCall) && c.priceAtCall > 0) ? +c.priceAtCall : _callPriceAt(c.ticker, c.date);
+  const days = Math.max(0, Math.round((Date.now() - new Date(c.date).getTime()) / 86400000));
+  const dir = (c.direction === 'bearish' || c.direction === 'sell') ? -1 : 1;
+  const raw = entry != null && live != null && entry > 0 ? ((live - entry) / entry) * 100 : null;
+  const o = callOutcome(c, series, live, nowIso, entry);
+  const win = o.status === 'win' ? true : o.status === 'loss' ? false : null;
+  return { ...c, entry, live, rawPct: raw == null ? null : +raw.toFixed(2), retPct: raw == null || c.direction === 'neutral' || c.kind === 'range' ? null : +(raw * dir).toFixed(2),
+           win, status: o.status, reason: o.reason, settledOn: o.on || null, closedByUser: !!o.byUser, range: o.range || null, days };
+}
+// z330: close out an OPEN call - a target as a loss (his rule: 'ask the user to close it out and be a loss'), a level or a
+// range as held. The call's own record keeps when and how (it travels with the call: XTRAPP, Supabase).
+function closeOutCall(id, as) {
+  const all = loadCalls();
+  const c = all.find(x => x.id === id);
+  if (!c) return false;
+  c.closedOut = { at: new Date().toISOString(), as: as === 'win' ? 'win' : 'loss' };
+  saveCalls(all);
+  return true;
+}
+if (typeof window !== 'undefined') { window.callOutcome = callOutcome; window.closeOutCall = closeOutCall; }
 
 // Aggregate scorecard over a time window (calls MADE within the window).
 function callsScorecard(calls, windowKey) {
@@ -19065,7 +19187,14 @@ function callsScorecard(calls, windowKey) {
   const avg = withRet.length ? withRet.reduce((s, c) => s + c.retPct, 0) / withRet.length : null;
   const best = withRet.length ? withRet.reduce((a, b) => (b.retPct > a.retPct ? b : a)) : null;
   const worst = withRet.length ? withRet.reduce((a, b) => (b.retPct < a.retPct ? b : a)) : null;
+  // z330: the calls still running - how many, how old, and where they stand since they were made
+  const openOnes = inWin.map(scoreCall).filter(c => c.win == null && c.status === 'open' && c.direction !== 'neutral');
+  const openRet = openOnes.filter(c => c.retPct != null);
   return {
+    open: openOnes.length,
+    openAvgDays: openOnes.length ? Math.round(openOnes.reduce((s2, c) => s2 + (c.days || 0), 0) / openOnes.length) : null,
+    openOldest: openOnes.length ? Math.max(...openOnes.map(c => c.days || 0)) : null,
+    openAvgReturn: openRet.length ? +(openRet.reduce((s2, c) => s2 + c.retPct, 0) / openRet.length).toFixed(2) : null,
     n: scored.length, pending: inWin.length - scored.length,
     winRate: (wins.length + losses.length) ? +((wins.length / (wins.length + losses.length)) * 100).toFixed(1) : null,
     wins: wins.length, losses: losses.length,
@@ -43198,7 +43327,16 @@ function _betExitRealized(b) {
   const pnl = +b.pnl || 0;
   return (b.realizedTrim != null && Array.isArray(b.trims) && b.trims.length) ? pnl - (+b.realizedTrim || 0) : pnl;
 }
-if (typeof window !== 'undefined') { window._betTrimEvents = _betTrimEvents; window._betExitRealized = _betExitRealized; }
+// z329: a trade's dividends with an ex-date on or before `ds` (all of them without one) - income on a long, paid by a short
+function _betDividendsTo(b, ds) {
+  let s = 0;
+  for (const d of (b && Array.isArray(b.dividends) ? b.dividends : [])) {
+    const a = +(d && d.amount), on = String((d && (d.exDate || d.date || d.payDate)) || '').slice(0, 10);
+    if (isFinite(a) && (!ds || !on || on <= ds)) s += a;
+  }
+  return s;
+}
+if (typeof window !== 'undefined') { window._betTrimEvents = _betTrimEvents; window._betExitRealized = _betExitRealized; window._betDividendsTo = _betDividendsTo; }
 // z127: ONE rule for a settled trade's result - the runner's (recompute, z117): what the trade
 // put into the bankroll = exit P/L + its trims. Win > 0, loss < 0, flat = 0 (closed at its entry
 // price, or with no exit fill). Win rate = W / (W + L). The Bets cards, the training insights,
@@ -43312,7 +43450,7 @@ function botReconstructEquityCurve(bot) {
     const flows = ((bot && bot.transactions) || []).filter(t => t.type === 'deposit' || t.type === 'withdrawal' || t.type === 'adjustment')
       .map(t => ({ d: String(t.ts || t.date || '').slice(0, 10), a: +t.amount || 0 })).filter(f => f.d && f.a);
     const capitalBy = ds => flows.reduce((s, f) => s + (f.d <= ds ? f.a : 0), 0);
-    const out = [], unknown = new Set();
+    const out = [], unknown = new Set(), lastMark = {};   // z329: a position's last good mark, by trade
     let prev = null;
     for (let t = Date.parse(minDate + 'T12:00:00Z') - 864e5, k = 0; k < 10; k++, t -= 864e5) {
       const s = new Date(t).toISOString().slice(0, 10);
@@ -43326,18 +43464,27 @@ function botReconstructEquityCurve(bot) {
       for (const b of bets) {
         if (!b.entryDate || b.entryDate > ds) continue;
         for (const ps of _betTrimEvents(b)) if (ps.date <= ds) realized += ps.realized;
+        // z329 (Opus; SR-116, Collin 12-29 0841 ET 'the portfolio value and the chart value aligning… 100 % accurate'):
+        // dividends, on their ex-date - the runner books them into the bankroll (z166) and the top card counts them, the
+        // curve didn't: the chart ended $1,091.93 under the top card on 12-29, exactly the trades' dividends
+        realized += _betDividendsTo(b, ds);
         const closed = b.status === 'closed' && b.exitDate && b.exitDate <= ds;
         if (closed) { realized += _betExitRealized(b); continue; }
         if (!(b.status === 'open' || (b.exitDate && b.exitDate > ds))) continue;
+        const key = b.id || (b.ticker + b.entryDate);
         const sh = _botSharesOn(b, ds);
-        if (sh == null) { unknown.add(b.id || (b.ticker + b.entryDate)); continue; }
+        // z329 (SR-117): a position that can't be marked on one day keeps its last mark - dropping it to cost for a day
+        // made a −27 % day and a +32 % day out of nothing when it was a quarter of the book
+        if (sh == null) { unknown.add(key); if (lastMark[key] != null) openMark += lastMark[key]; continue; }
         const tic = String(b.ticker || '').toUpperCase();
         const cl = closeOn(tic, ds), entry = +b.entryPrice;
         if (!(sh > 0) || !cl || !(entry > 0) || cl.d < b.entryDate) continue;   // no close since entry yet: at cost
         const px = cl.c * _botFxAt(tic, cl.d);
-        if (px / entry > 10 || px / entry < 0.1) continue;                     // unit mismatch guard
+        if (px / entry > 10 || px / entry < 0.1) { if (lastMark[key] != null) openMark += lastMark[key]; continue; }   // unit mismatch guard: last mark (z329)
         const dir = (b.direction === 'short') ? -1 : 1;
-        openMark += dir * sh * (px - entry) * (b.instrument === 'option' || b.optionType ? 100 : 1);
+        const m = dir * sh * (px - entry) * (b.instrument === 'option' || b.optionType ? 100 : 1);
+        lastMark[key] = m;
+        openMark += m;
       }
       out.push({ date: ds, value: +(BOT_STARTING_BANKROLL + realized + openMark).toFixed(2), flow: +flowNow.toFixed(2) });
       prev = ds;
@@ -43393,7 +43540,11 @@ function botWindowedPerformance() {
   }
   // Live "now" mark = bankroll + open unrealized (the same formula the tape stores),
   // so the last point tracks live between backend snapshots.
-  const _openUnreal = (bot.bets || []).filter(b => b.status === 'open').reduce((s, b) => s + (isFinite(b.pnl) ? b.pnl : 0), 0);
+  let _openUnreal = null;
+  // z329: the same open P/L as the top card and the chart's end (the per-ticker ledger at live USD prices, bad marks
+  // guarded) - the sum of each bet's own pnl skips the FX and the guard, so the windows' returns ended on another number
+  try { _openUnreal = botTickerLedger((bot.bets || []).filter(b => b.status === 'open'), _botPriceOf).totalUnrealized; } catch (e) { _openUnreal = null; }
+  if (_openUnreal == null || !isFinite(_openUnreal)) _openUnreal = (bot.bets || []).filter(b => b.status === 'open').reduce((s, b) => s + (isFinite(b.pnl) ? b.pnl : 0), 0);
   const _liveVal = +(((isFinite(bot.bankroll) ? bot.bankroll : BOT_STARTING_BANKROLL)) + _openUnreal).toFixed(2);
   if (curve.length) {
     const nowIso = new Date().toISOString();
@@ -43565,9 +43716,10 @@ function _botDailySeries() {
       const closedPnl = (bot.bets || []).filter(b => b.status === 'closed').reduce((s2, b) => s2 + _betExitRealized(b), 0);
       const partials = (bot.bets || []).reduce((s2, b) => s2 + _betTrimEvents(b).reduce((s3, ps) => s3 + ps.realized, 0), 0);
       const capital = (bot.transactions || []).filter(t => t.type === 'deposit' || t.type === 'withdrawal' || t.type === 'adjustment').reduce((s2, t) => s2 + (+t.amount || 0), 0);
-      const ledgerLive = +(BOT_STARTING_BANKROLL + capital + closedPnl + partials + openUnreal).toFixed(2);
+      const dividends = (bot.bets || []).reduce((s2, b) => s2 + _betDividendsTo(b, null), 0);   // z329 (SR-116): the gap was exactly these
+      const ledgerLive = +(BOT_STARTING_BANKROLL + capital + closedPnl + partials + dividends + openUnreal).toFixed(2);
       window._botLedgerGap = { bankrollBook: liveVal, ledger: ledgerLive, gap: +(liveVal - ledgerLive).toFixed(2),
-                               parts: { start: BOT_STARTING_BANKROLL, capital: +capital.toFixed(2), closedPnl: +closedPnl.toFixed(2), partials: +partials.toFixed(2), openUnreal: +openUnreal.toFixed(2) } };
+                               parts: { start: BOT_STARTING_BANKROLL, capital: +capital.toFixed(2), closedPnl: +closedPnl.toFixed(2), partials: +partials.toFixed(2), dividends: +dividends.toFixed(2), openUnreal: +openUnreal.toFixed(2) } };
       liveVal = ledgerLive;
     } else { window._botLedgerGap = null; }
   } catch {}
@@ -44486,7 +44638,7 @@ function renderBetsTab() {
       ${(() => { const g = (typeof window !== 'undefined') ? window._botLedgerGap : null;
         if (!g || Math.abs(g.gap) < 1) return '';
         const pp = g.parts || {};
-        return `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:4px 0 6px;line-height:1.5">LEDGER CHECK · bankroll-based value ${fmtUSD(g.bankrollBook)} vs trade ledger ${fmtUSD(g.ledger)} — <span style="color:var(--red)">${g.gap >= 0 ? '+' : '−'}${fmtUSD(Math.abs(g.gap))} not explained by recorded trades</span>. Ledger = start ${fmtUSD(pp.start || 0)} + capital ${fmtUSD(pp.capital || 0)} + closed P/L ${fmtUSD(pp.closedPnl || 0)} + trims ${fmtUSD(pp.partials || 0)} + open ${fmtUSD(pp.openUnreal || 0)}. The chart follows the ledger (real closes).</div>`; })()}
+        return `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin:4px 0 6px;line-height:1.5">LEDGER CHECK · bankroll-based value ${fmtUSD(g.bankrollBook)} vs trade ledger ${fmtUSD(g.ledger)} — <span style="color:var(--red)">${g.gap >= 0 ? '+' : '−'}${fmtUSD(Math.abs(g.gap))} not explained by recorded trades</span>. Ledger = start ${fmtUSD(pp.start || 0)} + capital ${fmtUSD(pp.capital || 0)} + closed P/L ${fmtUSD(pp.closedPnl || 0)} + trims ${fmtUSD(pp.partials || 0)} + dividends ${fmtUSD(pp.dividends || 0)} + open ${fmtUSD(pp.openUnreal || 0)}. The chart follows the ledger (real closes).</div>`; })()}
       <div class="bot-eq-plot"><canvas id="bot-eq-canvas"
         data-baseval="${_m2(_lastV)}"
         data-basecol="${_upWin ? '#00c805' : '#ff5000'}"
