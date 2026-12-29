@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z338';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z339';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -33843,6 +33843,7 @@ function renderYieldCurveTable(yieldCurveData) {
         <td class="${cls(dWeek)}">${fmtBp(dWeek)}</td>
         <td class="${cls(dMonth)}">${fmtBp(dMonth)}</td>
         <td class="${cls(d3M)}">${fmtBp(d3M)}</td>
+        ${typeof bondCells === 'function' ? bondCells(key, t, m3) : ''}
       </tr>
     `;
   };
@@ -33860,6 +33861,7 @@ function renderYieldCurveTable(yieldCurveData) {
         `;
       }).join('')}
     </div>
+    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch">
     <table class="bonds-table" style="margin-top:12px">
       <thead>
         <tr>
@@ -33869,12 +33871,15 @@ function renderYieldCurveTable(yieldCurveData) {
           <th>Δ 1W</th>
           <th>Δ 1M</th>
           <th>Δ 3M</th>
+          ${typeof bondCells === 'function' ? `<th title="Per $1,000 of face value">Coupon per $1,000</th><th title="Bought 3 months ago at that day's yield, worth now">Bought 3M ago → now</th><th title="Today's new bond if yields rose one point">If yields +1 %</th>` : ''}
         </tr>
       </thead>
       <tbody>
         ${YC_TENORS.map(t => fmtRow(t.key.toUpperCase(), t.key)).join('')}
       </tbody>
     </table>
+    </div>
+    ${typeof bondCells === 'function' ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin-top:6px;line-height:1.55">z339 · per $1,000 of face value. Notes and bonds (2Y-30Y): a new one at today's yield pays that yield as its coupon, half every six months. Bills (1M-1Y) pay no coupon - bought below $1,000, paid $1,000 at maturity. 'Bought 3M ago → now': a bond bought at $1,000 three months ago (its coupon was that day's yield), priced at today's yield for the same maturity - rising yields lower it, falling yields raise it; for bills, what holding it since has made. 'If yields +1 %': what today's new bond would lose, with its duration (years of price change per point).</div>` : ''}
   `;
 }
 

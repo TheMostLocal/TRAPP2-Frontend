@@ -4409,6 +4409,40 @@ test('Z338 one read: the regime engine on the quad axes - 12-29 live numbers sit
   assert.ok(!isNaN(new Date(/(?:[zZ]|[+-]\d\d:?\d\d)$/.test('2026-12-29T21:18:19+00:00') ? '2026-12-29T21:18:19+00:00' : '2026-12-29T21:18:19+00:00Z')));
 });
 
+// ------------------------------------------------------------------------------------------------ z339 ---
+test('Z339 bonds: the coupon a new Treasury pays per $1,000, what one bought 3 months ago is worth, a one-point rise', () => {
+  const vm = require('vm');
+  const sb = { console, Math, Number, String, Object, isFinite };
+  sb.window = {}; sb.globalThis = sb;
+  vm.createContext(sb); vm.runInContext(src('bondmath.js'), sb); Object.assign(sb, sb.window);
+  // a par bond is worth $1,000 at its own coupon
+  near(sb.bondPrice(4.5, 4.5, 10), 1000, 1e-9, 'par');
+  // a 10-year 4 % bond at 5 %: 1000 * [0.02 * (1 - 1.025^-20) / 0.025 + 1.025^-20] = 922.05
+  near(sb.bondPrice(4, 5, 10), 922.05, 0.01, '10y 4 % at 5 %');
+  // a 30-year at 4.85 %: duration ~ 15.7, +1 point ~ −$145
+  const r30 = sb.bondRow('30yr', 4.85, 4.70);
+  near(r30.coupon, 48.5, 1e-9, 'coupon'); near(r30.half, 24.25, 1e-9, 'semiannual');
+  near(r30.duration, 15.6, 0.3, 'duration');
+  assert.ok(r30.up1 < -130 && r30.up1 > -160, String(r30.up1));
+  assert.ok(r30.old < 1000 && r30.oldGain < 0, 'yields rose 15 bp: the bond bought 3 months ago is worth less');
+  // bills: no coupon - bought below $1,000
+  const b3 = sb.bondRow('3mo', 3.70, 3.90);
+  assert.strictEqual(b3.kind, 'bill');
+  near(b3.price, 1000 / (1 + 0.037 * 91 / 365), 1e-9, '3-month bill price');
+  assert.strictEqual(b3.old, null);                                            // a 3-month bill bought 3 months ago has matured
+  const b6 = sb.bondRow('6mo', 3.60, 3.90);
+  assert.ok(b6.old > 0, 'a 6-month bill held 3 months has grown toward $1,000');
+  // the cells
+  const c = sb.bondCells('10yr', 4.20, 4.00);
+  assert.ok(c.includes('$42.00 / yr') && c.includes('($21.00 × 2)') && c.includes('class="neg"') && /−\$1\d|−\$1,|−\$[0-9]/.test(c), c);
+  assert.ok(sb.bondCells('1mo', 3.70, null).includes('no coupon · $996.97 → $1,000'), sb.bondCells('1mo', 3.70, null));
+  assert.strictEqual(sb.bondCells('15yr', 4, 4), '<td>—</td><td>—</td><td>—</td>');
+  const app = src('app.js');
+  assert.ok(app.includes("${typeof bondCells === 'function' ? bondCells(key, t, m3) : ''}") && app.includes('Coupon per $1,000'));
+  const html = src('index.html');
+  assert.ok(html.indexOf('bondmath.js?v=') > html.indexOf('app.js?v='));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;

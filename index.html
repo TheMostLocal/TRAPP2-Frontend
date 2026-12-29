@@ -9034,12 +9034,12 @@
 <script src="finmerge.js?v=20260615z221"></script>
 <!-- z314: the cash flow the DCF runs on - from the statements, dated and named, with the reason when there is none -->
 <script src="dcfcash.js?v=20260615z314"></script>
-<script src="app.js?v=20260615z338"></script>
+<script src="app.js?v=20260615z339"></script>
 <script>
   // z192: the app.js this page runs must be the build it was shipped with - else say so on screen (11-16 20:43 ET an
   // older app.js was committed over z191 and the app ran on it unnoticed). A stale cached copy shows the same bar.
   (function () {
-    var want = '20260615z338', got = window.APP_JS_BUILD;   // z223: = app.js APP_JS_BUILD = the ?v= above
+    var want = '20260615z339', got = window.APP_JS_BUILD;   // z223: = app.js APP_JS_BUILD = the ?v= above
     if (got === want) return;
     try { console.error('[valuatio] app.js build ' + (got || 'unknown (pre-z192)') + ' - this page expects ' + want); } catch (e) {}
     function show() {
@@ -9103,7 +9103,8 @@
 <script src="feedback.js?v=20260615z335"></script>
 <script src="newsread.js?v=20260615z336"></script>
 <script src="botinsights.js?v=20260615z337"></script>
-<script src="regimequad.js?v=20260615z338"></script>   <!-- z338: one read of the macro picture - the quad and the regime engine on the same axes -->   <!-- z337: Bot Training Insights - the edge, working / not, attribution, conviction, proposals for the bot -->   <!-- z336: the news store in the feed - Unread / All, times checked, targets word for word, topics, buzz -->   <!-- z335: the admin feedback loop (the owner only) -->
+<script src="regimequad.js?v=20260615z338"></script>
+<script src="bondmath.js?v=20260615z339"></script>   <!-- z339: what each Treasury on the curve pays and is worth, per $1,000 -->   <!-- z338: one read of the macro picture - the quad and the regime engine on the same axes -->   <!-- z337: Bot Training Insights - the edge, working / not, attribution, conviction, proposals for the bot -->   <!-- z336: the news store in the feed - Unread / All, times checked, targets word for word, topics, buzz -->   <!-- z335: the admin feedback loop (the owner only) -->
 <!-- z216: Market Wrap - the paper / note button next to the bell: daily, weekly, monthly wraps + the data checks and the copyable frontend report (TRAPP2-ANALYTICS data/wrap/latest.json) -->
 <script src="wrapyear.js?v=20260615z317"></script>
 <script src="wrap.js?v=20260615z317"></script>
