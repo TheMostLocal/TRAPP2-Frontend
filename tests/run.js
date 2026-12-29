@@ -4314,6 +4314,57 @@ test('Z336 newsread: the time in ET with its check, targets word for word with w
   assert.ok(html2.indexOf('newsread.js?v=') > html2.indexOf('app.js?v='));
 });
 
+// ------------------------------------------------------------------------------------------------ z337 ---
+test('Z337 bot insights: the edge with its range, what works and what does not on enough trades, conviction, proposals (not acted on)', () => {
+  const vm = require('vm');
+  const sb = { console, Math, Number, String, Array, Object, Map, Set, JSON, isFinite, document: undefined };
+  sb.window = sb; sb.globalThis = sb;
+  vm.createContext(sb); vm.runInContext(src('botinsights.js'), sb);
+  const S = sb._botStats;
+  // Wilson: 7 of 10 -> 39.7 % - 89.2 %; 0 of 0 -> none
+  const [lo, hi] = S.wilson(7, 10);
+  near(lo, 0.3968, 0.0005, 'wilson lo'); near(hi, 0.8922, 0.0005, 'wilson hi');
+  assert.strictEqual(JSON.stringify(S.wilson(0, 0)), '[null,null]');                 // made in the sandbox: compare as text
+  near(S.spearman([1, 2, 3, 4, 5], [2, 4, 6, 8, 10]), 1, 1e-9, 'monotone = 1');
+  near(S.spearman([1, 2, 3, 4], [4, 3, 2, 1]), -1, 1e-9, 'reversed = -1');
+  // a book: Energy wins 18 of 20, Healthcare 4 of 26, Tech 12 of 24; conviction unrelated to the result
+  const trades = [];
+  let id = 0;
+  const add = (sector, n, wins, exitReason, convFn) => { for (let i = 0; i < n; i++) { const w = i < wins; trades.push({ id: ++id, status: 'closed', sector, exitReason: w ? 'target' : exitReason,
+    holdDays: 3 + (i % 20), conviction: convFn(i), returnPct: w ? 6 : -4, realizedPL: w ? 600 : -400, direction: 'long', instrument: 'shares', regimeAtEntry: 'neutral', dalioEnv: 'growth-up' }); } };
+  add('Energy', 20, 18, 'stop-loss', i => (i * 37) % 100);
+  add('Healthcare', 26, 4, 'stop-loss', i => (i * 53) % 100);
+  add('Technology', 24, 12, 'horizon', i => (i * 71) % 100);
+  trades.push({ id: 999, status: 'open', sector: 'Energy', realizedPL: 0 });
+  const R = sb.botInsightsCompute(trades);
+  assert.strictEqual(R.closed, 70);                                                    // the open one is left out
+  near(R.edge.winRate, 34 / 70, 1e-9, 'book win rate');
+  assert.ok(R.edge.lo < R.edge.winRate && R.edge.hi > R.edge.winRate);
+  assert.ok(/edge|zero/.test(R.edge.verdict));
+  const W = R.working.find(c => c.dim === 'sector' && c.key === 'Energy'), N = R.notWorking.find(c => c.dim === 'sector' && c.key === 'Healthcare');
+  assert.ok(W && W.evidence === 'evidence' && W.lo > R.edge.winRate, JSON.stringify(W));
+  assert.ok(N && N.evidence === 'evidence' && N.hi < R.edge.winRate, JSON.stringify(N));
+  assert.ok(!R.working.concat(R.notWorking).some(c => c.dim === 'sector' && c.key === 'Technology' && c.evidence === 'evidence'));   // 50 % is not clear of 49 %
+  assert.ok(R.proposals.some(p => p.kind === 'reduce' && /sector = Healthcare entries, or size them down: 15% won of 26/.test(p.text)), JSON.stringify(R.proposals));
+  assert.ok(R.proposals.some(p => p.kind === 'lean' && /sector = Energy: 90% won of 20/.test(p.text)));
+  assert.ok(R.proposals.some(p => p.kind === 'sizing'), 'conviction unrelated to results over 70 trades -> a sizing proposal');
+  assert.ok(!R.proposals.some(p => p.kind === 'stops'));                               // 24 of 70 at the stop (34 %): under the 40 % line
+  assert.ok(!R.working.concat(R.notWorking).some(c => c.dim === 'exit' || c.dim === 'hold'), 'exits and days held are results - never "working" or proposed');
+  assert.ok(!R.proposals.some(p => /exit =|held =/.test(p.text)));
+  const groups = R.groups.sector.rows.map(r => r.key);
+  assert.strictEqual(JSON.stringify(groups), '["Energy","Technology","Healthcare"]');   // by P/L
+  // drawn: the edge, working / not, the attribution table, and the proposals with the feedback button (the bot does not act)
+  const html = sb.botInsightsHtml({ trades });
+  assert.ok(html.includes('The edge so far · 70 closed trades') && html.includes('→ Admin feedback (your yes or no)') && html.includes('The bot does not act on these by itself'));
+  assert.ok(html.includes('<b>Sector: Energy</b>') && html.includes('<b>Sector: Healthcare</b>'));
+  // the feedback panel opens filled
+  let opened = null;
+  sb.AdminFeedback = { open: o => { opened = o; } };
+  sb.botInsightsToFeedback();
+  assert.ok(opened && opened.category === 'change' && opened.spot === 'Bot Training Insights' && /^Bot training insights - proposals for the bot \(from 70 closed trades/.test(opened.note));
+  assert.ok(src('feedback.js').includes('function open(pre)') && src('app.js').includes("botInsightsHtml(d)"));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;

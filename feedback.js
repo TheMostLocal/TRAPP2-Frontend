@@ -248,7 +248,8 @@
     try { S.rows = await load(); } catch (e) { S.rows = []; S.err = e.message; }
     render();
   }
-  function open() {
+  // z337: open({note, category, priority, spot}) fills the panel - e.g. the bot insights' proposals for his yes or no
+  function open(pre) {
     if (!owner()) {
       if (typeof flashStatus === 'function') flashStatus('Feedback is for the owner: sign in first (Home → account)', 'error');
       return;
@@ -267,6 +268,12 @@
     }
     m.style.display = '';
     S.rows = null;
+    if (pre && typeof pre === 'object') {
+      if (pre.category && CATS.some(([k]) => k === pre.category)) S.cat = pre.category;
+      if (pre.priority && PRI.some(([k]) => k === pre.priority)) S.pri = pre.priority;
+      if (pre.spot) S.spot = String(pre.spot).slice(0, 200);
+      if (pre.note) { try { localStorage.setItem(DRAFT, String(pre.note).slice(0, 8000)); } catch (e) {} }
+    }
     render();
     flush().then(refresh, refresh);
   }
