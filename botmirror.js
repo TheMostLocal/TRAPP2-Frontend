@@ -27,6 +27,8 @@
 
    z295 — BotMirror.decision(id): the trade's decision log record (TRAPP2-BOT data/floor/decisions.json) for its receipt.
 
+   z296 — the strip's Minutes button: the day's session minutes (TRAPP2-BOT data/floor/minutes/<ET date>.jsonl) - who said what.
+
    z122 — the bot is AUTONOMOUS: the Bets tab offers nothing that runs, trades or
    sends. Removed there: Run Scan, Rebalance Cash, Retrain, Import Repo / File,
    Commit, the editable cash card, Run now, Send to runner / Discard. Nothing is
@@ -168,6 +170,72 @@
     const d = await fetchDecisions();
     const r = d && id ? d.records[id] : null;
     return r && typeof r === 'object' ? Object.assign({}, r, { _file: { asOf: d.asOf || null, exitNote: d.exitNote || '', reviewBasis: d.reviewBasis || '' } }) : null;
+  }
+  // z296: THE SESSION MINUTES (build #10, §1o chip 5 - the debate layer's first form) - TRAPP2-BOT
+  // data/floor/minutes/<ET date>.jsonl: each pass's own log lines sorted by who said them - VAL (scan, takes, passes,
+  // reviews), VERA (the risk book's limits and vetoes), the floor (the market it read); a line that only repeats the
+  // session's earlier words is left out by the bot. Read when the strip's Minutes button opens them; a day kept 2 minutes.
+  const MIN = {};
+  async function fetchMinutes(day) {
+    const c = MIN[day];
+    if (c && Date.now() - c.at < 120000) return c.rows;
+    try {
+      const r = await fetch(`${RAW()}/TRAPP2-BOT/main/data/floor/minutes/${day}.jsonl?_v=${Math.floor(Date.now() / 120000)}`, { cache: 'no-store' });
+      if (!r.ok) return null;
+      const rows = String(await r.text()).split('\n').map(l => { try { return JSON.parse(l); } catch (e) { return null; } })
+        .filter(x => x && typeof x === 'object' && !Array.isArray(x) && x.text);
+      MIN[day] = { at: Date.now(), rows };
+      return rows;
+    } catch (e) { return null; }
+  }
+  const WHO_COL = { VAL: 'var(--amber)', VERA: '#e06c75', floor: '#7faaca' };
+  function minutesHtml(day, rows, who) {
+    const t = s => { const d = new Date(s); return isFinite(d) && s ? d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) : ''; };
+    const n = { VAL: 0, VERA: 0, floor: 0 };
+    for (const r of rows || []) if (r.who in n) n[r.who]++;
+    const chip = (w, lab) => `<button class="btn btn-ghost" data-minutes-who="${w}" style="padding:2px 8px;font-size:10px${(who || '') === w ? ';border-color:var(--amber);color:var(--amber)' : ''}">${lab}</button>`;
+    const head = '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px">'
+      + `<button class="btn btn-ghost" data-minutes-day="${addD(day, -1)}" style="padding:2px 8px;font-size:10px" title="the day before">◀</button>`
+      + `<strong style="font-family:var(--mono);font-size:12px">${esc(day)}</strong>`
+      + `<button class="btn btn-ghost" data-minutes-day="${addD(day, 1)}" style="padding:2px 8px;font-size:10px" title="the day after">▶</button>`
+      + chip('', `all ${rows ? rows.length : 0}`) + chip('VAL', `VAL ${n.VAL}`) + chip('VERA', `VERA ${n.VERA}`) + chip('floor', `the floor ${n.floor}`) + '</div>';
+    if (!rows) return head + `<div style="color:var(--ink-faint);font-family:var(--mono);font-size:11px">No minutes for ${esc(day)} - the bot writes them with its journal, each pass on weekdays 7:30 AM-5:30 PM ET (from z296 on).</div>`;
+    const list = rows.filter(r => !who || r.who === who);
+    const body = list.map(r => '<div style="display:flex;gap:8px;padding:3px 0;border-bottom:1px dotted var(--rule);font-family:var(--mono);font-size:10.5px;line-height:1.5">'
+      + `<span style="color:var(--ink-faint);min-width:58px">${esc(t(r.t))}</span>`
+      + `<span style="color:${WHO_COL[r.who] || 'var(--ink)'};font-weight:700;min-width:40px">${esc(r.who === 'floor' ? 'FLOOR' : r.who)}</span>`
+      + `<span style="color:var(--ink-faint);min-width:64px">${esc(r.kind)}</span>`
+      + `<span style="color:var(--ink-dim);flex:1;word-break:break-word">${esc(r.text)}${r.ref ? ` <span style="color:var(--ink-faint)" title="the trade's id in the journal and the decision log">[${esc(r.ref)}]</span>` : ''}</span></div>`).join('');
+    return head + '<div style="color:var(--ink-faint);font-family:var(--mono);font-size:10px;margin-bottom:6px">The bot\'s own log lines, sorted by who said them: VAL (the scan, what she took or passed on and why, each review), VERA (the risk book\'s limits and vetoes), the floor (the market it read). A line is said again only when its words change. Times ET.</div>'
+      + (body || `<div style="color:var(--ink-faint);font-family:var(--mono);font-size:11px">Nothing from ${esc(who === 'floor' ? 'the floor' : who)} that day.</div>`);
+  }
+  async function showMinutes(day, who) {
+    day = /^\d{4}-\d\d-\d\d$/.test(String(day || '')) ? day : session().date;
+    who = WHO_COL[who] ? who : '';
+    let host = document.getElementById('bot-minutes-modal');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'bot-minutes-modal';
+      host.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.78);z-index:400;display:flex;align-items:center;justify-content:center;padding:16px';
+      document.body.appendChild(host);
+      host.addEventListener('click', e => {
+        const at = sel => (e.target && e.target.closest ? e.target.closest(sel) : null);
+        if (e.target === host || at('[data-minutes-close]')) { host.remove(); return; }
+        const d = at('[data-minutes-day]');
+        if (d) { showMinutes(d.getAttribute('data-minutes-day'), host.dataset.who || ''); return; }
+        const w = at('[data-minutes-who]');
+        if (w) showMinutes(host.dataset.day, w.getAttribute('data-minutes-who'));
+      });
+    }
+    host.dataset.day = day;
+    host.dataset.who = who;
+    const frame = inner => '<div style="background:var(--bg-card);border:1px solid var(--amber);border-radius:10px;max-width:880px;width:100%;max-height:88vh;overflow-y:auto;padding:16px 18px">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><div style="font-family:var(--serif);font-size:18px;font-style:italic">Session minutes <span style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);font-style:normal">the Trading Floor · who said what</span></div>'
+      + `<button data-minutes-close="1" style="background:none;border:1px solid var(--rule);color:var(--ink-dim);width:28px;height:28px;cursor:pointer;border-radius:4px">×</button></div>${inner}</div>`;
+    host.innerHTML = frame(`<div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint)">reading ${esc(day)}…</div>`);
+    const rows = await fetchMinutes(day);
+    if (host.dataset.day === day && host.dataset.who === who) host.innerHTML = frame(minutesHtml(day, rows, who));
+    return rows;
   }
   function mirrorFrom(J) {
     if (typeof window.loadBotState !== 'function' || typeof window.saveBotState !== 'function') return null;
@@ -365,7 +433,7 @@
       <span style="color:${col};font-weight:700">ONE BOOK · RUNNER</span><span style="color:var(--ink-dim)">${esc(s.text)}</span>
       <span style="flex-basis:100%;color:var(--ink-dim)">${line}</span>${bridge}${riskLn}${trendLn}${webLn}${floorLn}${(() => { const N = window.Numeraire; return N && N.active && N.active() ? `<span style="flex-basis:100%;color:var(--amber)">UNITS ${esc(N.label())}: this strip is the runner's dollar journal - it reconciles to the cent in USD, and the bot sizes, risks and learns in dollars; everything below it is in ${esc(N.label())}, each trade on its own day</span>` : ''; })()}
       <span style="color:var(--ink-faint)">The bot is autonomous: only the GitHub runner trades, and only while the NYSE is open — new entries once per session after 10:00 ET, exits every pass. Every device shows the same journal.</span>
-      <span style="margin-left:auto;display:flex;gap:6px">${btn('Refresh', "BotMirror.sync('button')")}</span></div>`;
+      <span style="margin-left:auto;display:flex;gap:6px">${btn('Minutes', 'BotMirror.showMinutes()')}${btn('Refresh', "BotMirror.sync('button')")}</span></div>`;
     strip();
   }
   // z122: nothing on the Bets tab runs, trades or sends - the bot is autonomous
@@ -419,5 +487,5 @@
   setInterval(() => { if (ON() && betsVisible()) sync('timer'); }, 120000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && ON() && betsVisible()) sync('resume'); });
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('.tab-btn[data-tab="bets"]')) setTimeout(() => sync('tab'), 300); }, true);
-  window.BotMirror = { sync, session, mirrorFrom, holidays, earlyCloses, strip, on: ON, fetchFloor, fetchDecisions, decision };
+  window.BotMirror = { sync, session, mirrorFrom, holidays, earlyCloses, strip, on: ON, fetchFloor, fetchDecisions, decision, fetchMinutes, minutesHtml, showMinutes };
 })();
