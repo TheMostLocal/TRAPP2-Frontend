@@ -626,8 +626,9 @@ function _wireAnalystPaste(host) {
     const rows = parsed.map((c, i) => `<tr>
         <td><input type="checkbox" data-aci="${i}" ${c.already || !c.ticker ? '' : 'checked'}></td>
         <td style="font-weight:700">${esc(c.firm)}${c.desk ? `<div style="font-weight:400;font-size:9px">${esc(c.desk)}</div>` : ''}${c.tier ? `<div style="font-weight:400;color:var(--ink-faint);font-size:9px">${esc(c.tier)}</div>` : ''}</td>
+        <td><input data-acan="${i}" value="${esc(c.analyst || '')}" placeholder="analyst" style="width:110px;font-size:10px"></td>
         <td style="color:var(--amber)">${esc(c.ticker || '?')}${c.tickerAsWritten ? `<div style="color:var(--ink-faint);font-size:9px">'${esc(c.tickerAsWritten)}' read as the index</div>` : ''}</td>
-        <td>${c.kind === 'range' ? '<span style="color:var(--amber)">range call</span>' : esc(c.action || '')}</td>
+        <td>${c.kind === 'range' ? '<span style="color:var(--amber)">range call</span>' : c.kind === 'ceiling' || c.kind === 'floor' || c.kind === 'avoid' ? `<span style="color:var(--amber)">${esc(c.levelWords || c.kind)}</span>` : esc(c.action || '')}</td>
         <td>${c.kind === 'range' ? '$' + esc(c.targetLow) + '-$' + esc(c.targetHigh) + ' <span style="color:var(--amber)">stays inside</span>' : c.target == null && c.targetLow != null ? '$' + esc(c.targetLow) + '-$' + esc(c.targetHigh) + ' <span style="color:var(--amber)">range</span>' : c.target == null ? '<span style="color:var(--ink-faint)">no target</span>' : '$' + esc(c.target)}${c.targetPrior != null && c.targetPrior !== c.target ? ` <span style="color:var(--ink-faint)">from $${esc(c.targetPrior)}</span>` : ''}</td>
         <td>${esc(c.rating || '')}${c.ratingPrior && c.ratingPrior !== c.rating ? ` <span style="color:var(--ink-faint)">from ${esc(c.ratingPrior)}</span>` : ''}</td>
         <td title="dated from ${esc(c.dateFrom)}">${esc(c.date)}${c.kind === 'range' ? `<div style="color:var(--ink-faint);font-size:9px" title="${esc(c.periodFrom || '')}">${esc(c.periodStart)} to ${esc(c.horizon)}</div>` : c.horizon ? `<div style="color:var(--ink-faint);font-size:9px">by ${esc(c.horizon)}</div>` : ''}</td>
@@ -635,11 +636,13 @@ function _wireAnalystPaste(host) {
         <td style="color:var(--ink-faint);font-size:9.5px">${(c.history || []).map(h => `${esc(h.action)} ${esc(h.date || '')}${h.from != null ? ` $${esc(h.from)}→$${esc(h.to)}` : ''}`).join(' · ')}${c.firmFrom ? ` · firm from ${esc(c.firmFrom)}` : ''}${c.mergedDuplicate ? ` · ${c.mergedDuplicate} duplicate merged` : ''}${c.already ? ' · <b>already logged</b>' : ''}</td>
       </tr>`).join('');
     host.querySelector('#ac-preview').innerHTML = parsed.length ? `<div style="overflow-x:auto"><table class="calls-table">
-        <thead><tr><th></th><th>Firm</th><th>Ticker</th><th>Move</th><th>Target</th><th>Rating</th><th>Date</th><th>Lean</th><th>Earlier moves / notes</th></tr></thead>
+        <thead><tr><th></th><th>Firm</th><th>Analyst</th><th>Ticker</th><th>Move</th><th>Target</th><th>Rating</th><th>Date</th><th>Lean</th><th>Earlier moves / notes</th></tr></thead>
         <tbody>${rows}</tbody></table></div>
         <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button class="btn" id="ac-add" style="font-size:11px">Add the ticked calls</button>
         ${r.writeup ? `<span style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint)" title="${esc(r.writeup)}">the write-up is kept with each call (company clues, reviewed before use)</span>` : ''}</div>` : '';
     host.querySelector('#ac-add')?.addEventListener('click', async () => {
+      // z330: the analyst typed or corrected in the preview goes with the call
+      host.querySelectorAll('[data-acan]').forEach(inp => { const c = parsed[+inp.getAttribute('data-acan')]; if (c) c.analyst = (inp.value || '').trim() || null; });
       const picked = Array.from(host.querySelectorAll('[data-aci]')).filter(b => b.checked).map(b => parsed[+b.getAttribute('data-aci')]);
       if (!picked.length) { msg.textContent = 'nothing ticked'; return; }
       const author = (host.querySelector('#ac-author').value || '').trim() || null;
@@ -678,31 +681,38 @@ function renderCallsView(host) {
   const rangeWords = r => !r ? '—' : r.status === 'broken' ? `broke ${r.side} ${r.side === 'above' ? money$(r.high) : money$(r.low)} on ${r.brokeOn} (${money$(r.brokeAt)})`
     : r.status === 'held' ? `held ✓ (${r.sessions} closes)` : r.status === 'inside so far' ? `inside so far · ${r.sessions} close${r.sessions === 1 ? '' : 's'}`
     : r.status === 'not started' ? `starts ${r.start}` : r.status;
-  const rows = scored.map(c => c.kind === 'range' ? `
+  // z330 (Opus; Collin 12-29 0841 ET): every call shows its result by his rules - WIN, LOSS or OPEN with why - and an
+  // open call its age and the return since it was made; an open call can be closed out (a target as a loss, a level or a
+  // range as held)
+  const escH = v => String(v == null ? '' : v).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const what = c => c.kind === 'range' ? `<span style="color:var(--amber)">RANGE</span> ${money$(c.targetLow)}-${money$(c.targetHigh)}`
+    : c.kind === 'ceiling' ? `<span style="color:var(--neg)">STAYS UNDER</span> ${money$(c.level)}`
+    : c.kind === 'floor' ? `<span style="color:var(--pos)">${c.touch ? "WON'T SINK TO" : 'STAYS OVER'}</span> ${money$(c.level)}`
+    : c.kind === 'avoid' ? `<span style="color:var(--amber)">NEVER REACHES</span> ${money$(c.level)}`
+    : c.target != null ? `<span style="color:${c.direction === 'bearish' ? 'var(--neg)' : 'var(--pos)'}">TARGET</span> ${money$(c.target)}`
+    : `<span style="color:${c.direction === 'bearish' ? 'var(--neg)' : c.direction === 'neutral' ? 'var(--ink-dim)' : 'var(--pos)'}">${escH((c.direction || 'bullish').toUpperCase())}</span>`;
+  const chip = c => {
+    const col = c.status === 'win' ? 'var(--pos)' : c.status === 'loss' ? 'var(--neg)' : 'var(--amber)';
+    return `<span style="display:inline-block;font-weight:700;color:${col};border:1px solid ${col};border-radius:3px;padding:0 5px;font-size:9.5px;letter-spacing:.06em">${(c.status || 'open').toUpperCase()}</span>`;
+  };
+  const rows = scored.map(c => `
     <tr>
-      <td style="color:var(--ink-dim)">${c.date || ''}</td>
-      <td style="font-weight:700">${c.source || ''}</td>
-      <td><span class="bot-ticker-link" data-ticker="${c.ticker}" style="color:var(--amber);cursor:pointer;text-decoration:underline;text-decoration-style:dotted">${c.ticker}</span></td>
-      <td style="color:var(--amber);font-weight:700">RANGE</td>
-      <td style="color:var(--ink-faint);max-width:220px;overflow:hidden;text-overflow:ellipsis">${(c.note || '').replace(/</g, '&lt;')}</td>
+      <td style="color:var(--ink-dim)">${escH(c.date || '')}</td>
+      <td style="font-weight:700">${escH(c.source || '')}${c.analyst ? `<div style="font-weight:400;font-size:9.5px;color:var(--ink-dim)">${escH(c.analyst)}</div>` : ''}</td>
+      <td><span class="bot-ticker-link" data-ticker="${escH(c.ticker)}" style="color:var(--amber);cursor:pointer;text-decoration:underline;text-decoration-style:dotted">${escH(c.ticker)}</span></td>
+      <td style="font-weight:700;white-space:nowrap">${what(c)}<div style="font-weight:400;font-size:9.5px;color:var(--ink-faint)">${c.horizon ? 'by ' + escH(String(c.horizon).slice(0, 10)) : c.kind === 'range' ? '' : 'no date'}</div></td>
+      <td style="color:var(--ink-faint);max-width:200px;overflow:hidden;text-overflow:ellipsis">${escH(c.note || '')}</td>
       <td style="color:var(--ink-dim)">${c.entry != null ? '$' + c.entry.toFixed(2) : '—'}</td>
       <td style="color:var(--ink-dim)">${c.live != null ? '$' + c.live.toFixed(2) : '—'}</td>
-      <td style="font-weight:700;color:${c.win === true ? 'var(--pos)' : c.win === false ? 'var(--neg)' : 'var(--ink-faint)'}">${rangeWords(c.range).replace(/</g, '&lt;')}</td>
+      <td style="font-weight:700;color:${c.retPct == null ? 'var(--ink-faint)' : c.retPct >= 0 ? 'var(--pos)' : 'var(--neg)'}">${c.retPct == null ? (c.rawPct == null ? '—' : (c.rawPct >= 0 ? '+' : '') + c.rawPct + '%') : (c.retPct >= 0 ? '+' : '') + c.retPct + '%'}</td>
+      <td style="max-width:260px">${chip(c)} <span style="font-size:9.5px;color:var(--ink-dim)">${escH(c.reason || '')}</span></td>
       <td style="color:var(--ink-faint)">${c.days != null ? c.days + 'd' : '—'}</td>
-      <td><button class="btn btn-ghost" data-callrm="${c.id}" style="font-size:9px;padding:2px 7px">✕</button></td>
-    </tr>` : `
-    <tr>
-      <td style="color:var(--ink-dim)">${c.date || ''}</td>
-      <td style="font-weight:700">${c.source || ''}</td>
-      <td><span class="bot-ticker-link" data-ticker="${c.ticker}" style="color:var(--amber);cursor:pointer;text-decoration:underline;text-decoration-style:dotted">${c.ticker}</span></td>
-      <td style="color:${c.direction === 'bearish' ? 'var(--neg)' : 'var(--pos)'};font-weight:700">${(c.direction || 'bullish').toUpperCase()}</td>
-      <td style="color:var(--ink-faint);max-width:220px;overflow:hidden;text-overflow:ellipsis">${(c.note || '').replace(/</g, '&lt;')}</td>
-      <td style="color:var(--ink-dim)">${c.entry != null ? '$' + c.entry.toFixed(2) : '—'}</td>
-      <td style="color:var(--ink-dim)">${c.live != null ? '$' + c.live.toFixed(2) : '—'}</td>
-      <td style="font-weight:700;color:${c.retPct == null ? 'var(--ink-faint)' : c.retPct >= 0 ? 'var(--pos)' : 'var(--neg)'}">${c.retPct == null ? '—' : (c.retPct >= 0 ? '+' : '') + c.retPct + '%'}</td>
-      <td style="color:var(--ink-faint)">${c.days != null ? c.days + 'd' : '—'}</td>
-      <td><button class="btn btn-ghost" data-callrm="${c.id}" style="font-size:9px;padding:2px 7px">✕</button></td>
+      <td style="white-space:nowrap">${c.status === 'open' && c.direction !== 'neutral' ? `<button class="btn btn-ghost" data-callclose="${escH(c.id)}" data-callas="${c.kind === 'range' || c.kind === 'ceiling' || c.kind === 'floor' || c.kind === 'avoid' ? 'win' : c.target != null ? 'loss' : (c.retPct > 0 ? 'win' : 'loss')}" style="font-size:9px;padding:2px 7px" title="Close this call out">Close out</button> ` : ''}<button class="btn btn-ghost" data-callrm="${escH(c.id)}" style="font-size:9px;padding:2px 7px">✕</button></td>
     </tr>`).join('');
+  const openNow = scored.filter(c => c.status === 'open' && c.direction !== 'neutral');
+  const openRet = openNow.filter(c => c.retPct != null);
+  const openLine = openNow.length ? `${openNow.length} open · ${Math.round(openNow.reduce((x, c) => x + (c.days || 0), 0) / openNow.length)}d old on average, the oldest ${Math.max(...openNow.map(c => c.days || 0))}d`
+    + (openRet.length ? ` · ${(v => (v >= 0 ? '+' : '') + v.toFixed(2))(openRet.reduce((x, c) => x + c.retPct, 0) / openRet.length)}% since they were made, on average` : '') : 'no open calls';
   host.innerHTML = _callsSubNav() + _analystPasteCard(today) + _namesCard() + `
     <div class="company-card">
       <h4>Log a call <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· who said it, what they said, when · tracked from that date forward</span></h4>
@@ -712,8 +722,13 @@ function renderCallsView(host) {
         </label>
         <label id="call-newsrc-wrap" style="display:none"><span>New source</span><input id="call-newsrc" placeholder="e.g. Raymond James"></label>
         <label><span>Ticker / ETF</span><input id="call-ticker" placeholder="NVDA" style="text-transform:uppercase"></label>
+        <label><span>Analyst (optional)</span><input id="call-analyst" placeholder="e.g. Mike Wilson"></label>
+        <label><span>Kind</span><select id="call-kind"><option value="rating">Rating (Buy / Sell)</option><option value="target">Target</option><option value="ceiling">Stays under</option><option value="floor">Stays over</option><option value="range">Stays within (range)</option></select></label>
         <label><span>Call</span><select id="call-dir"><option value="bullish">Bullish / Buy</option><option value="bearish">Bearish / Sell</option></select></label>
+        <label id="call-lvl-wrap" style="display:none"><span id="call-lvl-label">Level $</span><input id="call-level" type="number" step="any" placeholder="800"></label>
+        <label id="call-lvl2-wrap" style="display:none"><span>Up to $</span><input id="call-level2" type="number" step="any" placeholder="800"></label>
         <label><span>Date</span><input id="call-date" type="date" value="${today}"></label>
+        <label><span>By (optional)</span><input id="call-by" type="date"></label>
         <label style="grid-column:span 2"><span>Note (optional)</span><input id="call-note" placeholder="buy the dip in semis"></label>
         <button class="btn" id="call-add" style="font-size:11px">+ Add call</button>
       </div>
@@ -723,13 +738,21 @@ function renderCallsView(host) {
       </div>
     </div>
     <div class="company-card">
-      <h4>Calls <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· ${calls.length} logged · return measured from the call date to now, signed by direction · a range call wins if every daily close in its period stays inside its band</span></h4>
+      <h4>Calls <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· ${calls.length} logged · ${openLine}</span></h4>
+      <div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);line-height:1.6;margin:-4px 0 8px">A target with a date settles on the close at its date · a target with no date wins when it is reached and stays open until then · a ceiling, a floor or a range loses the first time it is broken and wins if it holds to its date · an open call can be closed out: a target as a loss, a level or a range as held.</div>
       <div style="overflow-x:auto">
         <table class="calls-table"><thead><tr>
-          <th>Date</th><th>Source</th><th>Ticker</th><th>Call</th><th>Note</th><th>At call</th><th>Now</th><th>Return</th><th>Held</th><th></th>
-        </tr></thead><tbody>${rows || '<tr><td colspan="10" style="color:var(--ink-faint);padding:14px">No calls logged yet — add one above.</td></tr>'}</tbody></table>
+          <th>Date</th><th>Firm · analyst</th><th>Ticker</th><th>Call</th><th>Note</th><th>At call</th><th>Now</th><th>Since call</th><th>Result</th><th>Age</th><th></th>
+        </tr></thead><tbody>${rows || '<tr><td colspan="11" style="color:var(--ink-faint);padding:14px">No calls logged yet — add one above.</td></tr>'}</tbody></table>
       </div>
     </div>`;
+  const kindSel = host.querySelector('#call-kind');
+  kindSel?.addEventListener('change', () => {                       // z330: the level inputs the kind needs
+    const k = kindSel.value;
+    host.querySelector('#call-lvl-wrap').style.display = k === 'rating' ? 'none' : '';
+    host.querySelector('#call-lvl2-wrap').style.display = k === 'range' ? '' : 'none';
+    host.querySelector('#call-lvl-label').textContent = k === 'target' ? 'Target $' : k === 'range' ? 'From $' : 'Level $';
+  });
   const srcSel = host.querySelector('#call-source');
   srcSel?.addEventListener('change', () => {
     host.querySelector('#call-newsrc-wrap').style.display = srcSel.value === '__new' ? '' : 'none';
@@ -749,14 +772,34 @@ function renderCallsView(host) {
     const firm = AC && source.toLowerCase() !== 'me' ? AC.firmFor(source) : null;
     const call = { id: `${ticker}-${date}-${Date.now()}`, source, firmId: firm ? firm.id : null, ticker, direction, date, note,
       priceAtCall: _callPriceAt(ticker, date), createdAt: new Date().toISOString() };
+    // z330: the analyst, the kind and its level(s), the date it runs to
+    const kind = kindSel ? kindSel.value : 'rating', lv = parseFloat(host.querySelector('#call-level')?.value), lv2 = parseFloat(host.querySelector('#call-level2')?.value);
+    const by = host.querySelector('#call-by')?.value || null, analyst = (host.querySelector('#call-analyst')?.value || '').trim() || null;
+    if (analyst) call.analyst = analyst;
+    if (by) call.horizon = by;
+    if (kind !== 'rating' && !(lv > 0)) { host.querySelector('#calls-msg').textContent = 'the level is required for this kind'; return; }
+    if (kind === 'target') { call.target = lv; if (call.priceAtCall > 0) call.direction = lv > call.priceAtCall ? 'bullish' : lv < call.priceAtCall ? 'bearish' : direction; }
+    if (kind === 'ceiling' || kind === 'floor') { call.kind = kind; call.level = lv; call.direction = kind === 'ceiling' ? 'bearish' : 'bullish'; }
+    if (kind === 'range') {
+      if (!(lv2 > lv)) { host.querySelector('#calls-msg').textContent = 'a range needs a higher second level'; return; }
+      Object.assign(call, { kind: 'range', targetLow: lv, targetHigh: lv2, periodStart: date, rangeRule: 'close', direction: 'neutral' });
+    }
     all.push(call);
     saveCalls(all);
-    if (typeof flashStatus === 'function') flashStatus(`Logged ${source} · ${direction} ${ticker}`, 'success');
+    if (typeof flashStatus === 'function') flashStatus(`Logged ${source}${call.analyst ? ' (' + call.analyst + ')' : ''} · ${kind === 'rating' ? direction : kind} ${ticker}`, 'success');
     if (AC && call.firmId) AC.pushToBackend([call]).catch(() => {});
     renderProbabilityTab();
   });
   _wireAnalystPaste(host);
   _wireNames(host);
+  host.querySelectorAll('[data-callclose]').forEach(b => b.addEventListener('click', () => {   // z330
+    const id = b.getAttribute('data-callclose'), as = b.getAttribute('data-callas');
+    const q = as === 'loss' ? 'Close this call out as a LOSS? It stops counting as open (a target not reached, or a rating behind).'
+      : 'Close this call out as HELD (a win)? It was never broken; it stops counting as open.';
+    if (typeof confirm === 'function' && !confirm(q)) return;
+    if (typeof closeOutCall === 'function') closeOutCall(id, as);
+    renderProbabilityTab();
+  }));
   host.querySelectorAll('[data-callrm]').forEach(b => b.addEventListener('click', () => {
     const id = b.getAttribute('data-callrm');
     // z241 keep-forever: removing a call is the owner's decision - asked once, then recorded (a tombstone that travels in
@@ -802,7 +845,8 @@ function renderCallsScorecard(host) {
       <h4>${title} <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· ${sub}</span></h4>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:14px 12px">
         ${[['Win rate', wr == null ? '—' : wr + '%', wr == null ? 'var(--ink-faint)' : wr >= 50 ? 'var(--pos)' : 'var(--neg)', `${sc.wins}W / ${sc.losses}L`],
-           ['Calls scored', String(sc.n), 'var(--ink)', sc.pending ? sc.pending + ' pending price' : 'all priced'],
+           ['Calls settled', String(sc.n), 'var(--ink)', `${sc.open || 0} open${sc.openAvgDays != null ? ' · ' + sc.openAvgDays + 'd old on avg' : ''}`],
+           ['Open since call', sc.openAvgReturn == null ? '—' : (sc.openAvgReturn >= 0 ? '+' : '') + sc.openAvgReturn + '%', sc.openAvgReturn == null ? 'var(--ink-faint)' : sc.openAvgReturn >= 0 ? 'var(--pos)' : 'var(--neg)', sc.openOldest != null ? 'oldest ' + sc.openOldest + 'd' : 'none open'],
            ['Avg return', sc.avgReturn == null ? '—' : (sc.avgReturn >= 0 ? '+' : '') + sc.avgReturn + '%', sc.avgReturn == null ? 'var(--ink-faint)' : sc.avgReturn >= 0 ? 'var(--pos)' : 'var(--neg)', 'per call, direction-signed'],
            ['Best', sc.best ? `${sc.best.ticker} ${sc.best.retPct >= 0 ? '+' : ''}${sc.best.retPct}%` : '—', 'var(--pos)', sc.best ? sc.best.source : ''],
            ['Worst', sc.worst ? `${sc.worst.ticker} ${sc.worst.retPct >= 0 ? '+' : ''}${sc.worst.retPct}%` : '—', 'var(--neg)', sc.worst ? sc.worst.source : '']]
@@ -817,7 +861,8 @@ function renderCallsScorecard(host) {
       <td style="font-weight:700;color:${b.winRate == null ? 'var(--ink-faint)' : b.winRate >= 50 ? 'var(--pos)' : 'var(--neg)'}">${b.winRate == null ? '—' : b.winRate + '%'}</td>
       <td style="color:var(--ink-dim)">${b.wins}W / ${b.losses}L</td>
       <td style="color:${(b.avgReturn ?? 0) >= 0 ? 'var(--pos)' : 'var(--neg)'}">${b.avgReturn == null ? '—' : (b.avgReturn >= 0 ? '+' : '') + b.avgReturn + '%'}</td>
-      <td style="color:var(--ink-faint)">${b.n}${b.pending ? ' (+' + b.pending + ')' : ''}</td>
+      <td style="color:var(--ink-faint)">${b.n}</td>
+      <td style="color:var(--amber)">${b.open || 0}${b.openAvgDays != null ? ` <span style="color:var(--ink-faint)">· ${b.openAvgDays}d avg</span>` : ''}${b.openAvgReturn != null ? ` <span style="color:${b.openAvgReturn >= 0 ? 'var(--pos)' : 'var(--neg)'}">${b.openAvgReturn >= 0 ? '+' : ''}${b.openAvgReturn}%</span>` : ''}</td>
     </tr>`).join('');
   host.innerHTML = _callsSubNav() + _winTabs('probwin') +
     card('Analyst &amp; institution calls', callsScorecard(analysts, w), `${w === 'all' ? 'all time' : w === 'month' ? 'last 30 days' : w === 'quarter' ? 'last 3 months' : 'last year'} · calls made in the window`) +
@@ -825,8 +870,8 @@ function renderCallsScorecard(host) {
     <div class="company-card">
       <h4>Leaderboard <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· by source · sorted by win rate</span></h4>
       <div style="overflow-x:auto">
-        <table class="calls-table"><thead><tr><th>Source</th><th>Win rate</th><th>W/L</th><th>Avg return</th><th>Calls</th></tr></thead>
-        <tbody>${boardRows || '<tr><td colspan="5" style="color:var(--ink-faint);padding:14px">No calls in this window.</td></tr>'}</tbody></table>
+        <table class="calls-table"><thead><tr><th>Source</th><th>Win rate</th><th>W/L</th><th>Avg return</th><th>Settled</th><th>Open</th></tr></thead>
+        <tbody>${boardRows || '<tr><td colspan="6" style="color:var(--ink-faint);padding:14px">No calls in this window.</td></tr>'}</tbody></table>
       </div>
     </div>`;
   host.querySelectorAll('[data-probwin]').forEach(b => b.addEventListener('click', () => { PROB_VIEW.win = b.getAttribute('data-probwin'); renderProbabilityTab(); }));

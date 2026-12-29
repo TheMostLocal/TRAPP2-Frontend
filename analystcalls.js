@@ -72,7 +72,7 @@
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.AnalystCalls) return;
-  const VER = 'z326';
+  const VER = 'z330';
 
   // tier: only for the firms on Collin's 12-21 list (his words, not checked facts); null = not on his list
   const T = { BB: 'bulge bracket', EB: 'elite boutique', GB: 'global bank', MM: 'middle market' };
@@ -382,6 +382,66 @@
     return vals.length === 1 ? { target: vals[0], low: null, high: null } : null;
   }
 
+  // ------------------------------------------------------------------------- z330: who said it, and level calls ---
+  // Collin 12-29 0841 ET: 'paste an analyst call and the name of the analyst and the bank is tracked'. Who at the firm
+  // said it: "Morgan Stanley's Mike Wilson", "UBS strategist Jonathan Golub", "chief US equity strategist David Kostin",
+  // "analyst Jane Doe", "Jane Doe, chief strategist at Barclays". A name the paste doesn't give stays blank (the preview
+  // asks for it).
+  const NAME_RE = "([A-Z][a-z]+(?:[-'][A-Z]?[a-z]+)?(?:\\s+[A-Z]\\.)?(?:\\s+(?:de|van|von|der|di|da|du|le|la|del)\\b)?(?:\\s+[A-Z][a-zA-Z'-]+){1,2})";
+  const ROLE_RE = "(?:(?:chief|senior|lead|head\\s+of|global|US|U\\.S\\.|equity|investment|market|portfolio|macro|technical|research|quantitative|derivatives|commodities?|fixed[- ]income|credit|rates|FX|currency)\\s+){0,4}(?:analyst|strategist|economist|CIO|officer|manager|strategy)";
+  const NOT_NAME = /^(?:S&P|Street|Wall|Year|End|Price|Target|Fed|Buy|Sell|Hold|Overweight|Underweight|Neutral|Outperform|Underperform|Equal|January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|The|This|That|Its|Their|Global|Research|Investment|Wealth|Management|Securities|Capital|Bank|Group|Nasdaq|Dow|Gold|Silver|Oil|Bitcoin)\b/;
+  const TRAIL = /\s+(?:Raises?|Raised|Cuts?|Lifts?|Lifted|Boosts?|Boosted|Hikes?|Hiked|Lowers?|Lowered|Upgrades?|Upgraded|Downgrades?|Downgraded|Sets?|Sees?|Says?|Expects?|Targets?|Predicts?|Warns?|Calls?|Now|On|At|For|To|In|Of)$/;
+  function analystNameIn(s) {
+    const t = String(s || '').replace(/[\u2018\u2019]/g, "'");
+    const pats = [
+      new RegExp('\\b' + ROLE_RE + '\\s+' + NAME_RE),
+      new RegExp("'s\\s+(?:[a-z]+\\s+){0,4}" + NAME_RE),
+      new RegExp(NAME_RE + ',\\s+(?:the\\s+|a\\s+|its\\s+)?(?:[A-Za-z.]+\\s+){0,4}?' + ROLE_RE + '\\b'),
+    ];
+    for (const re of pats) {
+      const m = re.exec(t);
+      if (!m) continue;
+      let n = m[1].replace(/\s+/g, ' ').trim();
+      while (TRAIL.test(n)) n = n.replace(TRAIL, '');
+      if (n.split(' ').length >= 2 && !NOT_NAME.test(n) && !/\d/.test(n) && !findFirms(n).length) return n;
+    }
+    return null;
+  }
+  // A level the price stays under (a CEILING) or over (a FLOOR) - broken = lost at once (z330, his rules):
+  //   'stays below 800' / 'won't rise above 800'   ceiling   ·   'stays above 650' / 'won't sink to 650'   floor
+  //   'won't reach / hit 650'                      'avoid' - a ceiling or a floor by the price on the day of the call
+  // touch: 'won't sink TO 650' loses on 650 itself; 'stays above 650' loses below it.
+  const LVL = "\\$?\\s?(\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.(\\d+))?(?![\\d%])";
+  const NEG = "(?:won't|wont|will\\s+not|not\\s+going\\s+to|doesn't|does\\s+not|unlikely\\s+to|can't|cannot|shouldn't|should\\s+not)";
+  const LEVEL_RES = [
+    ['ceiling', false, new RegExp("\\b(?:stays?|staying|remains?|remaining|holds?|keeps?|kept|trades?|trading)\\s+(?:below|under|beneath)\\s+" + LVL, 'i')],
+    ['ceiling', false, new RegExp('\\b' + NEG + "\\s+(?:rise|climb|get|trade|break|move|rally|go|run|push)\\s+(?:above|over|past|beyond|through)\\s+" + LVL, 'i')],
+    ['ceiling', false, new RegExp('\\b' + NEG + "\\s+(?:exceed|top|surpass|break)\\s+" + LVL, 'i')],
+    ['floor', false, new RegExp("\\b(?:stays?|staying|remains?|remaining|holds?|keeps?|kept|trades?|trading)\\s+(?:above|over)\\s+" + LVL, 'i')],
+    ['floor', true, new RegExp('\\b' + NEG + "\\s+(?:sink|fall|drop|dip|slide|decline|crash|tumble|go\\s+down|trade\\s+down)\\s+(?:to|toward|towards|as\\s+low\\s+as)\\s+" + LVL, 'i')],
+    ['floor', false, new RegExp('\\b' + NEG + "\\s+(?:sink|fall|drop|dip|slide|decline|break|go|trade|move)\\s+(?:below|under|beneath|through)\\s+" + LVL, 'i')],
+    ['avoid', true, new RegExp('\\b' + NEG + "\\s+(?:reach|hit|see|touch|get\\s+to|go\\s+to)\\s+" + LVL, 'i')],
+  ];
+  function levelCallIn(s) {
+    const t = String(s || '').replace(/[\u2018\u2019]/g, "'");
+    let best = null;
+    for (const [kind, touch, re] of LEVEL_RES) {
+      const m = re.exec(t);
+      if (m && (!best || m.index < best.at)) best = { kind, touch, level: money(m[1], m[2]), at: m.index, words: m[0].trim() };
+    }
+    return best && best.level > 0 ? best : null;
+  }
+  // "by year end" / "EOY" / "by the end of the year" with no year written: the end of the year the post was made in
+  function horizonOr(s, postedAt) {
+    const h = horizonIn(s);
+    if (h) return h;
+    if (/\b(?:EOY|YE|year[- ]end|end\s+of\s+(?:the\s+)?year|by\s+the\s+end\s+of\s+the\s+year|this\s+year)\b/i.test(String(s))) {
+      const y = +(String(postedAt || '').slice(0, 4)) || new Date().getUTCFullYear();
+      return { year: y, month: 12 };
+    }
+    return null;
+  }
+
   // ------------------------------------------------------------------------------------- z307: range calls ---
   // what a price is called in a line when the line has no $cashtag (front-month futures, as the app's numeraire uses)
   const ASSETS = [
@@ -501,6 +561,25 @@
           prevLine = r.c;
           continue;
         }
+        // z330: "UBS: SPY stays below 800 through 2027" - a ceiling / floor call, broken = lost at once
+        const lv = levelCallIn(part);
+        if (lv) {
+          used = true;
+          const hz = horizonOr(part, postedAt) || ctx.horizon;
+          const tk0 = (pt.length === 1 ? pt[0] : null) || ticker || ctx.index || null;
+          const tk = indexTicker(tk0, lv.level);
+          const c = {
+            kind: lv.kind, level: lv.level, touch: lv.touch, levelWords: lv.words,
+            firmId: hits[h].f.id, firm: hits[h].f.name, tier: hits[h].f.tier, desk: null, ticker: tk, tickerAsWritten: tk0 !== tk ? tk0 : null,
+            action: null, also: [], target: null, targetPrior: null, rating: null, ratingPrior: null,
+            date: postedAt, dateFrom: 'the post date', horizon: hz ? lastWeekday(hz.year, hz.month) : null,
+            direction: lv.kind === 'ceiling' ? 'bearish' : lv.kind === 'floor' ? 'bullish' : 'neutral', history: [], analyst: analystNameIn(line), line,
+          };
+          if (!c.ticker) warnings.push(`no ticker for ${c.firm}'s level call - add $TICKER to the paste`);
+          calls.push(c);
+          prevLine = c;
+          continue;
+        }
         const p = parseLine(part, postedAt);
         if (!p.moves.length && p.target == null && !p.rating) {
           // z297: a list line - "Deutsche Bank 9,000", "Wells Fargo Investment Institute 8,200-8,400"
@@ -513,7 +592,7 @@
           const cut = after >= 0 ? off + after : -1;
           const desk = (cut > 0 ? part.slice(0, cut) : part).trim();
           const matched = part.slice(0, hits[h].end - hits[h].start).trim();   // the firm's name or alias as written
-          const hz = horizonIn(part) || ctx.horizon;
+          const hz = horizonOr(part, postedAt) || ctx.horizon;
           const tk0 = (pt.length === 1 ? pt[0] : null) || ticker || ctx.index || null;
           const tk = indexTicker(tk0, lt2.target != null ? lt2.target : lt2.low);
           const c = {
@@ -521,7 +600,7 @@
             ticker: tk, tickerAsWritten: tk0 !== tk ? tk0 : null, action: 'target', also: [],
             target: lt2.target, targetLow: lt2.low, targetHigh: lt2.high, targetPrior: null, rating: null, ratingPrior: null,
             horizon: hz ? lastWeekday(hz.year, hz.month) : null, date: postedAt, dateFrom: 'the post date',
-            direction: 'neutral', leanFromTarget: true, history: [], analyst: null, line,
+            direction: 'neutral', leanFromTarget: true, history: [], analyst: analystNameIn(line), line,
           };
           if (!c.ticker) warnings.push(`no ticker for ${c.firm} - set the ticker box`);
           if (c.target == null && opts.rangeRule === 'midpoint') { c.target = Math.round((c.targetLow + c.targetHigh) / 2 * 100) / 100; c.targetFrom = 'range midpoint'; }
@@ -552,14 +631,13 @@
         if (p.ratingTo && (action === 'cut' || action === 'raise')) action = action === 'cut' ? 'downgrade' : 'upgrade';
         const lean = leanOf(p.rating) || (action === 'raise' || action === 'upgrade' || action === 'initiate' ? 'bullish'
           : action === 'cut' || action === 'downgrade' ? 'bearish' : null);
-        const anaM = /\banalyst\s+([A-Z][a-z]+(?:\s+[A-Z]\.)?\s+[A-Z][A-Za-z'-]+)/.exec(line);
         const c = {
           firmId: hits[h].f.id, firm: hits[h].f.name, tier: hits[h].f.tier, ticker: (pt.length === 1 ? pt[0] : null) || ticker || null, action,
           also, target: p.target, targetPrior: priorMove ? priorMove.from : (/^(maintain|affirm|reiterate)$/.test(action || '') ? p.target : null),
           rating: p.rating, ratingPrior: p.ratingPrior,
           date: (anchor && anchor.date) || (last && last.date) || postedAt,
           dateFrom: (anchor || last) && (anchor || last).dayWord ? `"${(anchor || last).dayWord}" in the week of ${postedAt}` : 'the post date',
-          direction: lean || 'neutral', history, analyst: anaM ? anaM[1] : null, line,
+          direction: lean || 'neutral', history, analyst: analystNameIn(line), line,   // z330: analystNameIn
         };
         if (!c.ticker) warnings.push(`no ticker for ${c.firm} - add $TICKER to the paste`);
         calls.push(c);
@@ -607,6 +685,18 @@
         writeup: c.writeup || null, raw: c.line, sourceAuthor: (src && src.author) || null, desk: c.desk || null,
         horizon: c.horizon, periodStart: c.periodStart, periodFrom: c.periodFrom || null, rangeRule: c.rangeRule || 'close',
         targetLow: c.targetLow, targetHigh: c.targetHigh, tickerAsWritten: c.tickerAsWritten || null, assetWord: c.assetWord || null,
+        leanFromTarget: false, postedAt: (src && src.postedAt) || null, imported: VER, createdAt: new Date().toISOString(),
+      };
+    }
+    if (c.kind === 'ceiling' || c.kind === 'floor' || c.kind === 'avoid') {      // z330: a level call
+      const words = c.kind === 'ceiling' ? 'stays under' : c.kind === 'floor' ? (c.touch ? "doesn't sink to" : 'stays over') : 'never reaches';
+      return {
+        id: `${c.ticker}-${c.date}-${c.firmId}-${c.kind}-${c.level}`, kind: c.kind, level: c.level, touch: !!c.touch, source: c.firm, firmId: c.firmId,
+        ticker: c.ticker, direction: c.direction, date: c.date,
+        note: [`${words} ${usd(c.level)}`, c.horizon ? 'by ' + c.horizon : 'no date', c.desk].filter(Boolean).join(' · '),
+        action: null, target: null, targetPrior: null, rating: null, ratingPrior: null, also: [], history: [], analyst: c.analyst || null,
+        writeup: c.writeup || null, raw: c.line, sourceAuthor: (src && src.author) || null, desk: c.desk || null, horizon: c.horizon || null,
+        targetLow: c.kind === 'floor' ? c.level : null, targetHigh: c.kind === 'ceiling' ? c.level : null, tickerAsWritten: c.tickerAsWritten || null,
         leanFromTarget: false, postedAt: (src && src.postedAt) || null, imported: VER, createdAt: new Date().toISOString(),
       };
     }
@@ -736,6 +826,7 @@
       // target (z297's 'target') or any other word goes as NULL - it was refused, and its whole batch with it (0 rows)
       // z307: a range call's row: its band in the id, no target, no action (target_low / target_high hold the band)
       id: c.kind === 'range' ? [c.firmId, c.ticker, c.date || '', `${c.targetLow}-${c.targetHigh}`, 'range'].join('|')
+        : /^(ceiling|floor|avoid)$/.test(c.kind || '') ? [c.firmId, c.ticker, c.date || '', c.level, c.kind].join('|')      // z330
         : [c.firmId, c.ticker, c.date || '', c.target == null ? '' : c.target, c.action || ''].join('|'),
       firm_id: c.firmId, analyst_name: c.analyst || null, ticker: c.ticker, call_date: c.date || null, action: BACKEND_ACTIONS.has(c.action) ? c.action : null,
       rating: c.rating || null, rating_prior: c.ratingPrior || null, target: c.target, target_prior: c.targetPrior, direction: c.direction,
@@ -781,7 +872,7 @@
   const BACKEND_ACTIONS = new Set(['upgrade', 'downgrade', 'initiate', 'raise', 'cut', 'reiterate', 'affirm', 'maintain']);
   let _z305Cols = null;
 
-  window.AnalystCalls = { version: VER, FIRMS, parse, rangeCallIn, rangePeriod, assetIn, slugId, firmFor, addFirms, loadBackendFirms, namesLog, addName, horizonIn, lastWeekday, listTarget, indexTicker, callKey, dupKey, sameCall, toAppCall, firmByName, findFirms, weekdayDate, pushToBackend };
+  window.AnalystCalls = { version: VER, FIRMS, parse, rangeCallIn, rangePeriod, assetIn, slugId, firmFor, addFirms, loadBackendFirms, namesLog, addName, horizonIn, horizonOr, lastWeekday, listTarget, analystNameIn, levelCallIn, indexTicker, callKey, dupKey, sameCall, toAppCall, firmByName, findFirms, weekdayDate, pushToBackend };
   // z300: firms added from the app (the backend's firms table) join the list once the page has loaded
   if (typeof setTimeout === 'function' && typeof document !== 'undefined') setTimeout(() => { loadBackendFirms().catch(() => {}); }, 1500);
 })();

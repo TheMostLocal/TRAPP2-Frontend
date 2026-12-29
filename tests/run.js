@@ -511,14 +511,15 @@ test('Z246 analyst calls - the app record, the backend rows (owner only, insert-
   assert.ok(page.includes('_analystPasteCard(today)') && page.includes('_wireAnalystPaste(host)'));
   assert.ok(page.includes('AC.pushToBackend(mine)'), 'Sync also catches the backend copy up (insert-only)');
   assert.ok(/analystcalls\.js\?v=20260615z(2\d\d|3\d\d)/.test(src('index.html')));
-  const { scoreCall } = load(['scoreCall'], { globals: { _callPriceAt: (t, d) => (String(d).slice(0, 10) === '2026-12-18' ? 100 : 110) } });
+  const { scoreCall } = load(['scoreCall', 'callOutcome', '_callCloses', 'rangeCallOutcome'], { globals: { _callPriceAt: (t, d) => (String(d).slice(0, 10) === '2026-12-18' ? 100 : 110) } });   // z330: + its rules
   const { callsBySource } = load(['callsBySource'], { globals: { window: { AnalystCalls: A }, callsScorecard: list => ({ n: list.length, pending: 0, winRate: null }) } });
   const board = callsBySource([{ source: 'Evercore ISI' }, { source: 'Evercore' }, { source: 'Me' }], '1M');
   assert.deepStrictEqual(board.map(x => [x.source, x.n]).sort(), [['Evercore', 2], ['Me', 1]]);
   const n = scoreCall({ ticker: 'AAPL', date: '2026-12-18', direction: 'neutral', priceAtCall: 100 });
   assert.strictEqual(n.retPct, null); assert.strictEqual(n.win, null); assert.strictEqual(n.rawPct, 10);
   const b = scoreCall({ ticker: 'AAPL', date: '2026-12-18', direction: 'bullish', priceAtCall: 100 });
-  assert.strictEqual(b.win, true);
+  // z330 (Collin 12-29 0841 ET): a rating with no level and no date is OPEN with its return, not a win that flips daily
+  assert.deepStrictEqual([b.win, b.status, b.retPct], [null, 'open', 10]);
 });
 
 // ------------------------------------------------------------------------------------------------ z249 ---
@@ -2706,7 +2707,7 @@ test('Z307 range call scoring - lost on the first close outside the band, won wh
 });
 test('Z307 a settled range call counts as a win or a loss on the scorecard, with no return; the average uses returns only', () => {
   const hist = { 'GC=F': [['2025-01-02', 2650], ['2025-06-02', 3300], ['2025-12-31', 4300]], 'SI=F': [['2025-01-02', 29], ['2025-12-31', 71]], MU: [['2025-01-02', 100], ['2025-12-31', 110]] };
-  const L = load(['_callPriceAt', 'rangeCallOutcome', 'scoreCall', 'callsScorecard'], { globals: { getHistoryForTicker: t => (hist[t] || []).map(([date, close]) => ({ date, close })), getStockbookRow: () => null } });
+  const L = load(['_callPriceAt', 'rangeCallOutcome', 'scoreCall', 'callsScorecard', 'callOutcome', '_callCloses'], { globals: { getHistoryForTicker: t => (hist[t] || []).map(([date, close]) => ({ date, close })), getStockbookRow: () => null } });
   const calls = [
     { id: 'g', kind: 'range', ticker: 'GC=F', targetLow: 2500, targetHigh: 4500, periodStart: '2025-01-01', horizon: '2025-12-31', date: '2024-12-20', direction: 'neutral' },   // held
     { id: 's', kind: 'range', ticker: 'SI=F', targetLow: 25, targetHigh: 40, periodStart: '2025-01-01', horizon: '2025-12-31', date: '2024-12-20', direction: 'neutral' },      // broke above $40
@@ -2716,7 +2717,8 @@ test('Z307 a settled range call counts as a win or a loss on the scorecard, with
   assert.deepStrictEqual([g.win, g.retPct, g.range.status], [true, null, 'held']);
   assert.deepStrictEqual([sv.win, sv.range.status, sv.range.brokeOn, sv.range.side], [false, 'broken', '2025-12-31', 'above']);
   const sc = L.callsScorecard(calls, 'all');
-  assert.deepStrictEqual([sc.n, sc.wins, sc.losses, sc.winRate, sc.avgReturn, sc.pending], [3, 2, 1, 66.7, 10, 0]);
+  // z330: MU's undated Buy is open (+10 % since), not a win - two settled calls, one open
+  assert.deepStrictEqual([sc.n, sc.wins, sc.losses, sc.winRate, sc.avgReturn, sc.pending, sc.open, sc.openAvgReturn], [2, 1, 1, 50, null, 1, 1, 10]);
 });
 test('Z307 a range call goes to the backend as one row the live table takes: its band, no target, no action', async () => {
   const A = analystSandbox();
@@ -4013,6 +4015,56 @@ test('Z329 Bets: the chart ends on the top card - dividends on their ex-date (SR
   const app = src('app.js');
   assert.ok(app.includes('const ledgerLive = +(BOT_STARTING_BANKROLL + capital + closedPnl + partials + dividends + openUnreal).toFixed(2);'));
   assert.ok(app.includes("try { _openUnreal = botTickerLedger((bot.bets || []).filter(b => b.status === 'open'), _botPriceOf).totalUnrealized; }"));
+});
+
+// ------------------------------------------------------------------------------------------------ z330 ---
+test('Z330 the calls scorecard by his rules: a dated target settles at its date, a level or range loses when broken, an undated target is open until reached', () => {
+  const f = load(['callOutcome', '_callCloses', 'rangeCallOutcome']);
+  const S = rows => rows.map(([d, c]) => ({ date: d, close: c }));
+  const st = (c, series, live, today, entry) => f.callOutcome(c, series, live, today, entry).status;
+  // 1. 'UBS: SPY to $900 by end of 2027' - neither until 1/1/28, then above or below
+  const t900 = { date: '2026-12-29', target: 900, horizon: '2027-12-31', direction: 'bullish' };
+  assert.strictEqual(st(t900, S([['2027-06-01', 950]]), 950, '2027-06-02', 690), 'open');          // past 900 in June: still open
+  assert.strictEqual(st(t900, S([['2027-12-31', 950]]), 950, '2028-01-03', 690), 'win');
+  assert.strictEqual(st(t900, S([['2027-06-01', 950], ['2027-12-31', 850]]), 860, '2028-01-03', 690), 'loss');
+  // 2. 'stays within 500-800 by year end' - 801 tomorrow is a loss at once (a close, or the live price)
+  const rg = { kind: 'range', date: '2026-12-29', periodStart: '2026-12-29', targetLow: 500, targetHigh: 800, horizon: '2027-12-31', rangeRule: 'close' };
+  assert.strictEqual(st(rg, S([['2026-12-30', 801]]), 790, '2027-01-04', 690), 'loss');
+  assert.strictEqual(st(rg, S([['2026-12-29', 700]]), 801, '2026-12-30', 690), 'loss');
+  assert.strictEqual(st(rg, S([['2026-12-29', 700]]), 720, '2026-12-30', 690), 'open');
+  // 3. "won't sink to 650 by EOY 2027" - reaching 650 loses
+  const fl = { kind: 'floor', touch: true, level: 650, date: '2026-12-29', horizon: '2027-12-31' };
+  assert.strictEqual(st(fl, S([['2027-03-01', 650]]), 700, '2027-03-02', 690), 'loss');
+  assert.strictEqual(st(fl, S([['2027-12-31', 700]]), 700, '2028-01-03', 690), 'win');
+  // 4. 'stays below 800' with no date - over 800 loses; never broken stays open
+  const ce = { kind: 'ceiling', level: 800, date: '2026-12-29' };
+  assert.strictEqual(st(ce, S([['2027-02-01', 801]]), 790, '2027-02-02', 690), 'loss');
+  assert.strictEqual(st(ce, S([['2027-02-01', 790]]), 790, '2027-02-02', 690), 'open');
+  assert.strictEqual(st(ce, S([['2027-02-01', 790]]), 800, '2027-02-02', 690), 'open');               // 800 is not over 800
+  // 5. 'SPY to 800' with no date - a win when reached, otherwise open with how far it has to go
+  const t800 = { date: '2026-12-29', target: 800, direction: 'bullish' };
+  assert.strictEqual(st(t800, S([['2027-05-01', 801]]), 760, '2027-06-01', 690), 'win');
+  const o = f.callOutcome(t800, S([['2027-05-01', 760]]), 760, '2027-06-01', 690);
+  assert.strictEqual(o.status, 'open'); assert.ok(/no date - \+5\.3% to \$800/.test(o.reason), o.reason);
+  // 6. closed out: a target he closes is a loss; a settled result is never changed by it
+  assert.strictEqual(st(Object.assign({ closedOut: { at: '2027-06-01', as: 'loss' } }, t800), S([['2027-05-01', 760]]), 760, '2027-06-01', 690), 'loss');
+  assert.strictEqual(st(Object.assign({ closedOut: { at: '2027-06-01', as: 'loss' } }, t800), S([['2027-05-01', 801]]), 760, '2027-06-01', 690), 'win');
+  // 'won't reach 900' becomes a ceiling over the price at the call
+  assert.strictEqual(st({ kind: 'avoid', level: 900, date: '2026-12-29' }, S([['2027-03-01', 900]]), 880, '2027-03-02', 690), 'loss');
+  // the parser: who said it, and a level call
+  const vm = require('vm'), sb = { window: {}, localStorage: { getItem: () => null, setItem() {} }, console, Date, Math, JSON };
+  vm.createContext(sb); vm.runInContext(src('analystcalls.js'), sb);
+  const A = sb.window.AnalystCalls;
+  assert.strictEqual(A.analystNameIn("Morgan Stanley's Mike Wilson Raises S&P 500 Target"), 'Mike Wilson');
+  assert.strictEqual(A.analystNameIn('Goldman Sachs chief US equity strategist David Kostin sees 7,600'), 'David Kostin');
+  assert.strictEqual(A.analystNameIn('Jane Doe, chief strategist at Barclays, says'), 'Jane Doe');
+  const r = A.parse("UBS: $SPY will stay below $800 by year end\nCiti's Scott Chronert: $SPY won't sink to 650 by EOY 2027", { postedAt: '2026-12-29' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(r.calls.map(c => [c.firm, c.kind, c.level, c.touch, c.horizon, c.analyst]))),
+    [['UBS', 'ceiling', 800, false, '2026-12-31', null], ['Citi', 'floor', 650, true, '2027-12-31', 'Scott Chronert']]);
+  const app = A.toAppCall(r.calls[1], { postedAt: '2026-12-29' });
+  assert.ok(app.kind === 'floor' && app.level === 650 && app.touch === true && app.analyst === 'Scott Chronert' && app.horizon === '2027-12-31');
+  const pg = src('pages/probability.js');
+  assert.ok(pg.includes('data-callclose=') && pg.includes('id="call-analyst"') && pg.includes('data-acan='));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

@@ -19024,28 +19024,118 @@ function rangeCallOutcome(c, series, today) {
   return out;
 }
 
-// Score one call: return since the call date, signed by direction. A bullish
-// call wins when price is up; a bearish call wins when price is down.
-function scoreCall(c) {
-  if (c && c.kind === 'range') {                            // z307: inside the band or not - no return
-    let series = null;
-    try { series = (typeof getHistoryForTicker === 'function') ? getHistoryForTicker(c.ticker) : null; } catch {}
-    const range = rangeCallOutcome(c, series, new Date().toISOString());
-    const live = _callPriceAt(c.ticker, new Date().toISOString());
-    const entry = (c.priceAtCall != null && isFinite(c.priceAtCall)) ? +c.priceAtCall : null;
-    return { ...c, entry, live, rawPct: null, retPct: null, alpha: null, win: range.win, range, days: Math.max(0, Math.round((Date.now() - new Date(c.date).getTime()) / 86400000)) };
+// z330 (Opus; Collin 12-29 0841 ET - 'a loss is only a loss after a time line unless a range is specified'): one rule
+// set for every call's result - WIN, LOSS or OPEN, and never a loss while its clock is still running:
+//   a TARGET with a date ('SPY to $900 by end of 2027')    settles on the close at its date: at or past the target = WIN
+//   a TARGET with no date ('SPY to 800')                    WINS the day it is reached; until then OPEN (age, return since)
+//   a CEILING ('stays below 800', 'won't rise above 800')  LOSES at the first close (or live price) over it - at once
+//   a FLOOR ("won't sink to 650", 'stays above 650')       LOSES at the first close (or live price) under it - at once
+//   a RANGE ('stays within 500-800 by year end')           LOSES at the first close outside it (z307), held to its date = WIN
+//   a ceiling, floor or range unbroken at its date = WIN; with no date it stays OPEN
+//   a RATING with no level (Buy, Sell)                     OPEN with the return since; with a date, the return's sign then
+//   an OPEN call he closes out: a target = LOSS (his rule), a ceiling / floor / range = held (WIN)
+// The live price counts as a close for a break ('hits 801 tomorrow = a loss automatically').
+function _callCloses(series, start, today, end) {
+  const byDay = new Map();
+  for (const x of series || []) {
+    const d = String((Array.isArray(x) ? x[0] : x && (x.date || x.d)) || '').slice(0, 10);
+    const v = Array.isArray(x) ? x[1] : (x && (x.close != null ? x.close : x.c != null ? x.c : x.price));
+    if (!d || d < start || d >= today || (end && d > end) || !isFinite(v) || v <= 0) continue;
+    byDay.set(d, +v);
   }
-  const live = _callPriceAt(c.ticker, new Date().toISOString());
-  const entry = (c.priceAtCall != null && isFinite(c.priceAtCall)) ? +c.priceAtCall : _callPriceAt(c.ticker, c.date);
-  if (entry == null || live == null || entry <= 0) return { ...c, entry, live, retPct: null, alpha: null, win: null, days: null };
-  // z246: a Hold / Neutral / Equal Weight call (the paste import keeps them) is neither a win nor a loss
-  if (c.direction === 'neutral') return { ...c, entry, live, rawPct: +(((live - entry) / entry) * 100).toFixed(2), retPct: null, win: null, days: Math.max(0, Math.round((Date.now() - new Date(c.date).getTime()) / 86400000)) };
-  const dir = (c.direction === 'bearish' || c.direction === 'sell') ? -1 : 1;
-  const raw = ((live - entry) / entry) * 100;
-  const retPct = raw * dir;
-  const days = Math.max(0, Math.round((Date.now() - new Date(c.date).getTime()) / 86400000));
-  return { ...c, entry, live, rawPct: +raw.toFixed(2), retPct: +retPct.toFixed(2), win: retPct > 0, days };
+  return [...byDay.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
+function callOutcome(c, series, live, today, entry) {
+  today = String(today || new Date().toISOString()).slice(0, 10);
+  const start = String(c.date || '').slice(0, 10);
+  const end = c.horizon ? String(c.horizon).slice(0, 10) : null;
+  const $ = v => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const over = end && today > end;
+  const settledByUser = o => {
+    if (o.status !== 'open' || !c.closedOut || !c.closedOut.as) return o;
+    return { status: c.closedOut.as === 'win' ? 'win' : 'loss', reason: `closed out ${String(c.closedOut.at || '').slice(0, 10)} (${c.closedOut.as === 'win' ? 'held' : 'not reached'})`, on: String(c.closedOut.at || '').slice(0, 10), byUser: true };
+  };
+  if (c.kind === 'range') {
+    const rg = rangeCallOutcome(c, series, today);
+    if (rg.status === 'broken') return { status: 'loss', reason: `broke ${rg.side} ${rg.side === 'above' ? $(rg.high) : $(rg.low)} on ${rg.brokeOn} (${$(rg.brokeAt)})`, on: rg.brokeOn, range: rg };
+    if (rg.status === 'held') return { status: 'win', reason: `held through ${end} (${rg.sessions} closes)`, on: end, range: rg };
+    if (live != null && isFinite(live) && start <= today && !over && (live < rg.low || live > rg.high)) return { status: 'loss', reason: `at ${$(live)} now - outside ${$(rg.low)}-${$(rg.high)}`, on: today, range: rg };
+    return settledByUser({ status: 'open', reason: `${rg.status}${end ? ` · ${end}` : ''}`, range: rg });
+  }
+  let kind = c.kind;
+  let level = c.level != null ? +c.level : null;
+  if (kind === 'avoid' && level > 0) kind = entry != null && entry > 0 ? (level >= entry ? 'ceiling' : 'floor') : null;   // 'won't reach 900'
+  if ((kind === 'ceiling' || kind === 'floor') && level > 0) {
+    const pts = _callCloses(series, start, today, end);
+    const touch = c.touch || c.kind === 'avoid';
+    const breaks = v => (kind === 'ceiling' ? (touch ? v >= level : v > level) : (touch ? v <= level : v < level));
+    const b = pts.find(p => breaks(p[1]));
+    const word = kind === 'ceiling' ? 'over' : 'under';
+    if (b) return { status: 'loss', reason: `went ${touch ? (kind === 'ceiling' ? 'to' : 'down to') : word} ${$(level)} on ${b[0]} (${$(b[1])})`, on: b[0] };
+    if (!over && live != null && isFinite(live) && breaks(live)) return { status: 'loss', reason: `at ${$(live)} now - ${word} ${$(level)}`, on: today };
+    if (over) return { status: 'win', reason: `held ${word === 'over' ? 'under' : 'over'} ${$(level)} to ${end}`, on: end };
+    return settledByUser({ status: 'open', reason: `${kind === 'ceiling' ? 'under' : 'over'} ${$(level)} so far${end ? ` · until ${end}` : ' · no date'}` });
+  }
+  const target = c.target != null && isFinite(+c.target) && +c.target > 0 ? +c.target : null;
+  if (target != null) {
+    const up = entry != null && entry > 0 && target !== entry ? target > entry : c.direction !== 'bearish';
+    const reached = v => (up ? v >= target : v <= target);
+    if (end) {
+      if (!over) {
+        const away = live != null && live > 0 ? ((target - live) / live) * 100 : null;
+        return settledByUser({ status: 'open', reason: `settles ${end} on the close${away != null ? ` · ${away >= 0 ? '+' : ''}${away.toFixed(1)}% to ${$(target)}` : ''}` });
+      }
+      const pts = _callCloses(series, start, '9999-12-31', end);
+      const last = pts.length ? pts[pts.length - 1] : null;
+      if (!last || (Date.parse(end + 'T12:00:00Z') - Date.parse(last[0] + 'T12:00:00Z')) / 864e5 > 7) return { status: 'open', reason: `no close at ${end} on file` };
+      return reached(last[1]) ? { status: 'win', reason: `${$(last[1])} on ${last[0]} - at or ${up ? 'over' : 'under'} ${$(target)}`, on: last[0] }
+        : { status: 'loss', reason: `${$(last[1])} on ${last[0]} - short of ${$(target)}`, on: last[0] };
+    }
+    const hit = _callCloses(series, start, today, null).find(p => reached(p[1]));
+    if (hit) return { status: 'win', reason: `reached ${$(target)} on ${hit[0]} (${$(hit[1])})`, on: hit[0] };
+    if (live != null && isFinite(live) && reached(live)) return { status: 'win', reason: `at ${$(live)} now - ${$(target)} reached`, on: today };
+    const away = live != null && live > 0 ? ((target - live) / live) * 100 : null;
+    return settledByUser({ status: 'open', reason: `no date - ${away != null ? `${away >= 0 ? '+' : ''}${away.toFixed(1)}% to ${$(target)}` : `target ${$(target)}`}` });
+  }
+  // a rating with no level
+  if (end && over && entry > 0) {
+    const pts = _callCloses(series, start, '9999-12-31', end);
+    const last = pts.length ? pts[pts.length - 1] : null;
+    if (last) {
+      const ret = ((last[1] - entry) / entry) * (c.direction === 'bearish' ? -1 : 1);
+      if (c.direction !== 'neutral') return { status: ret > 0 ? 'win' : 'loss', reason: `${ret >= 0 ? '+' : ''}${(ret * 100).toFixed(1)}% to ${end}`, on: last[0] };
+    }
+  }
+  return settledByUser({ status: 'open', reason: c.direction === 'neutral' ? 'a hold - not scored' : end ? `until ${end}` : 'no level, no date' });
+}
+
+// Score one call: its result by the rules above, and the return since the call (signed by its direction) beside it.
+function scoreCall(c) {
+  if (!c) return c;
+  let series = null;
+  try { series = (typeof getHistoryForTicker === 'function') ? getHistoryForTicker(c.ticker) : null; } catch {}
+  const nowIso = new Date().toISOString();
+  const live = _callPriceAt(c.ticker, nowIso);
+  const entry = (c.priceAtCall != null && isFinite(c.priceAtCall) && c.priceAtCall > 0) ? +c.priceAtCall : _callPriceAt(c.ticker, c.date);
+  const days = Math.max(0, Math.round((Date.now() - new Date(c.date).getTime()) / 86400000));
+  const dir = (c.direction === 'bearish' || c.direction === 'sell') ? -1 : 1;
+  const raw = entry != null && live != null && entry > 0 ? ((live - entry) / entry) * 100 : null;
+  const o = callOutcome(c, series, live, nowIso, entry);
+  const win = o.status === 'win' ? true : o.status === 'loss' ? false : null;
+  return { ...c, entry, live, rawPct: raw == null ? null : +raw.toFixed(2), retPct: raw == null || c.direction === 'neutral' || c.kind === 'range' ? null : +(raw * dir).toFixed(2),
+           win, status: o.status, reason: o.reason, settledOn: o.on || null, closedByUser: !!o.byUser, range: o.range || null, days };
+}
+// z330: close out an OPEN call - a target as a loss (his rule: 'ask the user to close it out and be a loss'), a level or a
+// range as held. The call's own record keeps when and how (it travels with the call: XTRAPP, Supabase).
+function closeOutCall(id, as) {
+  const all = loadCalls();
+  const c = all.find(x => x.id === id);
+  if (!c) return false;
+  c.closedOut = { at: new Date().toISOString(), as: as === 'win' ? 'win' : 'loss' };
+  saveCalls(all);
+  return true;
+}
+if (typeof window !== 'undefined') { window.callOutcome = callOutcome; window.closeOutCall = closeOutCall; }
 
 // Aggregate scorecard over a time window (calls MADE within the window).
 function callsScorecard(calls, windowKey) {
@@ -19065,7 +19155,14 @@ function callsScorecard(calls, windowKey) {
   const avg = withRet.length ? withRet.reduce((s, c) => s + c.retPct, 0) / withRet.length : null;
   const best = withRet.length ? withRet.reduce((a, b) => (b.retPct > a.retPct ? b : a)) : null;
   const worst = withRet.length ? withRet.reduce((a, b) => (b.retPct < a.retPct ? b : a)) : null;
+  // z330: the calls still running - how many, how old, and where they stand since they were made
+  const openOnes = inWin.map(scoreCall).filter(c => c.win == null && c.status === 'open' && c.direction !== 'neutral');
+  const openRet = openOnes.filter(c => c.retPct != null);
   return {
+    open: openOnes.length,
+    openAvgDays: openOnes.length ? Math.round(openOnes.reduce((s2, c) => s2 + (c.days || 0), 0) / openOnes.length) : null,
+    openOldest: openOnes.length ? Math.max(...openOnes.map(c => c.days || 0)) : null,
+    openAvgReturn: openRet.length ? +(openRet.reduce((s2, c) => s2 + c.retPct, 0) / openRet.length).toFixed(2) : null,
     n: scored.length, pending: inWin.length - scored.length,
     winRate: (wins.length + losses.length) ? +((wins.length / (wins.length + losses.length)) * 100).toFixed(1) : null,
     wins: wins.length, losses: losses.length,
