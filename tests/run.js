@@ -1106,7 +1106,7 @@ test('Z316 a source is down: the page names it and shows the rest', async () => 
 test('Z316 the page is reachable, and the Earnings pages say whose date it is', () => {
   const h = src('index.html'), n = src('navgroups.js'), e = src('earnings.js');
   assert.ok(h.includes('data-panel="calendar"') && h.includes('id="calendar-mount"') && n.includes("['calendar', 'Calendar']") && n.includes("tab === 'calendar'"));
-  assert.ok(h.indexOf('calendar.js?v=') > h.indexOf('planning.js?v=') && /navgroups\.js\?v=20260615z316/.test(h) && /earnings\.js\?v=20260615z316/.test(h));
+  assert.ok(h.indexOf('calendar.js?v=') > h.indexOf('planning.js?v=') && /navgroups\.js\?v=20260615z316/.test(h) && /earnings\.js\?v=20260615z3(1[6-9]|[2-9]\d)/.test(h))   // z340: the module moved on (≥ z316);
   assert.ok(e.includes('setBy(nx.status)') && e.includes("u.st === 'c' ? 'confirmed' : 'estimated'"));
 });
 
@@ -4441,6 +4441,31 @@ test('Z339 bonds: the coupon a new Treasury pays per $1,000, what one bought 3 m
   assert.ok(app.includes("${typeof bondCells === 'function' ? bondCells(key, t, m3) : ''}") && app.includes('Coupon per $1,000'));
   const html = src('index.html');
   assert.ok(html.indexOf('bondmath.js?v=') > html.indexOf('app.js?v='));
+});
+
+// ------------------------------------------------------------------------------------------------ z340 ---
+test('Z340 earnings: every company with earnings on file - the season reports with revenue and growth, what is still to come, all on request', () => {
+  const vm = require('vm');
+  const sb = { console, Math, Number, String, Array, Object, Set, JSON, isFinite, Date, document: undefined, getStockbookRow: t => (t === 'ZZZ' ? { sector: 'Energy' } : null) };
+  sb.window = sb; sb.globalThis = sb;
+  vm.createContext(sb); vm.runInContext(src('earnings.js'), sb);
+  const E = sb.EarningsTab;
+  E._S.cal = { asOf: '2026-12-29T14:00:00Z', tickers: {
+    AAA: { q: { d: '2026-10-20', e: 1.00, a: 1.10, re: 1e9, r: 1.1e9, eg: 12.5, rg: 8.1 }, next: { date: '2027-01-20', time: 'AMC', est: 1.2, rev: 1.2e9, eg: 9, st: 'e' } },
+    BBB: { q: { d: '2026-11-05', e: 2.00, a: 1.80, re: 5e8, r: 4.8e8 }, next: { date: '2027-02-05', est: 2.1 } },
+    ZZZ: { q: { d: '2026-12-01', e: 0.50, a: 0.50 } },
+    OLD: { q: { d: '2026-07-20', e: 1, a: 2 } },                       // last quarter's report: not this season
+  } };
+  E._S.uni = { indices: { SPY: { members: [{ ticker: 'AAA', sector: 'Technology' }, { ticker: 'BBB', sector: 'Financials' }] } } };
+  const A = E._allView({ quarter: { label: '3Q26', from: '2026-10-01' } }, '2026-12-29');
+  assert.strictEqual(A.rows, 4);
+  assert.strictEqual(JSON.stringify(A.rep.map(r => [r.ticker, r.sector])), '[["ZZZ","Energy"],["BBB","Financials"],["AAA","Technology"]]');   // newest first; a sector from the Stock Book when no index lists it
+  assert.strictEqual(JSON.stringify([A.beat, A.miss, A.dec, A.rv, A.rbeat]), '[1,1,3,2,1]');
+  assert.ok(Math.abs(A.med - 0) < 1e-12, 'median surprise of +10 %, -10 %, 0 = 0');
+  assert.strictEqual(JSON.stringify(A.up.map(u => [u.ticker, u.date])), '[["AAA","2027-01-20"],["BBB","2027-02-05"]]');
+  const e = src('earnings.js');
+  assert.ok(e.includes('data-ern-ix="ALL"') && e.includes("moreBtn('res', res.length, resAll.length)") && e.includes("moreBtn('up', up.length, upAll.length)") && e.includes('Rev. surprise'));
+  assert.ok(src('index.html').includes('earnings.js?v=20260615z340'));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

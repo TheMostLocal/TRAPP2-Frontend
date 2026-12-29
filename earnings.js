@@ -21,7 +21,19 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const GROUPS = [['Cyclicals', ['Technology', 'Consumer Discretionary', 'Industrials', 'Basic Materials', 'Communication Services']],
                   ['Near-Cyclicals', ['Financials', 'Real Estate', 'Energy']], ['Defensives', ['Healthcare', 'Consumer Staples', 'Utilities']]];
-  const S = { season: null, hist: null, at: 0, ix: 'SPY', sector: '', tick: {} };
+  const S = { season: null, hist: null, at: 0, ix: 'SPY', sector: '', tick: {}, cal: null, uni: null, calAt: 0, more: {} };
+  // z340 (Collin 12-29: 'all companies; keep the index filters; get all reports and numbers; more indexes'): every
+  // company with earnings on file (calendar.json - the books' equities and every index member), not only an index
+  async function loadAll() {
+    if (S.cal && Date.now() - S.calAt < 5 * 60000) return;
+    try { S.cal = await getJSON('calendar.json'); } catch (e) { S.cal = null; }
+    try { S.uni = await getJSON('universe.json'); } catch (e) { S.uni = null; }
+    S.calAt = Date.now();
+  }
+  const big = v => { if (v == null || !isFinite(v)) return '—'; const a = Math.abs(v), sg = v < 0 ? '−' : '';
+    return a >= 1e12 ? `${sg}$${(a / 1e12).toFixed(2)}T` : a >= 1e9 ? `${sg}$${(a / 1e9).toFixed(2)}B` : a >= 1e6 ? `${sg}$${(a / 1e6).toFixed(1)}M` : `${sg}$${a.toFixed(0)}`; };
+  const gpct = v => (v == null || !isFinite(v) ? '—' : `<span style="color:${v < 0 ? 'var(--neg)' : 'var(--pos)'}">${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}%</span>`);
+  const moreBtn = (key, shown, total) => (total > shown || S.more[key]) ? `<button class="btn btn-ghost" data-ern-more="${key}" style="font-size:10px;margin-top:6px">${S.more[key] ? 'Show fewer' : `Show all ${total.toLocaleString()}`}</button>` : '';
   async function getJSON(f) { const r = await fetch(BASE() + f + '?_=' + Math.floor(Date.now() / 300000), { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); return r.json(); }
   async function load() {
     if (S.season && Date.now() - S.at < 5 * 60000) return;
@@ -49,6 +61,64 @@
       ${cell(spct(opts.abs ? st.returnSinceQEnd : st.relReturn))}</tr>`;
   }
 
+  function sectorMap() {
+    const m = {};
+    for (const ix of Object.values((S.uni && S.uni.indices) || {})) for (const x of ix.members || []) if (x.sector && !m[x.ticker]) m[x.ticker] = x.sector;
+    return t => m[t] || (typeof getStockbookRow === 'function' ? ((getStockbookRow(t) || {}).sector || null) : null);
+  }
+  function allView(se, today) {
+    const rows = Object.entries((S.cal && S.cal.tickers) || {});
+    const q = se.quarter || {}, from = q.from || '';
+    today = today || new Date().toISOString().slice(0, 10);
+    const sec = sectorMap();
+    const rep = [], up = [];
+    for (const [t, c] of rows) {
+      const r = c.q || {};
+      if (r.d && r.d >= from && r.d <= today && r.a != null) rep.push({ ticker: t, sector: sec(t), date: r.d, est: r.e, act: r.a, revEst: r.re, revAct: r.r, eg: r.eg, rg: r.rg });
+      const n = c.next || {};
+      if (n.date && n.date >= today) up.push({ ticker: t, sector: sec(t), date: n.date, time: n.time, st: n.st, est: n.est, rev: n.rev, eg: n.eg });
+    }
+    rep.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.ticker.localeCompare(b.ticker));
+    up.sort((a, b) => a.date.localeCompare(b.date) || a.ticker.localeCompare(b.ticker));
+    const dec = rep.filter(r => r.est != null), beat = dec.filter(r => r.act > r.est).length, miss = dec.filter(r => r.act < r.est).length;
+    const sur = dec.filter(r => r.est).map(r => (r.act - r.est) / Math.abs(r.est)).sort((a, b) => a - b);
+    const med = sur.length ? sur[Math.floor(sur.length / 2)] : null;
+    const rv = rep.filter(r => r.revEst != null && r.revAct != null), rbeat = rv.filter(r => r.revAct > r.revEst).length;
+    return { rows: rows.length, rep, up, beat, miss, dec: dec.length, med, rv: rv.length, rbeat };
+  }
+  function renderAll(se) {
+    const A = allView(se), q = se.quarter || {};
+    const sectors = [...new Set(A.rep.map(r => r.sector).filter(Boolean))].sort();
+    const res = A.rep.filter(r => !S.sector || r.sector === S.sector);
+    const resShown = S.more.res ? res : res.slice(0, 60), upShown = S.more.up ? A.up : A.up.slice(0, 50);
+    const tabs = Object.entries(se.indices).map(([k, v]) => `<button class="seg-btn" data-ern-ix="${k}" style="font-size:10px">${esc(v.name || k)}</button>`).join('')
+      + `<button class="seg-btn active" data-ern-ix="ALL" style="font-size:10px">Every company</button>`;
+    const sp = r => (r.est ? (r.act - r.est) / Math.abs(r.est) : null);
+    return `
+      <section class="company-card" style="margin:0 0 12px">
+        <div style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center">
+          <div style="font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--ink-dim)">EARNINGS · ${esc(q.label || '')} SEASON</div>
+          <span class="seg-control" style="font-size:10px">${tabs}</span>
+          <div style="margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--ink-faint)">as of ${esc(asOf(S.cal && S.cal.asOf))}</div></div>
+        <div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin-top:8px;line-height:1.6">Every company with earnings on file: <b>${A.rows.toLocaleString()}</b> (the books' equities and every index member) · <b>${A.rep.length.toLocaleString()}</b> reported since ${esc(q.from || '')} · EPS: ${A.dec ? pct(A.beat / A.dec) : '—'} beating, ${A.dec ? pct(A.miss / A.dec) : '—'} missing, median surprise ${spct(A.med)} · revenue: ${A.rv ? pct(A.rbeat / A.rv) : '—'} beating of ${A.rv.toLocaleString()} · <b>${A.up.length.toLocaleString()}</b> still to report</div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:4px">A count of companies, not cap-weighted - the index tabs carry the weighted surprise. Sectors from the index lists, else the Stock Book.</div>
+      </section>
+      <section class="company-card" style="margin:0 0 12px"><h4>Latest results · ${res.length.toLocaleString()}${S.sector ? ' in ' + esc(S.sector) : ''}</h4>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px"><button class="seg-btn ${!S.sector ? 'active' : ''}" data-ern-sec="" style="font-size:10px">All</button>${sectors.map(x => `<button class="seg-btn ${S.sector === x ? 'active' : ''}" data-ern-sec="${esc(x)}" style="font-size:10px">${esc(x)}</button>`).join('')}</div>
+        ${res.length ? `<div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="sb-table" style="width:100%;min-width:760px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">Reported</th><th style="text-align:left">Ticker</th><th style="text-align:left">Sector</th><th style="text-align:right">EPS est.</th><th style="text-align:right">EPS actual</th><th style="text-align:right">Surprise</th><th style="text-align:right">Revenue est.</th><th style="text-align:right">Revenue</th><th style="text-align:right">EPS y/y</th><th style="text-align:right">Rev. y/y</th><th></th></tr></thead><tbody>
+          ${resShown.map(r => { const b = r.est == null ? '' : r.act > r.est ? 'BEAT' : r.act < r.est ? 'MISS' : 'IN LINE';
+            return `<tr><td style="white-space:nowrap">${esc(when(r.date))}</td><td>${link(r.ticker)}</td><td>${esc(r.sector || '—')}</td><td style="text-align:right">${money(r.est)}</td><td style="text-align:right">${money(r.act)}</td><td style="text-align:right">${spct(sp(r))}</td><td style="text-align:right">${big(r.revEst)}</td><td style="text-align:right;color:${r.revAct != null && r.revEst != null ? (r.revAct >= r.revEst ? 'var(--pos)' : 'var(--neg)') : 'inherit'}">${big(r.revAct)}</td><td style="text-align:right">${gpct(r.eg)}</td><td style="text-align:right">${gpct(r.rg)}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>${moreBtn('res', resShown.length, res.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No reports on file yet this season.</div>'}</section>
+      <section class="company-card" style="margin:0 0 12px"><h4>Reporting next · ${A.up.length.toLocaleString()}</h4>
+        ${A.up.length ? `<div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="sb-table" style="width:100%;min-width:560px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">When</th><th style="text-align:left">Ticker</th><th style="text-align:left">Sector</th><th style="text-align:right">EPS est.</th><th style="text-align:right">Revenue est.</th><th style="text-align:right">EPS y/y est.</th></tr></thead><tbody>
+          ${upShown.map(u => `<tr><td style="white-space:nowrap">${esc(when(u.date, u.time))}${u.st ? `<span style="color:var(--ink-faint)" title="${setBy(u.st)}"> · ${u.st === 'c' ? 'confirmed' : 'estimated'}</span>` : ''}</td><td>${link(u.ticker)}</td><td>${esc(u.sector || '—')}</td><td style="text-align:right">${money(u.est)}</td><td style="text-align:right">${big(u.rev)}</td><td style="text-align:right">${gpct(u.eg)}</td></tr>`).join('')}</tbody></table></div>${moreBtn('up', upShown.length, A.up.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No reports on file ahead.</div>'}</section>`;
+  }
+  function wire(host) {
+    host.querySelectorAll('[data-ern-ix]').forEach(b => b.onclick = () => { S.ix = b.dataset.ernIx; S.sector = ''; render(host); });
+    host.querySelectorAll('[data-ern-sec]').forEach(b => b.onclick = () => { S.sector = b.dataset.ernSec; render(host); });
+    host.querySelectorAll('[data-ern-more]').forEach(b => b.onclick = () => { S.more[b.dataset.ernMore] = !S.more[b.dataset.ernMore]; render(host); });
+    host.querySelectorAll('[data-ern-open]').forEach(a => a.onclick = e => { e.preventDefault(); openTicker(a.dataset.ernOpen); });
+  }
+
   async function render(host) {
     if (!host) return;
     if (!S.season) host.innerHTML = '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);padding:20px 0">Loading earnings…</div>';
@@ -59,10 +129,18 @@
       host.innerHTML = `<div class="company-card"><div style="font-family:var(--mono);font-size:10.5px;color:var(--ink-dim);line-height:1.6">Earnings data arrives with the first run of TRAPP2-ANALYTICS → <strong>Earnings (members, reports, season)</strong> (0900 / 1730 / 2100 ET on weekdays, or run it from the Actions tab). It builds the S&amp;P 500, Nasdaq-100 and Dow 30 member lists, every member's reports, and this season's table.</div></div>`;
       return;
     }
+    if (S.ix === 'ALL') {
+      await loadAll();
+      if (!host.isConnected) return;
+      host.innerHTML = renderAll(se);
+      wire(host);
+      return;
+    }
     if (!se.indices[S.ix]) S.ix = Object.keys(se.indices)[0];
     const ix = se.indices[S.ix], q = se.quarter || {};
     const qEnd = q.end ? new Date(q.end + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit', timeZone: 'UTC' }) : '';
-    const tabs = Object.entries(se.indices).map(([k, v]) => `<button class="seg-btn ${k === S.ix ? 'active' : ''}" data-ern-ix="${k}" style="font-size:10px">${esc(v.name || k)}</button>`).join('');
+    const tabs = Object.entries(se.indices).map(([k, v]) => `<button class="seg-btn ${k === S.ix ? 'active' : ''}" data-ern-ix="${k}" style="font-size:10px">${esc(v.name || k)}</button>`).join('')
+      + `<button class="seg-btn" data-ern-ix="ALL" style="font-size:10px" title="Every company with earnings on file - the books' equities and every index member">Every company</button>`;
     // blended EPS tracking
     const ser = ((S.hist && S.hist.series) || {})[`${S.ix}:${q.label}`] || [];
     const first = ser[0], last = ser[ser.length - 1];
@@ -77,8 +155,9 @@
     let table = row(`${ix.name} (absolute)`, ix.total, { bold: true, abs: true });
     table += GROUPS.map(([g]) => row(g, ix.groups && ix.groups[g], { top: g === 'Cyclicals' })).join('');
     GROUPS.forEach(([g, names]) => { table += names.map((s, k) => row(s, ix.sectors && ix.sectors[s], { top: k === 0, indent: true })).join(''); });
-    const up = (ix.upcoming || []).slice(0, 40);
-    const res = (ix.results || []).filter(r => !S.sector || r.sector === S.sector).slice(0, 60);
+    const upAll = ix.upcoming || [], resAll = (ix.results || []).filter(r => !S.sector || r.sector === S.sector);   // z340: all on request
+    const up = S.more.up ? upAll : upAll.slice(0, 40);
+    const res = S.more.res ? resAll : resAll.slice(0, 60);
     const sectors = [...new Set((ix.results || []).map(r => r.sector).filter(Boolean))].sort();
     host.innerHTML = `
       <section class="company-card" style="margin:0 0 12px">
@@ -96,15 +175,13 @@
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px;line-height:1.5">Beating / missing: reported EPS above / below the estimate on the report date (equal = in line). Surprise: Σ (reported − estimate) × shares ÷ Σ |estimate| × shares over the members that reported. Relative return: the sector SPDR since ${esc(q.end || '')} minus the index's own; groups weighted by their sectors' index weight. Members: ${esc(ix.source || '—')}${ix.weightCoverage != null ? ` (weights cover ${pct(ix.weightCoverage)})` : ''}. Reports: Yahoo.</div></section>
       <section class="company-card" style="margin:0 0 12px"><h4>Reporting next</h4>
         ${up.length ? `<div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:420px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">When</th><th style="text-align:left">Ticker</th><th style="text-align:left">Sector</th><th style="text-align:right">EPS est.</th></tr></thead><tbody>
-          ${up.map(u => `<tr><td style="white-space:nowrap">${esc(when(u.date, u.time))}${u.st ? `<span style="color:var(--ink-faint)" title="${setBy(u.st)}"> · ${u.st === 'c' ? 'confirmed' : 'estimated'}</span>` : ''}</td><td>${link(u.ticker)}</td><td>${esc(u.sector || '—')}</td><td style="text-align:right">${money(u.est)}</td></tr>`).join('')}</tbody></table></div>` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No member reports scheduled in the season window.</div>'}</section>
+          ${up.map(u => `<tr><td style="white-space:nowrap">${esc(when(u.date, u.time))}${u.st ? `<span style="color:var(--ink-faint)" title="${setBy(u.st)}"> · ${u.st === 'c' ? 'confirmed' : 'estimated'}</span>` : ''}</td><td>${link(u.ticker)}</td><td>${esc(u.sector || '—')}</td><td style="text-align:right">${money(u.est)}</td></tr>`).join('')}</tbody></table></div>${moreBtn('up', up.length, upAll.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No member reports scheduled in the season window.</div>'}</section>
       <section class="company-card" style="margin:0 0 12px"><h4>Latest results</h4>
         <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px"><button class="seg-btn ${!S.sector ? 'active' : ''}" data-ern-sec="" style="font-size:10px">All</button>${sectors.map(s => `<button class="seg-btn ${S.sector === s ? 'active' : ''}" data-ern-sec="${esc(s)}" style="font-size:10px">${esc(s)}</button>`).join('')}</div>
-        ${res.length ? `<div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:520px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">Reported</th><th style="text-align:left">Ticker</th><th style="text-align:right">EPS est.</th><th style="text-align:right">EPS actual</th><th style="text-align:right">Surprise</th><th></th></tr></thead><tbody>
+        ${res.length ? `<div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:720px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">Reported</th><th style="text-align:left">Ticker</th><th style="text-align:right">EPS est.</th><th style="text-align:right">EPS actual</th><th style="text-align:right">Surprise</th><th style="text-align:right">Revenue est.</th><th style="text-align:right">Revenue</th><th style="text-align:right">Rev. surprise</th><th></th></tr></thead><tbody>
           ${res.map(r => { const s = r.surprisePct != null ? r.surprisePct / 100 : (r.est ? (r.act - r.est) / Math.abs(r.est) : null), b = r.act > r.est ? 'BEAT' : r.act < r.est ? 'MISS' : 'IN LINE';
-            return `<tr><td style="white-space:nowrap">${esc(when(r.date, r.time))}</td><td>${link(r.ticker)}</td><td style="text-align:right">${money(r.est)}</td><td style="text-align:right">${money(r.act)}</td><td style="text-align:right">${spct(s)}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No reports yet this season.</div>'}</section>`;
-    host.querySelectorAll('[data-ern-ix]').forEach(b => b.onclick = () => { S.ix = b.dataset.ernIx; render(host); });
-    host.querySelectorAll('[data-ern-sec]').forEach(b => b.onclick = () => { S.sector = b.dataset.ernSec; render(host); });
-    host.querySelectorAll('[data-ern-open]').forEach(a => a.onclick = e => { e.preventDefault(); openTicker(a.dataset.ernOpen); });
+            return `<tr><td style="white-space:nowrap">${esc(when(r.date, r.time))}</td><td>${link(r.ticker)}</td><td style="text-align:right">${money(r.est)}</td><td style="text-align:right">${money(r.act)}</td><td style="text-align:right">${spct(s)}</td><td style="text-align:right">${big(r.revEst)}</td><td style="text-align:right">${big(r.revAct)}</td><td style="text-align:right">${r.revSurprisePct != null ? spct(r.revSurprisePct / 100) : '—'}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>${moreBtn('res', res.length, resAll.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No reports yet this season.</div>'}</section>`;
+    wire(host);
   }
 
   // ---- one asset's earnings, on its Valuation page (under the price chart) ----
@@ -155,5 +232,5 @@
     w._z136 = true; Object.keys(orig).forEach(k => { w[k] = orig[k]; });
     window.renderSummary = w;
   })();
-  window.EarningsTab = { render, renderTicker, load, _S: S };
+  window.EarningsTab = { render, renderTicker, load, _S: S, _allView: allView };
 })();
