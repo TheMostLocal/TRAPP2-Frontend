@@ -625,6 +625,10 @@
     // z93: only lean on the market-regime split when the regime call is dialed in
     let _rcOk = false;
     try { const rc = window.RegimeCertainty ? await window.RegimeCertainty.load() : null; _rcOk = !!(rc && rc.dialedIn); } catch (e) {}
+    // z325 (SR-85, Claude Duet; 12-26 14:25 ET audit 'PATTERN READ · QQQ' after BTC-USD): the poll runs every 1.2 s and
+    // this read waits on the regime file; a poll for the next ticker could write first and this one then overwrote it,
+    // after which the next ticker's polls saw their own ticker in dataset.t and stopped. Write only if still current.
+    if (host.dataset.t !== t || shownTicker() !== t) return;
     const useRg = !!(_rcOk && rg && rg.usable && rg.successRate != null);
     // z104: a confirmed call with a known breakout volume uses the matching volume record
     const vkey = top.volConfirmed === true ? 'confirmed' : top.volConfirmed === false ? 'unconfirmed' : null;
@@ -660,7 +664,7 @@
       const c = $('.ta-chart-section'); if (c && c.scrollIntoView) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
   }
   window.patternRead = t => (P.current ? predictPattern(String(t).toUpperCase()) : null);
-  window.__patternsTest = { P, predictPattern, shownTicker };       // z240: tests/run.js
+  window.__patternsTest = { P, predictPattern, shownTicker, renderPrediction };       // z240: tests/run.js; z325: + renderPrediction
 
   // Follows CHANGES of the TA ticker only, so a ticker opened from the signals
   // list (or openPatterns()) stays put until the TA ticker itself changes.

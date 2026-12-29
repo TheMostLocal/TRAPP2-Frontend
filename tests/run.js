@@ -1276,7 +1276,7 @@ test('Z257 site check SR-79 / SR-80 - the trends board says its time; the bot\'s
 test('Z258 a foreign listing\'s valuation runs in USD (7203.T): the stock converts at the book\'s rule, a dollar price stays, the book row is never written in yen', () => {
   const a = src('app.js');
   const esc = /const EXCHANGE_SUFFIX_CURRENCY = \{[\s\S]*?\n\};/.exec(a)[0];
-  const mk = (rowOf, jpy) => load(['_isCnIndexCode', 'rowUnitKind', '_tickerLocalCurrency', '_restoreLocalRow', 'normalizeRowToUSD', 'ensureRowNormalized', '_valuationToUsd'], { pre: esc + `
+  const mk = (rowOf, jpy) => load(['_isCnIndexCode', 'rowUnitKind', '_tickerLocalCurrency', '_restoreLocalRow', 'normalizeRowToUSD', 'ensureRowNormalized', '_sourcesToUsd', '_valuationToUsd'], { pre: esc + `
     const _fxRateToUSD = c => (c === 'JPY' ? ${jpy} : c === 'GBP' ? 1.27 : null);
     const getStockbookRow = t => (${JSON.stringify(rowOf || {})})[t] || null; const window = {};` })._valuationToUsd;
   const toyota = () => ({ ticker: '7203.T', currency: 'USD', price: 3440, marketCap: 3440 * 13.0e9, eps: 345.15, totalDebt: 43.2e12, cash: 14.23e12,
@@ -3736,6 +3736,154 @@ test('Z324 the Fed page shows the path the engine uses, and draws it again when 
   assert.ok(!/doesn't feed it|neutral \(50%\)/.test(b));
   [a, b] = await page({ arrives: false });
   assert.strictEqual(a, b); assert.ok(b.includes('that signal is neutral (50%)') || b.includes('At no change that signal is neutral'));
+});
+
+// ------------------------------------------------------------------------------------------------ z325 ---
+// z325 (Claude Duet, 12-29): small fixes from the 12-26 audits for Opus (STATUS §1r entry 128)
+test('Z325 SR-158 the header\'s per-source EPS and market cap convert with the stock (7203.T read "EPS $347.27" in yen)', () => {
+  const a = src('app.js');
+  const esc = /const EXCHANGE_SUFFIX_CURRENCY = \{[\s\S]*?\n\};/.exec(a)[0];
+  const mk = (rowOf) => load(['_isCnIndexCode', 'rowUnitKind', '_tickerLocalCurrency', '_restoreLocalRow', 'normalizeRowToUSD', 'ensureRowNormalized', '_sourcesToUsd', '_valuationToUsd'], { pre: esc + `
+    const _fxRateToUSD = c => (c === 'JPY' ? 0.00618 : null);
+    const getStockbookRow = t => (${JSON.stringify(rowOf || {})})[t] || null; const window = {};` })._valuationToUsd;
+  const toyota = () => ({ ticker: '7203.T', currency: 'USD', price: 3563, marketCap: 3563 * 13.0e9, eps: 347.27,
+    _sources: { eps: [347.27, null, 2.15], marketCap: [3563 * 13.0e9, 22.0 * 13.0e9], pe: [10.26] } });
+  const s = mk(null)(toyota());
+  near(s.eps, 347.27 * 0.00618, 1e-9, 'the stock\'s own EPS converted (as before)');
+  near(s._sources.eps[0], 347.27 * 0.00618, 1e-9, 'the sheet\'s yen EPS converts: about $2.15, not $347.27');
+  assert.strictEqual(s._sources.eps[1], null);
+  assert.strictEqual(s._sources.eps[2], 2.15, 'a source already in dollars is left alone');
+  near(s._sources.marketCap[0], 3563 * 13.0e9 * 0.00618, 1, 'the yen market cap converts');
+  assert.strictEqual(s._sources.marketCap[1], 22.0 * 13.0e9, 'a dollar market cap is left alone');
+  assert.deepStrictEqual(s._sources.pe, [10.26], 'P/E has no unit');
+  // the 'already in dollars' path: the book row's own pair converts a yen EPS that came with a dollar price
+  const row = { ticker: '7203.T', currency: 'JPY', price: 22.02, _usdNormalized: true, _localPrice: 3563, _localCurrency: 'JPY', _fxRate: 0.00618,
+    eps: 347.27 * 0.00618, _localFinancials: { eps: 347.27 } };
+  const d = mk({ '7203.T': row })(Object.assign(toyota(), { price: 22.10 }));
+  assert.strictEqual(d.price, 22.10, 'the dollar price stays');
+  near(d.eps, 347.27 * 0.00618, 1e-9, 'its yen EPS converts by the book row\'s rate');
+  near(d._sources.eps[0], 347.27 * 0.00618, 1e-9);
+  // a US listing: nothing touched
+  const us = mk(null)({ ticker: 'AAPL', currency: 'USD', price: 270, eps: 7.5, _sources: { eps: [7.5, 7.4] } });
+  assert.deepStrictEqual(us._sources.eps, [7.5, 7.4]);
+});
+
+test('Z325 SR-86 the price chart\'s unit is the listing\'s own currency (2222.SR read "$26.28", 7203.T "$3,563.00")', () => {
+  const a = src('app.js');
+  const pre = /const EXCHANGE_SUFFIX_CURRENCY = \{[\s\S]*?\n\};/.exec(a)[0] + '\n' + /const CCY_SYMBOL = \{[\s\S]*?\};\nconst ccySymbol = [^\n]*/.exec(a)[0] + `
+    const rowUnitKind = () => 'money'; const fmtFxRate = v => String(v);
+    const ROWS = { '2222.SR': { ticker: '2222.SR', currency: 'USD', price: 7.01, _usdNormalized: true, _localPrice: 26.28, _localCurrency: 'SAR' },
+                   '7203.T': { ticker: '7203.T', price: 22.02 }, 'AAPL': { ticker: 'AAPL', currency: 'USD' }, 'VOD.L': { ticker: 'VOD.L', currency: 'GBp' } };
+    const getStockbookRow = t => ROWS[t] || null;`;
+  const { _priceChartFormat } = load(['_tickerLocalCurrency', '_priceChartFormat'], { pre });
+  assert.strictEqual(_priceChartFormat('2222.SR', false)(26.28), 'SAR 26.28', 'riyals, not dollars');
+  assert.strictEqual(_priceChartFormat('7203.T', false, true)(3563), '¥3,563', 'yen on the axis');
+  assert.strictEqual(_priceChartFormat('AAPL', false)(272.5), '$272.50');
+  assert.strictEqual(_priceChartFormat('VOD.L', false)(72.4), '72.40p', 'pence stay pence');
+});
+
+test('Z325 SR-145 a coin on the tape is never called a close on a stock-market weekend (BTC-USD read "Dec 24 close")', () => {
+  const a = src('app.js');
+  const pre = 'const V_TAPE_STALE_MAX_MIN = 24 * 60;\nconst V_TAPE_LAST_CLOSE_MAX_MIN = 7 * 24 * 60;\nvar _ET_PARTS_FMT = null;\n'
+            + a.slice(a.indexOf('\nconst MKT_OPEN_MIN'), a.indexOf('\n// Kept for back-compat with every existing call site'))
+            + '\nconst _tapeChangePct = () => null;\nconst classifyAsset = t => (/-USD$/.test(t) ? "crypto" : "equity");\n';
+  const sat = Date.parse('2026-12-26T18:30:00Z');
+  const tape = { 'BTC-USD': { price: 49010.3, prevClose: 48500, currency: 'USD', converted: true, asOf: '2026-12-25T00:59:00Z', date: '2026-12-24' },
+                 MSFT: { price: 466.10, prevClose: 460.21, currency: 'USD', converted: true, asOf: '2026-12-25T00:59:00Z', date: '2026-12-24' } };
+  const f = load(['_etParts', '_closeLabelFor', 'vTapeCloseOf', 'vTapeLastClose', '_tapePriceOf', '_tapeClosedNow', '_tapeRowDate', '_tapeRowDayPct',
+                  '_tapeFallbackCloseDate', '_tapeCloseTitle', '_tapeQuote'], { pre, globals: { VTAPE: { byTicker: tape }, vTapePrice: () => null } });
+  // the book's current coin price on a Saturday: shown as it is, no close label
+  let q = f._tapeQuote('BTC-USD', { ticker: 'BTC-USD', price: 49210.5, rawRow: { date: '2026-12-26' } }, sat);
+  assert.strictEqual(q.price, 49210.5); assert.strictEqual(q.closeLabel, null, 'not "Dec 24 close"');
+  // nothing current: the last tape price, 'as of' its day
+  q = f._tapeQuote('BTC-USD', { ticker: 'BTC-USD', price: null }, sat);
+  assert.strictEqual(q.price, 49010.3); assert.strictEqual(q.closeLabel, 'as of Dec 24');
+  assert.strictEqual(f._tapeCloseTitle(q.closeLabel), 'Last price (as of Dec 24), not a live price');
+  // a stock on the same Saturday keeps z313 / z320's dated close
+  q = f._tapeQuote('MSFT', { ticker: 'MSFT', price: null }, sat);
+  assert.strictEqual(q.closeLabel, 'Dec 24 close'); assert.strictEqual(f._tapeCloseTitle(q.closeLabel), 'Last close (Dec 24 close), not a live price');
+});
+
+test('Z325 SR-160 a visitor gets a plain line where Financials has no statements, the owner keeps the setup notes', () => {
+  const { _finVisitorEmptyHtml } = load(['_finVisitorEmptyHtml'], { pre: "const escapeHtml = s => String(s);" });
+  for (const q of [false, true]) {
+    const h = _finVisitorEmptyHtml('7203.T', q);
+    assert.ok(h.includes('7203.T') && /statements/.test(h), h);
+    assert.ok(!/DevTools|FMP|quota|key|Console/i.test(h), 'no setup notes or dead ends for a visitor: ' + h);
+  }
+  const a = src('app.js'), lf = extract('loadFinancials');
+  assert.ok(lf.includes("if (!getFmpKey() && !_finOwnerView()) { el.innerHTML = _finVisitorEmptyHtml(ticker, wantQuarterly); return; }"), 'no key, a visitor');
+  assert.ok(lf.includes("if (!_finOwnerView()) { el.innerHTML = _finVisitorEmptyHtml(ticker, isQuarterly); return; }"), 'nothing from FMP, a visitor');
+  assert.ok(lf.indexOf('_finVisitorEmptyHtml(ticker, isQuarterly)') < lf.indexOf('FMP daily quota (250) exhausted'), 'before the owner\'s text');
+  const pd = extract('renderPublicDebt');
+  assert.ok(pd.includes("${_finOwnerView() ? `<br>"), 'the DevTools line is the owner\'s only');
+  const own = load(['_finOwnerView'], { pre: 'const isOwnerDevice = () => OWN;', globals: { OWN: true } })._finOwnerView;
+  assert.strictEqual(own(), true);
+});
+
+test('Z325 SR-161 / SR-159 a fund gets no products picked from its description, and Products never shows the last ticker', async () => {
+  const pre = `const getStockbookRow = t => ({ XLE: { ticker: 'XLE', isEtf: true }, CAT: { ticker: 'CAT', isEtf: false, isFund: false } })[t] || null;
+    const classifyAssetRow = r => (r && r.isEtf ? 'etf' : 'equity'); const _rowLooksLikeFund = () => false;`;
+  const { _companyIsFund } = load(['_companyIsFund'], { pre });
+  assert.strictEqual(_companyIsFund({ ticker: 'XLE' }), true);
+  assert.strictEqual(_companyIsFund({ ticker: 'CAT' }), false);
+  const rp = extract('renderCompanyProducts');
+  assert.ok(rp.includes("const extracted = isFund ? [] : extractProductsFromDescription("), 'no words picked for a fund');
+  assert.ok(rp.includes("(isFund ? null : `https://www.${s.ticker.toLowerCase()}.com`)"), 'no guessed www.xle.com');
+  assert.ok(src('pages/company.js').includes("if (enriched.description && !_isFund) {"), 'the overview\'s Products card too');
+  // the ticker changes while Wikidata loads: the panel shows the new ticker's loading line, never XLE's catalog
+  const el = { innerHTML: '' };
+  const state = { stock: { ticker: 'XLE', name: 'Energy Select Sector SPDR', description: 'In the energy sector. It tracks GICS.' } };
+  const env = { state, document: { getElementById: () => el }, escapeHtml: s => String(s),
+    fetchTrapp2CompanyFacts: async () => { state.stock = { ticker: '7203.T' }; return { products: [], website: 'https://xle.com' }; } };
+  const f = new Function(...Object.keys(env), extract('renderCompanyProducts') + '\nreturn renderCompanyProducts;')(...Object.values(env));
+  await f();
+  assert.ok(el.innerHTML.includes('Loading XLE products') && !/Catalog|xle\.com/.test(el.innerHTML), el.innerHTML);
+  const rs = extract('renderSummary');
+  assert.ok(rs.includes("state.valSubtab === 'company'") && rs.includes('onCompanyTabActive()'), 'a new ticker redraws an open Company panel');
+});
+
+test('Z325 SR-162 / SR-94 the market-statistics labels: a saved price isn\'t "live", a weak 1-year beta isn\'t shown as a beta, the short-interest count is named as the badge names it', () => {
+  const window = {};
+  const document = { addEventListener() {}, getElementById: () => null, querySelector: () => null, readyState: 'complete' };
+  new Function('window', 'document', 'setTimeout', 'console', 'fetch', fs.readFileSync(path.join(ROOT, 'derived.js'), 'utf8'))(
+    window, document, () => 0, { log() {}, warn() {} }, async () => ({ ok: false }));
+  const M = window.MarketStats;
+  M._S.doc = { tickers: { XLE: { px: 88.1, d: '2026-12-24', l52: [80, '2026-04-08'], h52: [99.3, '2026-01-30'], b1: [-0.15, 252, 0.01], b5: [0.49, 60, 0.08] },
+                          COST: { px: 1051.8, d: '2026-12-24', l52: [900, '2026-04-08'], h52: [1100, '2026-02-12'], b1: [0.62, 252, 0.21] } } };
+  const saved = M.blockHtml({ ticker: 'XLE', price: 88.1, priceSaved: true, priceSource: "Books' last saved price" });
+  assert.ok(/saved price/.test(saved) && !/live price/.test(saved), 'XLE\'s books price is not tagged live');
+  const live = M.blockHtml({ ticker: 'XLE', price: 88.1, priceSource: 'Yahoo (live)' });
+  assert.ok(/live price/.test(live));
+  assert.ok(/no reliable reading · R² 0\.01 \(slope -0\.15\)/.test(saved), 'XLE −0.15 with R² 0.01 is no beta');
+  assert.ok(!/>-0\.15</.test(saved), 'the slope is not the cell\'s value');
+  const cost = M.blockHtml({ ticker: 'COST', price: 1051.8, priceSource: 'Yahoo (live)' });
+  assert.ok(/>0\.62</.test(cost) && /R² 0\.21 · 252 sessions/.test(cost), 'a beta the market explains is shown as before');
+  const si = fs.readFileSync(path.join(ROOT, 'shortint.js'), 'utf8');
+  assert.ok(si.includes("'Yahoo\\'s count (no SEC cover count)'") && !si.includes("'the trusted count (data/sec/shares.json)'"), 'the count is named as mcap.js names it');
+});
+
+test('Z325 SR-85 Pattern Read: a slow read for the last ticker never overwrites the new one ("PATTERN READ · QQQ" after BTC-USD)', async () => {
+  const els = { 's-tic': { textContent: 'QQQ' } };
+  const host = { dataset: {}, innerHTML: '', title: '' };
+  const sec = { style: {}, insertBefore() {}, appendChild() {}, querySelector: () => null };
+  const document = { addEventListener() {}, getElementById: id => els[id] || null, querySelector: s => (s === '#price-chart-section' ? sec : s === '#pat-pred' ? host : null),
+                     createElement: () => ({ style: {} }), head: { appendChild() {} } };
+  let release;
+  const window = { RegimeCertainty: { load: () => new Promise(r => { release = r; }) } };
+  new Function('window', 'document', 'setInterval', 'console', fs.readFileSync(path.join(ROOT, 'patterns.js'), 'utf8'))(window, document, () => 0, { log() {} });
+  const T = window.__patternsTest;
+  T.P.current = { templates: { flat_base: { direction: 'bullish', kind: 'pattern', label: 'Flat Base' } },
+    tickers: { QQQ: { dt: '2026-12-24', cand: { flat_base: { p: '1111111', ok: true, pv: [['2026-12-23', 1, 'H']] } } } } };
+  T.P.stats = { templates: {} }; T.P.signals = { signals: [] }; T.P.loadedAt = Date.now();
+  const first = T.renderPrediction();                     // QQQ: waits on the regime file
+  await new Promise(r => setTimeout(r, 0));
+  els['s-tic'].textContent = 'BTC-USD';                   // the visitor loads BTC-USD meanwhile
+  await T.renderPrediction();
+  assert.ok(/BTC-USD/.test(host.innerHTML), host.innerHTML);
+  release({ dialedIn: false });                           // the QQQ read finishes late
+  await first;
+  assert.ok(/PATTERN READ · BTC-USD/.test(host.innerHTML) && !/QQQ/.test(host.innerHTML), 'still BTC-USD: ' + host.innerHTML);
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

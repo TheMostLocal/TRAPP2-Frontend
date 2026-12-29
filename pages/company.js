@@ -1349,7 +1349,9 @@ async function enrichCompanyData(ticker, baseStock) {
   // ---- Source 5: Parse description for products ----
   // Even without external data, a good business description usually mentions
   // products by name. Run a lightweight extractor regardless of source.
-  if (enriched.description) {
+  // z325 (SR-161, Claude Duet): not for a fund - its description's words ('In', 'It', 'Energy', 'GICS') aren't products
+  const _isFund = typeof _companyIsFund === 'function' && _companyIsFund({ ...enriched, ticker });
+  if (enriched.description && !_isFund) {
     enriched._products = extractProductsFromDescription(enriched.description, ticker);
   }
 
