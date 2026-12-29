@@ -1551,7 +1551,7 @@ function detectDerivativeRelationship(tickerOrRow) {
   } else if (relationship === 'leveraged') {
     label = underlying ? `${multStr}leveraged to ${underlying} (daily)` : `Leveraged daily vehicle ${multStr}`.trim();
   } else {
-    label = underlying ? `Tracks ${underlying}` : 'Tracking vehicle';
+    label = underlying ? `Tracks ${underlying}` : 'Index / sector fund';   // z331: a fund, not a 'vehicle'
   }
 
   return { isRelated: true, relationship, multiplier, underlying, label };
@@ -4231,13 +4231,27 @@ function renderRegimeBadge() {
   }
   const info = REGIME_LABELS[r.regime] || REGIME_LABELS.neutral;
   const confPct = Math.round((r.confidence || 0) * 100);
+  // z331 (Opus; Collin 12-29 0841 ET 'not wise to show the regime and its confidence up here if it isn't agreeing with
+  // the quad - it could be misleading'): when the growth / inflation quad (the Macro Quad page's, or its saved copy)
+  // expects another regime, the header says they disagree instead of printing the engine's confidence alone. The rule is
+  // the Macro Quad page's own (quadToRegimes).
+  let quad = null;
+  try {
+    quad = (state.macro && state.macro.current && state.macro.current.quad) || null;
+    if (quad == null) {                                    // the last quad the Macro Quad page worked out (kept 3 days)
+      const kept = JSON.parse(localStorage.getItem('valuatio.lastQuad.v1') || 'null');
+      if (kept && kept.quad && Date.now() - (kept.at || 0) < 3 * 864e5) quad = kept.quad;
+    }
+  } catch (e) { quad = null; }
+  const quadToRegimes = { 1: ['expansion', 'risk_on_melt_up'], 2: ['risk_on_melt_up', 'inflation_shock'], 3: ['inflation_shock'], 4: ['recession_fear', 'risk_off'] };
+  const disagrees = quad != null && quadToRegimes[quad] && !quadToRegimes[quad].includes(r.regime);
   el.style.display = '';
-  el.style.borderColor = info.color;
+  el.style.borderColor = disagrees ? 'var(--data-amber)' : info.color;
   el.innerHTML = `
-    <div class="regime-badge-inner" style="cursor:pointer" onclick="openRegimeDetailModal()">
-      <div class="regime-badge-label">REGIME</div>
+    <div class="regime-badge-inner" style="cursor:pointer" onclick="openRegimeDetailModal()" title="${disagrees ? `The regime engine reads ${info.label} (${confPct}% sure of its own signals) but the growth / inflation quad is Quad ${quad} - they disagree. Macro Data → Macro Quad shows both.` : `${confPct}% confidence in its own signals`}">
+      <div class="regime-badge-label">REGIME${disagrees ? ' · MIXED READ' : ''}</div>
       <div class="regime-badge-value" style="color:${info.color}">${info.label}</div>
-      <div class="regime-badge-meta">${confPct}% confidence · ${r.date || ''}</div>
+      <div class="regime-badge-meta">${disagrees ? `<span style="color:var(--data-amber)">disagrees with Quad ${quad}</span>` : `${confPct}% confidence`} · ${r.date || ''}</div>
     </div>
   `;
 }
@@ -6938,7 +6952,12 @@ function renderSummary(s) {
     const jumpBtn = _rel.underlying
       ? ` <a href="#" onclick="event.preventDefault(); document.getElementById('ticker').value='${_rel.underlying}'; document.getElementById('fetch-btn').click();" style="color:var(--amber);text-decoration:underline;font-weight:700">→ Go to ${_rel.underlying}</a>`
       : '';
-    _descEl.innerHTML = `<strong style="color:#e0b04c">⚡ DERIVATIVE</strong> — this is a trading vehicle, not a company. It ${relWord}${_rel.underlying ? ' ' + _rel.underlying : ' its underlying'}${_rel.multiplier != null ? ` at ${_rel.multiplier > 0 ? '+' : ''}${_rel.multiplier}x daily` : ''}.${jumpBtn}`;
+    // z331 (Opus; Collin 12-29 0841 ET 'XLE is not necessarily a derivative, just a sector ETF'): only a leveraged or an
+    // inverse vehicle is called a derivative; a fund that simply tracks an index or a sector is called a fund
+    const _plainFund = _rel.relationship === 'tracking';
+    _descEl.innerHTML = _plainFund
+      ? `<strong style="color:#e0b04c">FUND</strong> — an exchange-traded fund, not a company: it holds a basket of shares and ${relWord}${_rel.underlying ? ' ' + _rel.underlying : ' its index'}. Its value is its holdings' (no DCF of its own).${jumpBtn}`
+      : `<strong style="color:#e0b04c">⚡ DERIVATIVE</strong> — this is a trading vehicle, not a company. It ${relWord}${_rel.underlying ? ' ' + _rel.underlying : ' its underlying'}${_rel.multiplier != null ? ` at ${_rel.multiplier > 0 ? '+' : ''}${_rel.multiplier}x daily` : ''}.${jumpBtn}`;
   } else if (['fx', 'index', 'future'].includes(_instrumentKind(s.ticker))) {   // z278: by the symbol - ^N225 is an index, not FX
     const _k = _instrumentKind(s.ticker);
     if (_k === 'fx') {
@@ -11846,6 +11865,9 @@ async function loadMacroTab(forceRefresh = false) {
       latestFed,
       tsyChange3mo,
     };
+    // z331: the header's regime badge compares itself with this quad - keep it for the next visit, and redraw the badge
+    try { if (state.macro.current && state.macro.current.quad) localStorage.setItem('valuatio.lastQuad.v1', JSON.stringify({ quad: state.macro.current.quad, at: Date.now() })); } catch (e) {}
+    try { if (typeof renderRegimeBadge === 'function') renderRegimeBadge(); } catch (e) {}
 
     // Render sector table immediately (with sheet data if present); fetch overlays
     renderSectorTable();
@@ -12613,9 +12635,19 @@ function populateSectorStocksList(etfTicker) {
     return;
   }
 
+  // z331 (Opus; Collin 12-29 0841 ET 'the sector performance ETF dropdown still doesn't load anything'): parsePct is
+  // a helper inside loadMacroTab's data code, not a global - calling it here threw a ReferenceError the moment a Stock
+  // Book row matched, and the open row stayed on 'Loading…'. Its own parse now.
+  const pctCell = v => {
+    if (v == null) return null;
+    const t = String(v).trim();
+    if (!t || t.startsWith('#')) return null;
+    const neg = /^\(|^-/.test(t), n = parseFloat(t.replace(/[%$,\s()+]/g, '').replace(/^-/, ''));
+    return isFinite(n) ? (neg ? -n : n) / 100 : null;
+  };
   const chgOf = (tic) => {
     const sb = sbRows.find(r => r.ticker === tic);
-    return sb?.rawRow ? parsePct(sb.rawRow['changepct']) : null;
+    return sb?.rawRow ? pctCell(sb.rawRow['changepct']) : null;
   };
   // Sort by ETF weight (largest holding first) when we have weights; else by move.
   if (weighted) {

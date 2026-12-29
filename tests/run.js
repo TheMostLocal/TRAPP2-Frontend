@@ -3259,8 +3259,8 @@ test('Z311 SR-122 operating companies are no longer "DERIVATIVE - trading vehicl
   assert.strictEqual(f.detectDerivativeRelationship(book.SNK).multiplier, -2);
   assert.strictEqual(f.detectDerivativeRelationship('NVDL').label, '+2x leveraged to NVDA (daily)');   // the known list, no row needed
   // and their labels are cleaner: 'metals' isn't Meta, 'U.S.' isn't a ticker
-  assert.strictEqual(f.detectDerivativeRelationship(book.XLB).label, 'Tracking vehicle');
-  assert.strictEqual(f.detectDerivativeRelationship(book.HYG).label, 'Tracking vehicle');
+  assert.strictEqual(f.detectDerivativeRelationship(book.XLB).label, 'Index / sector fund');
+  assert.strictEqual(f.detectDerivativeRelationship(book.HYG).label, 'Index / sector fund');
   // a row with no fund flags (an owner's sheet tab) still goes by its name
   assert.ok(f._rowLooksLikeFund({ ticker: 'ZZZQ', name: 'Direxion Daily ZZZ Bull 3X Shares' }, 'ZZZQ'));
   assert.ok(!f._rowLooksLikeFund({ ticker: 'ZZZC', name: 'Zed Tractor Corp' }, 'ZZZC'));
@@ -4065,6 +4065,42 @@ test('Z330 the calls scorecard by his rules: a dated target settles at its date,
   assert.ok(app.kind === 'floor' && app.level === 650 && app.touch === true && app.analyst === 'Scott Chronert' && app.horizon === '2027-12-31');
   const pg = src('pages/probability.js');
   assert.ok(pg.includes('data-callclose=') && pg.includes('id="call-analyst"') && pg.includes('data-acan='));
+});
+
+// ------------------------------------------------------------------------------------------------ z331 ---
+test('Z331 the small fixes: the sector row lists its stocks, a tracking ETF is a fund, the header says when regime and quad disagree, the ledger loads past 500, headcount periods', () => {
+  // 1. the sector row: parsePct was another function's - the list threw and stayed on 'Loading…'
+  const el = { innerHTML: '', querySelectorAll: () => [] };
+  const f = load(['populateSectorStocksList'], { globals: {
+    document: { getElementById: id => (id === 'sector-stocks-list-XLK' ? el : null) },
+    state: { stockbook: { rows: [{ ticker: 'AAPL', name: 'Apple', price: 270, sector: 'Technology', rawRow: { changepct: '-0.55' } }] } },
+    SECTOR_HOLDINGS_WEIGHTED: { XLK: [['AAPL', 13.1], ['MSFT', 12.0]] }, SECTOR_HOLDINGS: {}, sectorNameToETF: () => 'XLK',
+    escapeHtml: x => String(x), fmt$: v => '$' + v, switchTab() {},
+  } });
+  f.populateSectorStocksList('XLK');
+  assert.ok(el.innerHTML.includes('AAPL') && el.innerHTML.includes('-0.55%') && el.innerHTML.includes('13.1%'), el.innerHTML.slice(0, 200));
+  // 2. the header: the regime engine's read beside a quad that expects another one
+  const badge = { style: {}, innerHTML: '' };
+  const g = load(['renderRegimeBadge'], { globals: {
+    document: { getElementById: () => badge }, REGIME_LABELS: { neutral: { label: 'Neutral / Mixed', color: '#888' }, expansion: { label: 'Expansion', color: '#0f0' } },
+    state: { marketRegime: { regime: 'neutral', confidence: 0.98, date: '2026-12-29' }, macro: { current: { quad: 1 } } }, localStorage: { getItem: () => null },
+  } });
+  g.renderRegimeBadge();
+  assert.ok(/disagrees with Quad 1/.test(badge.innerHTML) && !/98% confidence ·/.test(badge.innerHTML), badge.innerHTML);
+  const h = load(['renderRegimeBadge'], { globals: {
+    document: { getElementById: () => badge }, REGIME_LABELS: { expansion: { label: 'Expansion', color: '#0f0' }, neutral: { label: 'N', color: '#888' } },
+    state: { marketRegime: { regime: 'expansion', confidence: 0.9, date: '2026-12-29' }, macro: { current: { quad: 1 } } }, localStorage: { getItem: () => null },
+  } });
+  h.renderRegimeBadge();
+  assert.ok(/90% confidence/.test(badge.innerHTML) && !/disagrees/.test(badge.innerHTML));
+  // 3. XLE: a fund that tracks an index, not a derivative
+  const app = src('app.js');
+  assert.ok(app.includes("const _plainFund = _rel.relationship === 'tracking';") && app.includes('an exchange-traded fund, not a company'));
+  // 4. the quant ledger reads past 500, filters by symbol in the database, shows every row on request
+  const q = src('quantdesk.js');
+  assert.ok(q.includes('async function loadTrades()') && q.includes('trade->>symbol=eq.') && q.includes("id=\"quant-tk\"") && !q.includes('limit=500'));
+  // 5. the headcount lists say their period
+  assert.ok(src('headcount.js').includes('LAST 12 MONTHS') && src('headcount.js').includes('r.from && r.asOf'));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

@@ -62,12 +62,41 @@
     }
     return out;
   }
+  // z331 (Opus; Collin 12-29 0841 ET 'more than just 500 trades… show all and filter by ticker'): the ledger reads the
+  // table a thousand at a time (19,033 trades on 12-29: 14 live, 19,019 shadow over 660 symbols), filters by symbol in
+  // the database, and says how many there are in all
+  async function sbCount(path) {
+    try {
+      const an = typeof getAnalyticsSupabaseUrl === 'function' && getAnalyticsSupabaseUrl();
+      const u = (an || (typeof getSupabaseUrl === 'function' ? getSupabaseUrl() : '') || '').replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
+      const a = an ? (typeof getAnalyticsSupabaseAnon === 'function' ? getAnalyticsSupabaseAnon() : '') : (typeof getSupabaseAnon === 'function' ? getSupabaseAnon() : '');
+      if (!u || !a) return null;
+      const res = await fetch(u + path, { method: 'HEAD', headers: { apikey: a, Authorization: 'Bearer ' + a, Prefer: 'count=exact', Range: '0-0' }, cache: 'no-store' });
+      const m = /\/(\d+)\s*$/.exec(res.headers.get('content-range') || '');
+      return m ? +m[1] : null;
+    } catch (e) { return null; }
+  }
+  const tradesPath = () => {
+    const sym = String(_ui.ticker || '').trim().toUpperCase();
+    return `/rest/v1/quant_trades?select=trade&order=closed_at.desc${sym ? `&trade->>symbol=eq.${encodeURIComponent(sym)}` : ''}`;
+  };
+  async function loadTrades() {
+    const want = Math.max(1000, _ui.limit || 1000), out = [];
+    for (let off = 0; off < want; off += 1000) {
+      const page = await sb(`${tradesPath()}&limit=${Math.min(1000, want - off)}&offset=${off}`);
+      if (!Array.isArray(page)) return off ? out : null;
+      out.push(...page);
+      if (page.length < Math.min(1000, want - off)) break;
+    }
+    return out;
+  }
   async function loadAll() {
     const [quadDoc, lab, summ, gate, bt, uni, st, sbTrades, runs] = await Promise.all([fetch(`${RAW()}/TRAPP2-1/main/data/macro/quad.json?_=${Math.floor(Date.now() / 600000)}`, { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).catch(() => null), gh('data/quant/lab/latest.json'), gh('data/quant/summary.json'), gh('data/quant/gate.json'), gh('data/quant/backtest/latest.json'),
-      gh('data/quant/universe.json'), sb('/rest/v1/quant_state?id=eq.live&select=doc,updated_at'), sb('/rest/v1/quant_trades?select=trade&order=closed_at.desc&limit=500'), actionsRuns()]);
+      gh('data/quant/universe.json'), sb('/rest/v1/quant_state?id=eq.live&select=doc,updated_at'), loadTrades(), actionsRuns()]);
     let trades = (sbTrades || []).map(r => r.trade).filter(Boolean), src = trades.length ? 'Supabase (live)' : '';
     if (!trades.length) { trades = (await dayFiles(14)).sort((a, b) => String(b.exit_ts).localeCompare(String(a.exit_ts))); src = trades.length ? 'GitHub (committed every 15 min)' : ''; }
-    return { quadDoc, lab, summ, gate, bt, uni, live: st && st[0] && st[0].doc, liveAt: st && st[0] && st[0].updated_at, trades, src, runs };
+    const [total, totalLive] = trades.length && src.startsWith('Supabase') ? await Promise.all([sbCount(tradesPath()), sbCount(tradesPath() + '&trade->>mode=eq.live')]) : [null, null];
+    return { quadDoc, lab, summ, gate, bt, uni, live: st && st[0] && st[0].doc, liveAt: st && st[0] && st[0].updated_at, trades, src, runs, total, totalLive };
   }
 
   // ---- shared pieces, styled like Bot Bets ----
@@ -132,7 +161,7 @@
     if (er !== undefined) return er ? 'fund' : 'stock';
     return KNOWN_FUNDS.has(t.symbol) || (d.uni && d.uni.etf_weights && d.uni.etf_weights[t.symbol]) ? 'fund' : 'stock';
   };
-  const _ui = { view: 'portfolio', mode: 'all', strat: 'all', kind: 'all', sort: 'exit_ts', dir: -1 };
+  const _ui = { view: 'portfolio', mode: 'all', strat: 'all', kind: 'all', sort: 'exit_ts', dir: -1, ticker: '', limit: 1000, rows: 300 };   // z331: + ticker, limit, rows
   // z175: the strategy lab in words - which segments, which parameters
   const SEG_WORDS = { liq: { mega: 'mega names (≥ $1B/day)', large: 'large names ($200M–1B)', mid: 'mid-size names ($50–200M)', small: 'small names (< $50M)', unknown: 'names without volume data' },
                       tod: { open: 'the open (to 1030)', mid: 'midday (1030–1430)', late: 'late (after 1430)' }, side: { long: 'longs', short: 'shorts' },
@@ -254,7 +283,7 @@
     const tiles = `<div class="company-card" style="margin:0 0 14px"><div style="display:flex;flex-wrap:wrap;gap:14px 22px">
       ${tile('BOOK VALUE', `$${(CAPITAL + realized).toLocaleString('en-US', { maximumFractionDigits: 0 })}`, `$100,000 paper · realized ${usd(realized)} over ${d.trades.filter(t => t.mode === 'live').length} live trades on record`)}
       ${tile('TODAY', d.live ? usd(d.live.dayPnl) : '—', d.live ? `${d.live.closedToday} closed · ${opn.length} open` : 'no session data')}
-      ${tile('LIVE RECORD', L.n ? `${L.n.toLocaleString('en-US')} trades` : '—', L.n ? `win ${pct(L.winRate)} · ${bps(L.expectancyBps)}` : 'live trades start when the gate passes')}
+      ${tile('LIVE RECORD', L.n ? `${L.n.toLocaleString('en-US')} trades` : '—', L.n ? `win ${pct(L.winRate)} · ${bps(L.expectancyBps)} · every other trade is shadow (simulated) until a strategy passes the gate` : 'live trades start when the gate passes')}
       ${tile('SHADOW RECORD', S.n ? `${S.n.toLocaleString('en-US')} trades` : '—', S.n ? `win ${pct(S.winRate)} · ${bps(S.expectancyBps)}` : 'simulated fills while unproven')}
       ${tile('VS 50.75 %', L.pBeatsBenchmark == null ? '—' : L.pBeatsBenchmark < 0.05 ? '<span style="color:var(--pos)">beats it</span>' : 'not yet shown', L.pBeatsBenchmark == null ? 'needs live trades' : `p = ${L.pBeatsBenchmark}`)}
       ${tile('DATA', d.live && d.live.feed ? (d.live.feed.stream ? '<span style="color:var(--pos)">streaming</span>' : d.live.feed.pollerOk ? 'polling' : '<span style="color:var(--neg)">stale</span>') : '—', d.live && d.live.feed ? esc(d.live.feed.feed || '') : 'engine not running')}
@@ -318,13 +347,23 @@
         <span style="color:var(--ink-faint)">Live realized: <strong>${usd(sum(liveT))}</strong> (${liveT.length} trades)</span>
         <span style="color:var(--ink-faint)">Shadow (simulated, not in the book): <strong>${usd(sum(shadowT))}</strong> (${shadowT.length} trades)</span>
       </div></div>`;
-    const ledger = card(`Quant ledger · ${d.trades.length} trade${d.trades.length === 1 ? '' : 's'}`, d.trades.length
-      ? `<div>${chip('kind', 'all', `All ${d.trades.length.toLocaleString('en-US')}`)}${chip('kind', 'stock', `Stocks ${nStock.toLocaleString('en-US')}`)}${chip('kind', 'fund', `ETFs & funds ${nFund.toLocaleString('en-US')}`)}</div>
+    const syms = [...new Set(d.trades.map(t => t.symbol).filter(Boolean))].sort();
+    const totalTxt = d.total != null ? `${d.total.toLocaleString('en-US')} in all${d.totalLive != null ? ` (${d.totalLive.toLocaleString('en-US')} live · ${(d.total - d.totalLive).toLocaleString('en-US')} shadow)` : ''} · ${d.trades.length.toLocaleString('en-US')} loaded` : `${d.trades.length.toLocaleString('en-US')} loaded`;
+    const more = d.total != null && d.trades.length < d.total;
+    const tools = `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 10px;font-family:var(--mono);font-size:10.5px">
+        <input id="quant-tk" list="quant-tk-list" value="${esc(_ui.ticker || '')}" placeholder="Filter by symbol (e.g. NVDA)" style="width:190px;text-transform:uppercase;font-family:var(--mono);font-size:11px;padding:5px 8px">
+        <datalist id="quant-tk-list">${syms.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+        <button class="btn btn-ghost" id="quant-tk-go" style="font-size:10px">Filter</button>${_ui.ticker ? '<button class="btn btn-ghost" id="quant-tk-clear" style="font-size:10px">✕ every symbol</button>' : ''}
+        ${more ? `<button class="btn btn-ghost" id="quant-more" style="font-size:10px">Load ${Math.min(1000, d.total - d.trades.length).toLocaleString('en-US')} more</button><button class="btn btn-ghost" id="quant-all" style="font-size:10px">Load all ${d.total.toLocaleString('en-US')}</button>` : ''}
+        ${shown.length > _ui.rows ? `<button class="btn btn-ghost" id="quant-rows" style="font-size:10px">Show all ${shown.length.toLocaleString('en-US')} rows</button>` : ''}
+        <span style="color:var(--ink-faint)">${syms.length.toLocaleString('en-US')} symbols in what is loaded</span></div>`;
+    const ledger = card(`Quant ledger · ${totalTxt}`, d.trades.length
+      ? `${tools}<div>${chip('kind', 'all', `All ${d.trades.length.toLocaleString('en-US')}`)}${chip('kind', 'stock', `Stocks ${nStock.toLocaleString('en-US')}`)}${chip('kind', 'fund', `ETFs & funds ${nFund.toLocaleString('en-US')}`)}</div>
          <div>${chip('mode', 'all', 'All')}${chip('mode', 'live', 'Live')}${chip('mode', 'shadow', 'Shadow')}<span style="display:inline-block;width:10px"></span>${chip('strat', 'all', 'Every strategy')}${strategies.map(x => chip('strat', x, esc(x))).join('')}</div>
          ${tbl([['Closed (ET)', 'left', 'exit_ts'], ['Strategy', 'left', 'strategy'], ['Mode'], ['Symbol', 'left', 'symbol'], ['Side'], ['Qty', 'right', 'qty'], ['Entry', 'right'], ['Exit', 'right'], ['Held', 'right', 'hold_sec'], ['Net', 'right', 'net_bps'], ['$', 'right', 'pnl'], ['Why out']],
-           shown.slice(0, 300).map(t => `<tr><td>${esc(etTime(t.exit_ts))}</td><td>${esc(t.strategy)}</td><td>${t.mode === 'shadow' ? '<span style="color:var(--ink-faint)">shadow</span>' : esc(t.mode)}</td><td>${esc(t.symbol)} <span style="color:var(--ink-faint);font-size:9px">${kindOf(t, d) === 'fund' ? 'fund' : 'stock'}</span></td><td>${esc(t.side)}</td><td style="text-align:right">${t.qty}</td><td style="text-align:right">$${(+t.entry_px).toFixed(2)}</td><td style="text-align:right">$${(+t.exit_px).toFixed(2)}</td><td style="text-align:right">${Math.round((t.hold_sec || 0) / 60)} min</td><td style="text-align:right">${bps(t.net_bps)}</td><td style="text-align:right">${usd(t.pnl)}</td><td style="color:var(--ink-faint)">${esc(t.reason_out)}</td></tr>`), 900)}`
+           shown.slice(0, _ui.rows).map(t => `<tr><td>${esc(etTime(t.exit_ts))}</td><td>${esc(t.strategy)}</td><td>${t.mode === 'shadow' ? '<span style="color:var(--ink-faint)">shadow</span>' : esc(t.mode)}</td><td>${esc(t.symbol)} <span style="color:var(--ink-faint);font-size:9px">${kindOf(t, d) === 'fund' ? 'fund' : 'stock'}</span></td><td>${esc(t.side)}</td><td style="text-align:right">${t.qty}</td><td style="text-align:right">$${(+t.entry_px).toFixed(2)}</td><td style="text-align:right">$${(+t.exit_px).toFixed(2)}</td><td style="text-align:right">${Math.round((t.hold_sec || 0) / 60)} min</td><td style="text-align:right">${bps(t.net_bps)}</td><td style="text-align:right">${usd(t.pnl)}</td><td style="color:var(--ink-faint)">${esc(t.reason_out)}</td></tr>`), 900)}`
       : empty('No quant trades yet. Every closed trade lands here - live (Alpaca paper fills) and shadow (simulated, for strategies the gate hasn\'t passed) - with entry and exit, hold time, net bps after costs, dollars and why it closed.'),
-      d.src ? `source: ${d.src}${shown.length > 300 ? ' · showing 300' : ''} · tap a column to sort` : '');
+      d.src ? `source: ${d.src}${shown.length > _ui.rows ? ` · showing ${_ui.rows.toLocaleString('en-US')} of ${shown.length.toLocaleString('en-US')}` : ''} · tap a column to sort` : '');
     const note = `<div class="company-card" style="border-left:3px solid var(--ink-faint)"><div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);line-height:1.7"><strong style="color:var(--ink)">Separate books:</strong> this ledger is the quant book's alone (TRAPP2-QUANT, Supabase quant_trades). The swing bot's trades live on Bets and never mix with these; shadow trades are simulated and never count toward the book.</div></div>`;
     return acct + ledger + note;
   }
@@ -340,6 +379,15 @@
     body.innerHTML = toggle + (v === 'ledger' ? ledgerView(d) : portfolioView(d));
     body.querySelectorAll('.quant-view-btn').forEach(b => b.addEventListener('click', () => { _ui.view = b.dataset.view; renderPage(); }));
     body.querySelectorAll('.quant-chip').forEach(b => b.addEventListener('click', () => { _ui[b.dataset.grp] = b.dataset.val; renderPage(); }));
+    // z331: the ledger's symbol filter, load more / all, every row
+    const tk = body.querySelector('#quant-tk');
+    const goTk = () => { _ui.ticker = String(tk.value || '').trim().toUpperCase(); _ui.limit = 1000; _ui.rows = 300; renderPage(); };
+    body.querySelector('#quant-tk-go')?.addEventListener('click', goTk);
+    tk?.addEventListener('keydown', e => { if (e.key === 'Enter') goTk(); });
+    body.querySelector('#quant-tk-clear')?.addEventListener('click', () => { _ui.ticker = ''; _ui.limit = 1000; renderPage(); });
+    body.querySelector('#quant-more')?.addEventListener('click', () => { _ui.limit = (_ui.limit || 1000) + 1000; renderPage(); });
+    body.querySelector('#quant-all')?.addEventListener('click', () => { _ui.limit = 50000; renderPage(); });
+    body.querySelector('#quant-rows')?.addEventListener('click', () => { _ui.rows = Infinity; renderPage(); });
     body.querySelectorAll('.quant-sort').forEach(th => th.addEventListener('click', () => { const c = th.dataset.col; if (_ui.sort === c) _ui.dir = -_ui.dir; else { _ui.sort = c; _ui.dir = -1; } renderPage(); }));
   }
 
