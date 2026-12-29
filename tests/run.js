@@ -665,8 +665,8 @@ test('Z322 a sync\'s answer shows beside the button that was pressed, not only i
     assert.ok(at > 0);
     const body = app.slice(app.indexOf('async () => {', at), app.indexOf('\n});', at) + 2).replace(/\r/g, '');
     const btn = { textContent: 'Sync to Supabase', disabled: false };
-    const f = load(['analyticsPushWhy', 'analyticsSyncSay', 'analyticsSupabasePushAll'], {
-      pre: `let _analyticsLastPushError = null; box.setErr = v => { _analyticsLastPushError = v; }; const press = ${body}; box.press = () => press();`,
+    const f = load(['analyticsPushWhy', 'analyticsSyncSay', 'analyticsSupabasePushAll', 'analyticsPushedWords'], {   // z326: + the wording
+      pre: `let _analyticsLastPushError = null, _analyticsLastPushCounts = null; box.setErr = v => { _analyticsLastPushError = v; }; const press = ${body}; box.press = () => press();`,
       globals: {
         box: run, document: { getElementById: id => (id === 'prob-sync-supabase-btn' ? btn : els[id] || null) }, flashStatus: (m, c) => flashed.push([m, c]),
         analyticsSupabaseConfigured: () => true, analyticsSupabasePushKV: async () => { run.setErr(err); return kv; },
@@ -684,7 +684,7 @@ test('Z322 a sync\'s answer shows beside the button that was pressed, not only i
   }
   assert.strictEqual(r.flashed.length, 2);                                    // the Valuation toolbar still gets it
   r = await run({ kv: 9 });
-  assert.ok(/^Pushed 9 /.test(r.prob.textContent) && /^Pushed 9 /.test(r.src.textContent));
+  assert.ok(/^Sent 9 rows to Supabase/.test(r.prob.textContent) && /^Sent 9 rows to Supabase/.test(r.src.textContent), r.prob.textContent);   // z326 wording
   assert.strictEqual(r.prob.style.color, 'var(--green)');
   assert.strictEqual(r.all.kv, 9);
   r = await run({});                                                          // signed in, nothing saved on this device
@@ -3117,7 +3117,7 @@ test('Z309 (2) analyst list calls save - a move the live table refuses ("target"
   assert.deepStrictEqual(plain(r), { sent: 2, held: 0, why: null });
   assert.deepStrictEqual(db.analyst_calls.map(x => [x.ticker, x.action]), [['^GSPC', null], ['MU', 'raise']]);
   assert.strictEqual(db.analyst_calls[0].id, 'bank-of-america|^GSPC|2026-12-23|7100|target');   // the id is unchanged
-  assert.strictEqual(A.version, 'z309');
+  assert.ok(+String(A.version).slice(1) >= 309, A.version);   // z326: z309 or a later build
 });
 test('Z309 (3) setup notes and the Review count show on the owner\'s device only', () => {
   let signed = false, token = '';
@@ -3930,6 +3930,66 @@ test('Z325 SR-85 Pattern Read: a slow read for the last ticker never overwrites 
   release({ dialedIn: false });                           // the QQQ read finishes late
   await first;
   assert.ok(/PATTERN READ · BTC-USD/.test(host.innerHTML) && !/QQQ/.test(host.innerHTML), 'still BTC-USD: ' + host.innerHTML);
+});
+
+// ------------------------------------------------------------------------------------------------ z326 ---
+test('Z326 the review fixes (Opus): tape labels, thesis level words, list targets, month-end holidays, one row per thesis, the roll, sources at par', async () => {
+  const app = src('app.js');
+  // 1. a group's label rides on the first ticker it adds (TOP LOSERS / MAGNIFICENT 7 went unlabelled behind a duplicate)
+  assert.ok(app.includes("addGroup(topLosers.map(r => r.ticker), 'TOP LOSERS', 'loser');") && app.includes("addGroup(MAG_7, 'MAGNIFICENT 7');"));
+  assert.ok(!/forEach\(\(t, i\) => addItem\(t, \{ groupLabel: i === 0/.test(app));
+  const g = load(['thesisDirectionWords']);
+  const d = x => g.thesisDirectionWords(x).direction;
+  assert.strictEqual(d('CRWV under $100 for year end'), 'below');
+  assert.strictEqual(d('NVDA over 2027 to $250'), null);            // a year, not a level
+  assert.strictEqual(d('less than 10% upside, target $90'), null);  // a share
+  assert.strictEqual(d('more than 2x from here'), null);            // a multiple
+  assert.strictEqual(d('over 3 months to 300'), null);              // a span of time
+  assert.strictEqual(d('TSLA beyond 2026: over $500'), 'above');    // the next number is the level
+  assert.strictEqual(d('sub-$100 by June'), 'below');
+  assert.strictEqual(d('below 1,000 by Q2'), 'below');
+  // 3. analystcalls.js
+  const vm = require('vm'), sb = { window: {}, localStorage: { getItem: () => null, setItem() {} }, console, Date, Math, JSON };
+  vm.createContext(sb); vm.runInContext(src('analystcalls.js'), sb);
+  const A = sb.window.AnalystCalls;
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(A.listTarget(' 2026-2027 view: 7,500'))), { target: 7500, low: null, high: null });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(A.listTarget(' 8,200-8,400'))), { target: null, low: 8200, high: 8400 });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify([A.horizonIn('Q2 2027'), A.horizonIn("3Q'27"), A.horizonIn('1H27'), A.horizonIn('H2 2027'), A.horizonIn('2026-2027 view')])),
+    [{ year: 2027, month: 6 }, { year: 2027, month: 9 }, { year: 2027, month: 6 }, { year: 2027, month: 12 }, { year: 2027, month: 12 }]);
+  assert.deepStrictEqual([A.lastWeekday(2027, 5), A.lastWeekday(2024, 3), A.lastWeekday(2029, 3), A.lastWeekday(2027, 12), A.lastWeekday(2027, 6)],
+    ['2027-05-28', '2024-03-28', '2029-03-29', '2027-12-31', '2027-06-30']);
+  assert.ok(src('analystcalls.js').includes('const off = hits[h].end - hits[h].start, after = part.slice(off).search('));
+  // 4. one row per thesis: a second thesis on a ticker no longer sends the same key twice (Postgres refused the whole sync)
+  const sent = [];
+  const k = load(['analyticsSupabasePushKV', 'analyticsPushedWords'], {
+    pre: 'let _analyticsLastPushError = null, _analyticsLastPushCounts = null;',
+    globals: {
+      analyticsSupabaseConfigured: () => true, _analyticsOwnerDevice: () => true, portAuthSignedIn: () => true, portAuthEnsureFresh: async () => true,
+      getAnalyticsSupabaseUrl: () => 'https://x.supabase.co', _analyticsWriteHeaders: h => h,
+      loadTheses: () => [{ id: 't1', ticker: 'NVDA' }, { id: 't2', ticker: 'nvda' }, { id: 't3', ticker: 'CRWV' }],
+      loadCalls: () => [{ id: 'c1' }], scoreCall: c => c, callsBySource: () => [{ source: 'Me' }],
+      fetch: async (url, o) => { sent.push(JSON.parse(o.body)); return { ok: true, status: 201, text: async () => '' }; },
+    },
+  });
+  const n = await k.analyticsSupabasePushKV();
+  const keys = sent[0].map(r => r.key);
+  assert.deepStrictEqual(keys.slice(0, 3), ['probability:NVDA', 'probability:NVDA:t2', 'probability:CRWV']);
+  assert.strictEqual(new Set(keys).size, keys.length);
+  assert.strictEqual(n, 8);
+  assert.strictEqual(k.analyticsPushedWords(n), '3 theses, 1 call and 4 leaderboards');
+  // 5. the winner roll uses the planned hold when horizonDays is blank (it rolled 7 days for a 180-day plan)
+  assert.ok(app.includes('bet.horizonDays = ageDays + Math.max(7, Math.round(betHoldDays(bet) * 0.4));'));
+  // 6. a source already in dollars isn't converted again at a rate near 1 (EUR), nor is the converted EPS itself
+  const u = load(['_sourcesToUsd']);
+  const st = { eps: 5.40, _localFinancials: { eps: 5.00 }, marketCap: 108e9, _localMarketCap: 100e9, _sources: { eps: [5.0, 5.40], marketCap: [100e9] } };
+  u._sourcesToUsd(st, null);
+  assert.ok(Math.abs(st.eps - 5.40) < 1e-9 && Math.abs(st._sources.eps[0] - 5.40) < 1e-9 && Math.abs(st._sources.eps[1] - 5.40) < 1e-9, JSON.stringify(st));
+  const jp = { eps: 2.2, _localFinancials: { eps: 347.27 }, _sources: { eps: [347.27, 2.2] } };
+  u._sourcesToUsd(jp, null);
+  assert.ok(Math.abs(jp._sources.eps[0] - 2.2) < 1e-9 && jp._sources.eps[1] === 2.2 && jp.eps === 2.2);
+  // the stamps
+  assert.ok(/var APP_JS_BUILD = '20260615z326'/.test(app) && src('index.html').includes('app.js?v=20260615z326') && src('index.html').includes("var want = '20260615z326'"));
+  assert.ok(src('index.html').includes('analystcalls.js?v=20260615z326'));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
