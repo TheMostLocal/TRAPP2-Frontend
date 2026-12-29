@@ -4365,6 +4365,50 @@ test('Z337 bot insights: the edge with its range, what works and what does not o
   assert.ok(src('feedback.js').includes('function open(pre)') && src('app.js').includes("botInsightsHtml(d)"));
 });
 
+// ------------------------------------------------------------------------------------------------ z338 ---
+test('Z338 one read: the regime engine on the quad axes - 12-29 live numbers sit on the growth line, consistent with Quad 1', () => {
+  const vm = require('vm');
+  const snap = { regime: 'neutral', confidence: 0.981, date: '2026-12-29',
+    scores: { macro: 0.214, trend: 0.015, crypto: -0.451, breadth: -0.091, commodity: -0.421, liquidity: -0.057, valuation: -0.151, volatility: 0.786 },
+    signal_notes: { commodity: { oil_60d_return: -0.2149, copper_60d_return: -0.1672 } },
+    current_probabilities: { neutral: 0.7551, risk_off: 0.0927, expansion: 0.1101, recession_fear: 0.0125, inflation_shock: 0.0214, risk_on_melt_up: 0.0082 } };
+  const sb = { console, Math, Number, String, Array, Object, Set, JSON, isFinite, Date, localStorage: { getItem: () => null },
+    REGIME_LABELS: { neutral: { label: 'Neutral / Mixed' }, expansion: { label: 'Expansion' } }, state: { marketRegime: snap, macro: { current: { quad: 1 } } } };
+  sb.window = {}; sb.globalThis = sb;
+  vm.createContext(sb); vm.runInContext(src('regimequad.js'), sb); Object.assign(sb, sb.window);
+  const imp = sb.regimeImpliedQuad(snap);
+  near(imp.growth, -0.055 / 5.75, 1e-6, 'growth on the line');
+  assert.strictEqual(imp.inflation, -1);                                      // oil −21 % in 60 days, capped
+  assert.strictEqual(JSON.stringify([imp.quad, imp.onGrowthLine, imp.fits]), '[4,true,[4,1]]');
+  let v = sb.macroHouseView();
+  assert.strictEqual(v.verdict, 'close');
+  assert.ok(/sit on the growth line \(growth −0\.01\) - inflation ↓ agrees \(−1\.00\); consistent with Quad 1/.test(v.say), v.say);
+  assert.ok(Math.abs(v.top.p - 0.7551) < 1e-9 && v.top.regime === 'neutral' && v.coverage === 0.981);
+  let b = sb.macroBadgeParts(snap);
+  assert.strictEqual(JSON.stringify([b.label, b.value, b.meta]), '["MACRO","Quad 1 · Goldilocks","regime consistent · on a line"]');
+  assert.ok(!/98%/.test(b.meta + b.value + b.label));                         // the coverage is not shown as a confidence
+  const card = sb.macroAgreementHtml();
+  assert.ok(card.includes('CONSISTENT - ON A LINE') && card.includes('Neutral / Mixed · 76% likely') && card.includes('signal coverage 98%') && card.includes('oil −21% in 60 days'), card.slice(0, 400));
+  // a clear agreement, and a clear disagreement
+  v = sb.macroHouseView({ quad: 1, regime: { scores: { macro: 0.4, trend: 0.3, breadth: 0.3, liquidity: 0.2, volatility: 0.5, crypto: 0.2 }, signal_notes: { commodity: { oil_60d_return: -0.1 } } } });
+  assert.strictEqual(v.verdict, 'agree');
+  v = sb.macroHouseView({ quad: 1, regime: { scores: { macro: -0.4, trend: -0.5, breadth: -0.6, liquidity: -0.3, volatility: -0.7, crypto: -0.5 }, signal_notes: { commodity: { oil_60d_return: 0.2 } } } });
+  assert.strictEqual(JSON.stringify([v.verdict, v.implied.quad]), '["disagree",3]');
+  sb.state.macro.current.quad = 1; sb.state.marketRegime = { scores: { macro: -0.4, trend: -0.5, breadth: -0.6, liquidity: -0.3, volatility: -0.7, crypto: -0.5 }, signal_notes: { commodity: { oil_60d_return: 0.2 } } };
+  b = sb.macroBadgeParts(sb.state.marketRegime);
+  assert.strictEqual(JSON.stringify([b.label, b.meta]), '["MACRO · MIXED READ","regime reads Quad 3"]');
+  // no quad yet: the regime alone, with how likely it is - never its coverage
+  sb.state.macro = null;
+  b = sb.macroBadgeParts(snap);
+  assert.strictEqual(JSON.stringify([b.label, b.value, b.meta]), '["REGIME",null,"76% likely"]');
+  const app = src('app.js');
+  assert.ok(app.includes("typeof macroBadgeParts === 'function'") && app.includes('SIGNAL COVERAGE') && app.includes("host.id = 'quad-agreement'"));
+  // the Regime hero's 'Computed' time: '+00:00' times were made '+00:00Z' - Invalid Date
+  const re = /\(\?:\[zZ\]\|\[\+-\]\\d\\d:\?\\d\\d\)\$/;
+  assert.ok(app.includes("/(?:[zZ]|[+-]\\d\\d:?\\d\\d)$/.test(r.computed_at) ? r.computed_at : r.computed_at + 'Z'"));
+  assert.ok(!isNaN(new Date(/(?:[zZ]|[+-]\d\d:?\d\d)$/.test('2026-12-29T21:18:19+00:00') ? '2026-12-29T21:18:19+00:00' : '2026-12-29T21:18:19+00:00Z')));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;

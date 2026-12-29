@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z337';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z338';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -3112,7 +3112,7 @@ function renderRegimeDashboard() {
   let _staleNote = '';
   if (r.computed_at) {
     try {
-      const d = new Date(r.computed_at.endsWith('Z') ? r.computed_at : r.computed_at + 'Z');
+      const d = new Date(/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(r.computed_at) ? r.computed_at : r.computed_at + 'Z');   // z338: '+00:00Z' was Invalid Date
       computed = d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
       // Honest staleness flag: the regime pipeline runs nightly, so anything
       // older than ~48h means the backend compute likely failed/skipped and the
@@ -3137,8 +3137,10 @@ function renderRegimeDashboard() {
         <div class="regime-hero-mood" id="regime-streak" style="margin-top:5px;color:var(--ink-faint)"></div>
       </div>
       <div class="regime-hero-confidence">
-        <div class="regime-hero-label">MODEL CONFIDENCE</div>
+        <div class="regime-hero-label" title="classify_regime.py: the average of its signals' confidences - how much of its data it had, not how likely the regime is (z338)">SIGNAL COVERAGE</div>
         <div class="regime-hero-confidence-val">${confPct}%</div>
+        ${(() => { const p = r.current_probabilities || r.probabilities; const v = p && isFinite(p[r.regime]) ? p[r.regime] : null;
+          return v == null ? '' : `<div class="regime-hero-label" style="margin-top:4px">${escapeHtml(info.label)} · ${Math.round(v * 100)}% LIKELY</div>`; })()}
         <div class="regime-hero-confidence-bar">
           <div class="regime-hero-confidence-fill" style="width:${confPct}%"></div>
         </div>
@@ -3146,6 +3148,12 @@ function renderRegimeDashboard() {
       </div>
     </div>
   `;
+  // z338: one read - the quad and the regime engine on the same two axes
+  try {
+    let host = document.getElementById('regime-agreement');
+    if (!host) { host = document.createElement('div'); host.id = 'regime-agreement'; hero.insertAdjacentElement('afterend', host); }
+    host.innerHTML = typeof macroAgreementHtml === 'function' ? macroAgreementHtml() : '';
+  } catch (e) {}
 
   // Trend duration — how long the market has held THIS regime, counted from the
   // dated regime rows in Supabase (regime_snapshots / regime_timeline), with raw
@@ -4230,6 +4238,26 @@ function renderRegimeBadge() {
     return;
   }
   const info = REGIME_LABELS[r.regime] || REGIME_LABELS.neutral;
+  // z338 (Collin 12-29: 'make quad agree… not wise to show the regime and its confidence up here if it isn't agreeing'):
+  // the header shows ONE read - the growth / inflation quad - and how the regime engine's own signals sit against it on
+  // the same two axes (regimequad.js). The engine's old '98 % confidence' was its signal coverage, not a probability:
+  // it is not shown here any more (the Regime page names it).
+  if (typeof macroBadgeParts === 'function') {
+    let P = null;
+    try { P = macroBadgeParts(r); } catch (e) { P = null; }
+    if (P) {
+      el.style.display = '';
+      el.style.borderColor = P.border || info.color;
+      el.innerHTML = `
+    <div class="regime-badge-inner" style="cursor:pointer" onclick="openRegimeDetailModal()" title="${escapeHtml(P.title || '')}">
+      <div class="regime-badge-label">${escapeHtml(P.label)}</div>
+      <div class="regime-badge-value" style="color:${P.value ? 'var(--ink)' : info.color}">${escapeHtml(P.value || info.label)}</div>
+      <div class="regime-badge-meta">${escapeHtml(P.meta || '')}${r.date ? ' · ' + escapeHtml(r.date) : ''}</div>
+    </div>
+  `;
+      return;
+    }
+  }
   const confPct = Math.round((r.confidence || 0) * 100);
   // z331 (Opus; Collin 12-29 0841 ET 'not wise to show the regime and its confidence up here if it isn't agreeing with
   // the quad - it could be misleading'): when the growth / inflation quad (the Macro Quad page's, or its saved copy)
@@ -11868,6 +11896,16 @@ async function loadMacroTab(forceRefresh = false) {
     // z331: the header's regime badge compares itself with this quad - keep it for the next visit, and redraw the badge
     try { if (state.macro.current && state.macro.current.quad) localStorage.setItem('valuatio.lastQuad.v1', JSON.stringify({ quad: state.macro.current.quad, at: Date.now() })); } catch (e) {}
     try { if (typeof renderRegimeBadge === 'function') renderRegimeBadge(); } catch (e) {}
+    try {                                                  // z338: one read of the macro picture, under the quad hero too
+      const qh = document.querySelector('.quad-hero');
+      if (qh && typeof macroAgreementHtml === 'function') {
+        let host = document.getElementById('quad-agreement');
+        if (!host) { host = document.createElement('div'); host.id = 'quad-agreement'; qh.insertAdjacentElement('afterend', host); }
+        host.innerHTML = macroAgreementHtml();
+      }
+      const ra = document.getElementById('regime-agreement');
+      if (ra && typeof macroAgreementHtml === 'function') ra.innerHTML = macroAgreementHtml();
+    } catch (e) {}
 
     // Render sector table immediately (with sheet data if present); fetch overlays
     renderSectorTable();
