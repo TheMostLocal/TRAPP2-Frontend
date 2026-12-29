@@ -26,7 +26,7 @@
    ========================================================================== */
 (function () {
   'use strict';
-  const VER = 'z222';
+  const VER = 'z333';
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const base = () => {
@@ -65,12 +65,17 @@
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   }
+  let sharedPending = null;                    // z333: one load at a time (the 1.2 s poll started a new one each tick)
   async function loadShared(force) {
     if (!force && P.current && Date.now() - P.loadedAt < 30 * 60 * 1000) return;
-    const b = base();
-    const [cur, st, sg] = await Promise.all([getJSON(b + 'current.json'), getJSON(b + 'stats.json'),
-                                             getJSON(b + 'signals.json').catch(() => null)]);
-    P.current = cur; P.stats = st; P.signals = sg; P.loadedAt = Date.now();
+    if (sharedPending) return sharedPending;
+    sharedPending = (async () => {
+      const b = base();
+      const [cur, st, sg] = await Promise.all([getJSON(b + 'current.json'), getJSON(b + 'stats.json'),
+                                               getJSON(b + 'signals.json').catch(() => null)]);
+      P.current = cur; P.stats = st; P.signals = sg; P.loadedAt = Date.now();
+    })();
+    try { return await sharedPending; } finally { sharedPending = null; }
   }
   async function loadRecord(t) {
     if (P.rec[t] !== undefined) return P.rec[t];
@@ -592,11 +597,17 @@
     try { if (!t && typeof state !== 'undefined' && state.stock && state.stock.ticker) t = String(state.stock.ticker).toUpperCase(); } catch (e) {}
     return t;
   }
+  // z333 (SR-85, Claude Duet; the 12-29 13:47 ET check: ETH-USD read 'PATTERN READ · NESN.SW', NG=F 'PATTERN READ · ETH-USD'):
+  // z325 stopped a late read for the last ticker from overwriting the new one, but the last ticker's line stayed on screen
+  // until the new read was written - after the shared files (re)load and, for a full read, the regime file (asked again on
+  // every call while TRAPP2-1's copy doesn't answer). A new ticker now gets its own 'reading…' line at once, before
+  // anything is awaited; a hidden section or no ticker leaves no line; one read per ticker runs at a time.
+  function clearHost(host) { if (host && host.dataset.t) { host.innerHTML = ''; host.title = ''; host.dataset.t = ''; host.dataset.at = ''; } }
   async function renderPrediction() {
     const sec = $('#price-chart-section');
-    if (!sec || sec.style.display === 'none') return;
+    if (!sec || sec.style.display === 'none') { clearHost($('#pat-pred')); return; }
     const t = shownTicker();
-    if (!t) return;
+    if (!t) { clearHost($('#pat-pred')); return; }
     let host = $('#pat-pred');
     if (!host) {
       injectCSS();
@@ -604,9 +615,16 @@
       const wrap = $('.price-chart-wrap', sec);
       if (wrap && wrap.nextSibling) sec.insertBefore(host, wrap.nextSibling); else sec.appendChild(host);
     }
-    if (host.dataset.t === t && host.dataset.at === String(P.loadedAt)) return;
-    try { await loadShared(); } catch (e) { host.innerHTML = '<span class="k">PATTERN READ</span><span>unavailable</span>'; return; }
-    host.dataset.t = t; host.dataset.at = String(P.loadedAt);
+    const busy = /^busy:(\d+)$/.exec(host.dataset.at || '');      // a read for this ticker under way (a stuck one is retried after 15 s)
+    if (host.dataset.t === t && (host.dataset.at === String(P.loadedAt) || (busy && Date.now() - +busy[1] < 15000))) return;
+    if (host.dataset.t !== t) { host.title = ''; host.innerHTML = `<span class="k">PATTERN READ · ${esc(t)}</span><span>reading…</span>`; }
+    host.dataset.t = t; host.dataset.at = 'busy:' + Date.now();
+    try { await loadShared(); } catch (e) {
+      if (host.dataset.t === t) { host.innerHTML = `<span class="k">PATTERN READ · ${esc(t)}</span><span>unavailable</span>`; host.dataset.at = ''; }
+      return;
+    }
+    if (host.dataset.t !== t || shownTicker() !== t) return;    // the ticker changed while the shared files loaded
+    host.dataset.at = String(P.loadedAt);
     const list = predictPattern(t);
     const K = `<span class="k">PATTERN READ · ${esc(t)}</span>`;
     host.title = '';
@@ -664,7 +682,7 @@
       const c = $('.ta-chart-section'); if (c && c.scrollIntoView) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
   }
   window.patternRead = t => (P.current ? predictPattern(String(t).toUpperCase()) : null);
-  window.__patternsTest = { P, predictPattern, shownTicker, renderPrediction };       // z240: tests/run.js; z325: + renderPrediction
+  window.__patternsTest = { P, predictPattern, shownTicker, renderPrediction, loadShared };       // z240: tests/run.js; z325: + renderPrediction
 
   // Follows CHANGES of the TA ticker only, so a ticker opened from the signals
   // list (or openPatterns()) stays put until the TA ticker itself changes.

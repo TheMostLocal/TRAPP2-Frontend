@@ -3935,6 +3935,46 @@ test('Z325 SR-85 Pattern Read: a slow read for the last ticker never overwrites 
   assert.ok(/PATTERN READ · BTC-USD/.test(host.innerHTML) && !/QQQ/.test(host.innerHTML), 'still BTC-USD: ' + host.innerHTML);
 });
 
+// ------------------------------------------------------------------------------------------------ z333 ---
+test('Z333 SR-85 Pattern Read never shows the previous ticker: a slow load shows the new ticker at once, a ticker with no scan or no section leaves no old line', async () => {
+  const els = { 's-tic': { textContent: 'USDJPY=X' } };
+  const host = { dataset: {}, innerHTML: '', title: '', querySelector: () => null };
+  const sec = { style: {}, insertBefore() {}, appendChild() {}, querySelector: () => null };
+  const document = { addEventListener() {}, getElementById: id => els[id] || null, querySelector: s => (s === '#price-chart-section' ? sec : s === '#pat-pred' ? host : null),
+                     createElement: () => ({ style: {} }), head: { appendChild() {} } };
+  const waiting = []; let calls = 0;
+  const fetch = url => { calls++; return new Promise(r => waiting.push(() => r({ ok: true, json: async () => (/current/.test(url)
+    ? { templates: { flat_base: { direction: 'bullish', label: 'Flat Base' } }, tickers: { 'ETH-USD': { dt: '2026-12-29', cand: { flat_base: { p: '1111111', ok: true, pv: [['2026-12-28', 1, 'H']] } } } } }
+    : /stats/.test(url) ? { templates: {} } : { signals: [] }) }))); };
+  const window = { RegimeCertainty: { load: async () => ({ dialedIn: false }) } };
+  new Function('window', 'document', 'setInterval', 'console', 'fetch', fs.readFileSync(path.join(ROOT, 'patterns.js'), 'utf8'))(window, document, () => 0, { log() {} }, fetch);
+  const T = window.__patternsTest;
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  // the shared files are slow: USDJPY=X's poll waits on them
+  const p1 = T.renderPrediction();
+  assert.ok(/PATTERN READ · USDJPY=X/.test(host.innerHTML) && /reading/.test(host.innerHTML), 'its own line at once: ' + host.innerHTML);
+  // NESN.SW is opened while they load: its own line at once, never USDJPY=X's
+  els['s-tic'].textContent = 'NESN.SW';
+  const p2 = T.renderPrediction();
+  assert.ok(/PATTERN READ · NESN\.SW/.test(host.innerHTML) && !/USDJPY/.test(host.innerHTML), host.innerHTML);
+  await tick(); await T.renderPrediction();                 // more polls while loading start no second load
+  assert.strictEqual(calls, 3, 'one load of the three shared files, not one per poll');
+  waiting.forEach(f => f()); await p1; await p2; await tick();
+  assert.ok(/no pattern scan for NESN\.SW/.test(host.innerHTML) && !/USDJPY/.test(host.innerHTML), 'a ticker with no scan says so: ' + host.innerHTML);
+  // ETH-USD next: its full read, with ETH's name only
+  els['s-tic'].textContent = 'ETH-USD';
+  const p3 = T.renderPrediction();
+  assert.ok(/PATTERN READ · ETH-USD/.test(host.innerHTML) && !/NESN/.test(host.innerHTML), 'not NESN.SW while ETH-USD reads: ' + host.innerHTML);
+  await p3;
+  assert.ok(/PATTERN READ · ETH-USD/.test(host.innerHTML) && /Flat Base/.test(host.innerHTML), host.innerHTML);
+  // a ticker whose chart section is hidden, or no ticker on screen: no old line left
+  sec.style.display = 'none'; await T.renderPrediction();
+  assert.strictEqual(host.innerHTML, '', 'hidden section: the old read is cleared');
+  sec.style.display = ''; els['s-tic'].textContent = '—'; host.innerHTML = 'PATTERN READ · ETH-USD'; host.dataset.t = 'ETH-USD';
+  await T.renderPrediction();
+  assert.strictEqual(host.innerHTML, '', 'no ticker shown: the old read is cleared');
+});
+
 // ------------------------------------------------------------------------------------------------ z326 ---
 test('Z326 the review fixes (Opus): tape labels, thesis level words, list targets, month-end holidays, one row per thesis, the roll, sources at par', async () => {
   const app = src('app.js');
