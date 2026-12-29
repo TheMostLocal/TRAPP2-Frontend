@@ -3992,6 +3992,29 @@ test('Z326 the review fixes (Opus): tape labels, thesis level words, list target
   assert.ok(src('index.html').includes('analystcalls.js?v=20260615z326'));
 });
 
+// ------------------------------------------------------------------------------------------------ z329 ---
+test('Z329 Bets: the chart ends on the top card - dividends on their ex-date (SR-116), a day without a mark keeps the last one (SR-117)', () => {
+  const closes = { AAA: [['2026-12-01', 100], ['2026-12-02', 110], ['2026-12-03', 120], ['2026-12-04', 130]],
+                   BBB: [['2026-12-01', 50], ['2026-12-02', 55], ['2026-12-03', 5000], ['2026-12-04', 60]] };
+  const cache = {};
+  for (const [k, v] of Object.entries(closes)) cache[k] = v.map(([d, c]) => ({ d, c }));
+  const f = load(['botReconstructEquityCurve', '_betTrimEvents', '_betExitRealized', '_betDividendsTo'], {
+    globals: { _botCloseCache: cache, _botIsTradingDay: d => ![0, 6].includes(new Date(d + 'T12:00:00Z').getUTCDay()), _botHeld24h: () => false,
+               _botSharesOn: b => b.shares, _botFxAt: () => 1, BOT_STARTING_BANKROLL: 100000, lastTradingDate: () => '2026-12-04' },
+  });
+  const bot = { transactions: [], bets: [
+    { id: 'a', ticker: 'AAA', direction: 'long', status: 'open', entryDate: '2026-12-01', entryPrice: 100, shares: 10, dividends: [{ exDate: '2026-12-03', amount: 10 }] },
+    { id: 'b', ticker: 'BBB', direction: 'long', status: 'open', entryDate: '2026-12-01', entryPrice: 50, shares: 100 },
+  ] };
+  const c = f.botReconstructEquityCurve(bot).filter(p => !p.basis).map(p => [p.date, p.value]);
+  assert.deepStrictEqual(c, [['2026-12-01', 100000], ['2026-12-02', 100600], ['2026-12-03', 100710], ['2026-12-04', 101310]]);
+  assert.strictEqual(f._betDividendsTo(bot.bets[0], '2026-12-02'), 0);
+  assert.strictEqual(f._betDividendsTo(bot.bets[0], null), 10);
+  const app = src('app.js');
+  assert.ok(app.includes('const ledgerLive = +(BOT_STARTING_BANKROLL + capital + closedPnl + partials + dividends + openUnreal).toFixed(2);'));
+  assert.ok(app.includes("try { _openUnreal = botTickerLedger((bot.bets || []).filter(b => b.status === 'open'), _botPriceOf).totalUnrealized; }"));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;
