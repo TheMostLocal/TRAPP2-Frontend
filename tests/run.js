@@ -2243,7 +2243,53 @@ test('z295 the decision log on the trade receipt: the desk\'s record as first wr
   const a = src('app.js');
   assert.ok(a.includes('<div id="bot-receipt-decision">') && a.includes('BM.decision(bet.id).then(rec => { if (decEl) decEl.innerHTML = botDecisionHtml(rec); })'));
   assert.ok(+((/var APP_JS_BUILD = '20260615z(\d+)'/.exec(a) || [])[1] || 0) >= 295 && /app\.js\?v=20260615z(29[5-9]|[3-9]\d\d)/.test(src('index.html')) && /var want = '20260615z(29[5-9]|[3-9]\d\d)'/.test(src('index.html')))   // z297 merge: z295 or a later build;
-  assert.ok(src('index.html').includes('botmirror.js?v=20260615z295'));
+  assert.ok(+((src('index.html').match(/botmirror\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 295);   // z296 bumped botmirror.js
+});
+
+test('z296 the session minutes: the strip\'s Minutes button reads the day\'s file - who said what (VAL, VERA, the floor)', async () => {
+  const vm = require('vm');
+  const asked = [];
+  const day = '2026-12-24';
+  const L = [
+    { t: '2026-12-24T15:07:29Z', who: 'VERA', kind: 'limits', text: 'limits: maxNew=6 maxPos=40 sizePct=3 reservePct=15 minScore=0.25' },
+    { t: '2026-12-24T15:07:29Z', who: 'floor', kind: 'snapshot', text: 'market: NYSE open · Thu 2026-12-24 10:05 ET · closes 13:00 ET (early close)' },
+    { t: '2026-12-24T15:07:29Z', who: 'VERA', kind: 'veto', ticker: 'HACK', text: 'risk: skip HACK long - cluster: moves with QLYS (+0.77), BUG (+0.99)' },
+    { t: '2026-12-24T15:07:29Z', who: 'VAL', kind: 'take', ticker: 'PLTR', text: 'opened PLTR long shares · long · $893 (score 0.31)', ref: 'PLTR-2026-12-24-runner-1' },
+    { t: '2026-12-24T15:35:13Z', who: 'VAL', kind: 'review', ticker: 'POOL', text: 'review POOL long · long (day 15 of ~180) → HOLD: signal faded to +0.24 <now>' }];
+  const body = L.map(x => JSON.stringify(x)).join('\n') + '\nnot json\n';
+  const nodes = {};
+  const mkEl = () => ({ style: {}, dataset: {}, innerHTML: '', listeners: [], addEventListener(k, f) { this.listeners.push(f); }, remove() { delete nodes.modal; } });
+  const sb = { console, Date, JSON, Math, String, Number, Array, Object, Promise, isFinite, Set, Map, Intl,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    document: { getElementById: id => (id === 'bot-minutes-modal' ? nodes.modal || null : null), createElement: () => (nodes.modal = mkEl()),
+                body: { appendChild() {} }, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, hidden: false },
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+    fetch: async u => { asked.push(u); return u.includes(`/TRAPP2-BOT/main/data/floor/minutes/${day}.jsonl`) ? { ok: true, text: async () => body } : { ok: false, text: async () => '' }; } };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(src('botmirror.js'), sb);
+  const rows = await sb.BotMirror.fetchMinutes(day);
+  assert.strictEqual(rows.length, 5);                                                       // the bad line is left out
+  await sb.BotMirror.fetchMinutes(day);
+  assert.strictEqual(asked.length, 1);                                                      // kept 2 minutes
+  const h = sb.BotMirror.minutesHtml(day, rows, '');
+  assert.ok(h.includes('data-minutes-day="2026-12-23"') && h.includes('data-minutes-day="2026-12-25"') && h.includes('>all 5</button>'));
+  assert.ok(h.includes('>VAL 2</button>') && h.includes('>VERA 2</button>') && h.includes('>the floor 1</button>'));
+  assert.ok(h.includes('10:07 AM') && h.includes('>FLOOR</span>') && h.includes('risk: skip HACK long') && h.includes('[PLTR-2026-12-24-runner-1]'));
+  assert.ok(h.includes('&lt;now&gt;') && !h.includes('<now>'));                              // the bot's words, escaped
+  const v = sb.BotMirror.minutesHtml(day, rows, 'VERA');
+  assert.ok(v.includes('limits: maxNew=6') && v.includes('risk: skip HACK') && !v.includes('opened PLTR') && !v.includes('market: NYSE'));
+  assert.ok(sb.BotMirror.minutesHtml('2026-12-26', null, '').includes('No minutes for 2026-12-26'));
+  assert.ok(sb.BotMirror.minutesHtml(day, rows, 'floor').includes('market: NYSE open'));
+  // the modal: opens on the day asked, then the VERA chip and the day before
+  const got = await sb.BotMirror.showMinutes(day, 'VERA');
+  assert.strictEqual(got.length, 5);
+  assert.ok(nodes.modal.innerHTML.includes('Session minutes') && nodes.modal.innerHTML.includes('risk: skip HACK') && !nodes.modal.innerHTML.includes('opened PLTR'));
+  assert.strictEqual(await sb.BotMirror.showMinutes('2026-12-23'), null);                     // no file that day
+  assert.ok(nodes.modal.innerHTML.includes('No minutes for 2026-12-23'));
+  // the strip's button; the version moved
+  assert.ok(src('botmirror.js').includes("${btn('Minutes', 'BotMirror.showMinutes()')}${btn('Refresh', \"BotMirror.sync('button')\")}"));
+  assert.ok(src('index.html').includes('botmirror.js?v=20260615z296'));
 });
 
 
