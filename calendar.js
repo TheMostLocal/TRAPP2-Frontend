@@ -10,13 +10,21 @@
        everything else is an ESTIMATE and is marked so. Without the mark in the file, a date counts as an estimate.
        Days gone by show who reported (the last report on file), not who was expected to.
    From a week before the month ends it opens on the next month. A source that can't be read is named; the rest shows.
+   z332 (Opus; Collin 12-29 0841 ET 'a real calendar style too… the Fed rate decision… what the outcome was… hover to see
+   the estimated / reported numbers for EPS and rev… percentage growth… different on mobile… ALL companies too'):
+     • a phone shows the month as a grid too (day numbers, a coloured dot per release, the count of reports); a tap opens
+       the day's table under it, as on a computer
+     • a past Fed decision says what it did (cut / held / raised, the new range - FRED's target range, via the pipeline)
+     • every report: EPS and revenue, estimated and reported, the surprise and the growth on the same quarter a year
+       before - in the ticker's hover (a computer) and in the day's table (both)
+     • 'Every company': all 2,100 companies with a date, not only an index's members
    ========================================================================== */
 (function () {
   'use strict';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const S = { ym: null, ix: 'SPY', show: 'all', open: null, earn: null, uni: null, at: 0, err: {}, loading: null };
-  const SCOPES = [['SPY', 'S&P 500'], ['TOP', '50 largest'], ['DIA', 'Dow 30']];
+  const SCOPES = [['SPY', 'S&P 500'], ['TOP', '50 largest'], ['DIA', 'Dow 30'], ['ALL', 'Every company']];   // z332: + every company
   const SHOW = [['all', 'Everything'], ['fed', 'Fed'], ['inflation', 'Inflation'], ['jobs', 'Jobs'], ['growth', 'Growth'], ['earnings', 'Earnings']];
   const GROUP = { cpi: 'inflation', ppi: 'inflation', pce: 'inflation', jobs: 'jobs', jolts: 'jobs', eci: 'jobs', gdp: 'growth', fed: 'fed' };
   const COLOR = { fed: 'var(--amber)', inflation: '#d9775f', jobs: '#5b9bd5', growth: '#6fae7a' };
@@ -47,13 +55,20 @@
   }
 
   // ---- what happens on which day ------------------------------------------------------------------------------
+  // z332: what a past decision did - "Cut 25 bp → 3.75-4.00 %", "Held at 3.75-4.00 %", "Raised 25 bp → …"
+  const pct2 = v => (+v).toFixed(2);
+  function fedResult(o) {
+    if (!o || o.upper == null || o.lower == null) return null;
+    const range = `${pct2(o.lower)}-${pct2(o.upper)} %`;
+    return o.move === 'hold' ? `Held at ${range}` : `${o.move === 'cut' ? 'Cut' : 'Raised'} ${Math.abs(o.bp)} bp → ${range}`;
+  }
   function macroOf(ym) {
     const P = window.Planning, doc = P ? P._S.doc : null, out = [];
     // without the file: the Fed's list app.js carries
     const meetings = doc && doc.fed && doc.fed.meetings ? doc.fed.meetings : typeof FOMC_SCHEDULE !== 'undefined' ? FOMC_SCHEDULE : [];
     meetings.filter(m => m.date.slice(0, 7) === ym).forEach(m => out.push(m.decision === false
       ? { date: m.date, kind: 'fed', name: 'Fed strategy meeting', period: 'no rate decision', country: 'US', agency: 'Fed' }
-      : { date: m.date, time: '14:00', kind: 'fed', name: 'Fed rate decision', period: (m.start ? `meeting of ${fmt(m.start, { month: 'short', day: 'numeric' })}-${+m.date.slice(8)}` : '') + (m.sep ? ' · with new forecasts' : ''), country: 'US', agency: 'Fed' }));
+      : { date: m.date, time: '14:00', kind: 'fed', name: 'Fed rate decision', period: (m.start ? `meeting of ${fmt(m.start, { month: 'short', day: 'numeric' })}-${+m.date.slice(8)}` : '') + (m.sep ? ' · with new forecasts' : ''), country: 'US', agency: 'Fed', result: fedResult(m.outcome) }));
     ((doc || {}).releases || []).filter(r => r.date.slice(0, 7) === ym).forEach(r => out.push(r));
     const h = P ? P.holidays(doc, ym.slice(0, 4)) : { days: [], early: [] };
     return { rows: out.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''))), releases: !!(doc && doc.releases),
@@ -61,7 +76,15 @@
              closed: Object.fromEntries(h.days.map(x => [x.date, x.name || 'Holiday'])), early: Object.fromEntries(h.early.map(x => [x.date, x.name || ''])) };
   }
   function members() {
-    const I = (S.uni || {}).indices || {}, list = ((I[S.ix === 'TOP' ? 'SPY' : S.ix] || {}).members || []).slice().sort((a, b) => (b.weight || 0) - (a.weight || 0));
+    const I = (S.uni || {}).indices || {};
+    if (S.ix === 'ALL') {                              // z332: every company with a date; the index's names and weights where it has them
+      const known = {};
+      for (const ix of Object.values(I)) for (const m of ix.members || []) if (m && m.ticker && !known[m.ticker]) known[m.ticker] = m;
+      const book = t => { try { return typeof getStockbookRow === 'function' ? getStockbookRow(t) : null; } catch (e) { return null; } };
+      return Object.keys((S.earn || {}).tickers || {}).map(t => known[t] || { ticker: t, name: (book(t) || {}).name || null, sector: (book(t) || {}).sector || null, weight: 0 })
+        .sort((a, b) => (b.weight || 0) - (a.weight || 0) || String(a.ticker).localeCompare(String(b.ticker)));
+    }
+    const list = ((I[S.ix === 'TOP' ? 'SPY' : S.ix] || {}).members || []).slice().sort((a, b) => (b.weight || 0) - (a.weight || 0));
     return S.ix === 'TOP' ? list.slice(0, 50) : list;
   }
   function earningsOf(ym, t) {
@@ -70,11 +93,11 @@
       const r = T[m.ticker];
       if (!r) continue;
       const base = { ticker: m.ticker, name: m.name, sector: m.sector, weight: m.weight || 0 }, n = r.next;
-      if (r.last && r.last.slice(0, 7) === ym && r.last <= t) { out.push(Object.assign({ date: r.last, st: 'r' }, base)); c.reported++; }
+      if (r.last && r.last.slice(0, 7) === ym && r.last <= t) { out.push(Object.assign({ date: r.last, st: 'r', q: r.q && r.q.d === r.last ? r.q : null }, base)); c.reported++; }   // z332: + the report's numbers
       if (n && n.date && n.date.slice(0, 7) === ym && n.date !== r.last) {
         if (n.date < t) { c.late++; continue; }                    // the day has passed and no report is on file: not shown as one
         const st = n.st === 'c' ? 'c' : 'e';
-        out.push(Object.assign({ date: n.date, st, time: n.time, call: n.call, est: n.est }, base));
+        out.push(Object.assign({ date: n.date, st, time: n.time, call: n.call, est: n.est, rev: n.rev, eg: n.eg, rg: n.rg }, base));   // z332: + revenue est., implied growth
         c[st === 'c' ? 'confirmed' : 'estimated']++;
       }
     }
@@ -89,19 +112,37 @@
   }
 
   // ---- the page -----------------------------------------------------------------------------------------------
-  const tick = r => `<span data-cal-tick="${esc(r.ticker)}" role="link" tabindex="0" title="${esc(`${r.name || r.ticker}: ${stWords(r)}`)}" style="cursor:pointer;white-space:nowrap;${r.st === 'c' ? 'font-weight:700;color:var(--ink)' : r.st === 'r' ? 'color:var(--ink-dim)' : 'color:var(--ink-dim);font-style:italic'}">${r.st === 'e' ? '~' : r.st === 'r' ? '✓' : ''}${esc(r.ticker)}</span>`;
+  const tick = r => `<span data-cal-tick="${esc(r.ticker)}" role="link" tabindex="0" title="${esc([`${r.name || r.ticker}: ${stWords(r)}`].concat(numbers(r)).join('\n'))}" style="cursor:pointer;white-space:nowrap;${r.st === 'c' ? 'font-weight:700;color:var(--ink)' : r.st === 'r' ? 'color:var(--ink-dim)' : 'color:var(--ink-dim);font-style:italic'}">${r.st === 'e' ? '~' : r.st === 'r' ? '✓' : ''}${esc(r.ticker)}</span>`;
+  // z332: a report's numbers in words - EPS and revenue, estimate vs reported, the surprise and the growth on a year before
+  const money = v => { const a = Math.abs(v); return (v < 0 ? '−$' : '$') + (a >= 1e12 ? (a / 1e12).toFixed(2) + 'T' : a >= 1e9 ? (a / 1e9).toFixed(1) + 'B' : a >= 1e6 ? (a / 1e6).toFixed(0) + 'M' : a.toFixed(2)); };
+  const eps$ = v => (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2);
+  const sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';
+  const surprise = (a, e) => (a != null && e != null && e !== 0 ? ((a - e) / Math.abs(e)) * 100 : null);
+  function numbers(r) {
+    const out = [];
+    if (r.st === 'r' && r.q) {
+      const q = r.q, es = surprise(q.a, q.e), rs = surprise(q.r, q.re);
+      if (q.a != null) out.push(`EPS ${eps$(q.a)}${q.e != null ? ` vs ${eps$(q.e)} est.${es != null ? ` (${sgn(es)})` : ''}` : ''}${q.eg != null ? ` · ${sgn(q.eg)} y/y` : ''}`);
+      if (q.r != null) out.push(`revenue ${money(q.r)}${q.re != null ? ` vs ${money(q.re)} est.${rs != null ? ` (${sgn(rs)})` : ''}` : ''}${q.rg != null ? ` · ${sgn(q.rg)} y/y` : ''}`);
+    } else if (r.st !== 'r') {
+      if (r.est != null) out.push(`EPS est. ${eps$(r.est)}${r.eg != null ? ` (${sgn(r.eg)} y/y)` : ''}`);
+      if (r.rev != null) out.push(`revenue est. ${money(r.rev)}${r.rg != null ? ` (${sgn(r.rg)} y/y)` : ''}`);
+    }
+    return out;
+  }
   const whenWords = r => (r.time === 'BMO' ? 'before the open' : r.time === 'AMC' ? 'after the close' : r.time === 'DMH' ? 'during the day' : '');
   const stWords = r => (r.st === 'r' ? 'reported' : [r.st === 'c' ? 'confirmed by the company' : 'estimated date', whenWords(r)].filter(Boolean).join(', '));
-  const chip = r => `<div style="border-left:3px solid ${COLOR[GROUP[r.kind]] || 'var(--ink-faint)'};padding:1px 0 1px 6px;margin-bottom:4px"><div style="font-size:11.5px;line-height:1.3;color:var(--ink);font-weight:600">${esc(r.name)}</div><div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint)">${esc([r.time ? clock(r.time) + ' ET' : '', r.period].filter(Boolean).join(' · '))}</div></div>`;
+  const chip = r => `<div style="border-left:3px solid ${COLOR[GROUP[r.kind]] || 'var(--ink-faint)'};padding:1px 0 1px 6px;margin-bottom:4px"><div style="font-size:11.5px;line-height:1.3;color:var(--ink);font-weight:600">${esc(r.name)}</div><div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint)">${esc([r.time ? clock(r.time) + ' ET' : '', r.period].filter(Boolean).join(' · '))}</div>${r.result ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--amber);font-weight:700">${esc(r.result)}</div>` : ''}</div>`;
   const MAXT = 10;
   function cell(d, M, t) {
     const x = M.days[d] || { macro: [], earn: [] }, closed = M.m.closed[d], early = M.m.early[d], has = x.macro.length || x.earn.length || closed || early != null;
     const inMonth = d.slice(0, 7) === M.ym;
     if (!inMonth) return '<div class="cal-day cal-out"></div>';
     return `<div class="cal-day${has ? '' : ' cal-empty'}${S.open === d ? ' cal-open' : ''}" ${x.macro.length || x.earn.length ? `data-cal-day="${d}"` : ''} style="${closed ? 'background:var(--surface-1,rgba(255,255,255,0.03));' : ''}${d < t ? 'opacity:.6;' : ''}">
-      <div style="display:flex;justify-content:space-between;gap:6px;font-family:var(--mono);font-size:10px;margin-bottom:4px"><span style="font-weight:700;color:${d === t ? 'var(--amber)' : 'var(--ink)'}"><span class="cal-dow">${fmt(d, { weekday: 'short' })} </span>${+d.slice(8)}${d === t ? ' · today' : ''}</span>${x.earn.length ? `<span style="color:var(--ink-faint)">${x.earn.length} report${x.earn.length === 1 ? '' : 's'}</span>` : ''}</div>
-      ${closed ? `<div style="font-size:11px;color:var(--ink-dim)">Market closed<br><span style="font-size:10px;color:var(--ink-faint)">${esc(closed)}</span></div>` : ''}${early != null && !closed ? '<div style="font-size:11px;color:var(--ink-dim);margin-bottom:4px">Closes 1 PM ET</div>' : ''}
-      ${x.macro.map(chip).join('')}${x.earn.length ? `<div style="font-family:var(--mono);font-size:10px;line-height:1.7;display:flex;flex-wrap:wrap;gap:0 7px">${x.earn.slice(0, MAXT).map(tick).join('')}${x.earn.length > MAXT ? `<span style="color:var(--amber)">+${x.earn.length - MAXT}</span>` : ''}</div>` : ''}</div>`;
+      <div style="display:flex;justify-content:space-between;gap:6px;font-family:var(--mono);font-size:10px;margin-bottom:4px"><span style="font-weight:700;color:${d === t ? 'var(--amber)' : 'var(--ink)'}"><span class="cal-dow">${fmt(d, { weekday: 'short' })} </span>${+d.slice(8)}${d === t ? ' · today' : ''}</span>${x.earn.length ? `<span class="cal-rep" style="color:var(--ink-faint)">${x.earn.length} report${x.earn.length === 1 ? '' : 's'}</span>` : ''}</div>
+      <div class="cal-full">${closed ? `<div style="font-size:11px;color:var(--ink-dim)">Market closed<br><span style="font-size:10px;color:var(--ink-faint)">${esc(closed)}</span></div>` : ''}${early != null && !closed ? '<div style="font-size:11px;color:var(--ink-dim);margin-bottom:4px">Closes 1 PM ET</div>' : ''}
+      ${x.macro.map(chip).join('')}${x.earn.length ? `<div style="font-family:var(--mono);font-size:10px;line-height:1.7;display:flex;flex-wrap:wrap;gap:0 7px">${x.earn.slice(0, MAXT).map(tick).join('')}${x.earn.length > MAXT ? `<span style="color:var(--amber)">+${x.earn.length - MAXT}</span>` : ''}</div>` : ''}</div>
+      <div class="cal-mini">${x.macro.map(m => `<span class="cal-dot" style="background:${COLOR[GROUP[m.kind]] || 'var(--ink-faint)'}" title="${esc(m.name)}"></span>`).join('')}${x.earn.length ? `<span class="cal-n">${x.earn.length}</span>` : ''}${closed ? '<span class="cal-x">closed</span>' : early != null ? '<span class="cal-x">1 PM</span>' : ''}</div></div>`;
   }
   function grid(M, t) {
     const first = D(M.ym + '-01'), cells = [], start = new Date(first.getTime() - ((first.getUTCDay() + 6) % 7) * 864e5);
@@ -118,12 +159,12 @@
     if (!x) return '';
     const T = (window.Planning && window.Planning.tag) || (c => esc(c));
     const td = 'font-family:var(--mono);font-size:11px;vertical-align:top';
-    const rows = x.macro.map(r => `<tr><td style="${td};white-space:nowrap">${r.time ? clock(r.time) : '—'}</td><td style="font-size:12px"><strong>${esc(r.name)}</strong> ${T(r.country)}<div style="${small}">${esc(r.period || '')}</div></td><td style="${td}">scheduled by the ${esc(r.agency)}</td><td></td></tr>`)
+    const rows = x.macro.map(r => `<tr><td style="${td};white-space:nowrap">${r.time ? clock(r.time) : '—'}</td><td style="font-size:12px"><strong>${esc(r.name)}</strong> ${T(r.country)}<div style="${small}">${esc(r.period || '')}</div>${r.result ? `<div style="font-family:var(--mono);font-size:10.5px;color:var(--amber);font-weight:700">${esc(r.result)}</div>` : ''}</td><td style="${td}">scheduled by the ${esc(r.agency)}</td><td></td></tr>`)
       .concat(x.earn.map(r => `<tr><td style="${td};white-space:nowrap">${esc(whenWords(r) || '—')}</td><td style="font-size:12px">${tick(r)} <span style="color:var(--ink-dim)">${esc(r.name || '')}</span><div style="${small}">${esc(r.sector || '')}</div></td>
         <td style="${td}">${r.st === 'c' ? `<strong>confirmed by the company</strong>${r.call ? `<div style="${small}">call ${r.call.slice(0, 10) !== r.date ? esc(fmt(r.call.slice(0, 10), { month: 'short', day: 'numeric' })) + ', ' : ''}${clock(r.call.slice(11, 16))} ET</div>` : ''}` : r.st === 'r' ? 'reported' : '<em>estimated</em>'}</td>
-        <td style="${td};text-align:right;white-space:nowrap">${r.est != null ? (r.est < 0 ? '−$' : '$') + Math.abs(r.est).toFixed(2) : ''}</td></tr>`));
+        <td style="${td};text-align:right">${numbers(r).map(x => `<div style="white-space:nowrap">${esc(x)}</div>`).join('') || '<span style="color:var(--ink-faint)">—</span>'}</td></tr>`));
     return `<section class="company-card" data-cal-table style="margin:12px 0 0"><h4>${esc(fmt(d, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))}</h4>
-      <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="sb-table" style="width:100%;min-width:480px"><thead><tr><th style="text-align:left">New York time</th><th style="text-align:left">What</th><th style="text-align:left">Date is</th><th style="text-align:right">EPS est.</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></section>`;
+      <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="sb-table" style="width:100%;min-width:560px"><thead><tr><th style="text-align:left">New York time</th><th style="text-align:left">What</th><th style="text-align:left">Date is</th><th style="text-align:right">EPS · revenue (est. vs reported, y/y)</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></section>`;
   }
   function summary(M) {
     const c = k => M.m.rows.filter(r => GROUP[r.kind] === k), dd = r => fmt(r.date, { month: 'short', day: 'numeric' }), out = [];
@@ -152,7 +193,8 @@
     .cal-head{font-family:var(--mono);font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-faint);padding:0 4px}
     .cal-day{border:1px solid var(--rule);border-radius:4px;padding:7px 8px;min-height:92px;min-width:0;overflow:hidden}
     .cal-day[data-cal-day]{cursor:pointer}.cal-day.cal-open{border-color:var(--amber)}.cal-out{border:0;min-height:0}.cal-dow{display:none}
-    @media (max-width:760px){.cal-grid{grid-template-columns:minmax(0,1fr)}.cal-head,.cal-out,.cal-empty{display:none}.cal-day{min-height:0}.cal-dow{display:inline}}`;
+    .cal-mini{display:none}.cal-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 2px 0 0}.cal-n{font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)}.cal-x{display:block;font-family:var(--mono);font-size:8.5px;color:var(--ink-faint)}
+    @media (max-width:760px){.cal-grid{gap:3px}.cal-day{min-height:58px;padding:4px 4px}.cal-full{display:none}.cal-mini{display:block;line-height:1.2}.cal-head{padding:0;text-align:center}.cal-day>div:first-child{margin-bottom:2px!important}.cal-rep{display:none}}`;
   function view() {
     const t = today(), P = window.Planning, M = month(S.ym, t), n = notes(M), e = S.earn;
     const btn = (on, attr, label) => `<button type="button" class="seg-btn ${on ? 'active' : ''}" ${attr} style="font-size:10px">${esc(label)}</button>`;

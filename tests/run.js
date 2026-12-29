@@ -1066,13 +1066,14 @@ test('Z316 January 2027: every date in its place, closed days said, a date confi
   assert.ok(t.includes('Fed decision Jan 27 · CPI Jan 13 · PCE Jan 28 · jobs report Jan 8 · 3 S&P 500 companies due to report: 2 confirmed, 1 estimated.'), t.slice(0, 500));
   assert.ok(/Fri 1 Market closed New Year's Day/.test(t) && /Mon 18 Market closed Martin Luther King Jr\. Day/.test(t));
   assert.ok(/Wed 13 Consumer prices \(CPI\) 8:30 AM ET · December 2026/.test(t) && /Wed 27 Fed rate decision 2:00 PM ET · meeting of Jan 26-27/.test(t));
-  assert.ok(/Thu 14 1 report Producer prices \(PPI\) 8:30 AM ET · December 2026 JPM Fri 15/.test(t) && /Thu 28 1 report .* ~AAPL Fri 29/.test(t), 'the estimate carries its mark');
+  // z332: each day also carries its phone summary (the count of reports) after the full view
+  assert.ok(/Thu 14 1 report Producer prices \(PPI\) 8:30 AM ET · December 2026 JPM(?: \d+)? Fri 15/.test(t) && /Thu 28 1 report .* ~AAPL(?: \d+)? Fri 29/.test(t), 'the estimate carries its mark');
   assert.ok(!t.includes('ZZZ') && !t.includes('GONE') && !t.includes('OLD'));
   k.S.open = '2027-01-06';
   const d = k.text();
-  assert.ok(d.includes('Wednesday, January 6, 2027') && /after the close STZ STZ INC Technology confirmed by the company call Jan 7, 8:00 AM ET \$2\.75/.test(d), d.slice(-900));
+  assert.ok(d.includes('Wednesday, January 6, 2027') && /after the close STZ STZ INC Technology confirmed by the company call Jan 7, 8:00 AM ET EPS est\. \$2\.75/.test(d), d.slice(-900));
   k.S.open = '2027-01-28';
-  assert.ok(/8:30 AM GDP US Q4 2026, first estimate scheduled by the BEA/.test(k.text()) && /~AAPL AAPL INC Technology estimated \$2\.96/.test(k.text()));
+  assert.ok(/8:30 AM GDP US Q4 2026, first estimate scheduled by the BEA/.test(k.text()) && /~AAPL AAPL INC Technology estimated EPS est\. \$2\.96/.test(k.text()));
   k.S.show = 'fed'; k.S.open = null;
   assert.ok(!/~AAPL Fri|Consumer prices/.test(k.text()) && k.text().includes('Fed rate decision'));
   k.S.show = 'all'; k.S.ix = 'DIA';
@@ -3990,8 +3991,9 @@ test('Z326 the review fixes (Opus): tape labels, thesis level words, list target
   u._sourcesToUsd(jp, null);
   assert.ok(Math.abs(jp._sources.eps[0] - 2.2) < 1e-9 && jp._sources.eps[1] === 2.2 && jp.eps === 2.2);
   // the stamps
-  assert.ok(/var APP_JS_BUILD = '20260615z326'/.test(app) && src('index.html').includes('app.js?v=20260615z326') && src('index.html').includes("var want = '20260615z326'"));
-  assert.ok(src('index.html').includes('analystcalls.js?v=20260615z326'));
+  const bn = +((/var APP_JS_BUILD = '20260615z(\d+)'/.exec(app) || [])[1] || 0);      // z326 or a later build (z329-z332 stacked on it)
+  assert.ok(bn >= 326 && src('index.html').includes(`app.js?v=20260615z${bn}`) && src('index.html').includes(`var want = '20260615z${bn}'`));
+  assert.ok(/analystcalls\.js\?v=20260615z(32[6-9]|3[3-9]\d)/.test(src('index.html')));
 });
 
 // ------------------------------------------------------------------------------------------------ z329 ---
@@ -4101,6 +4103,15 @@ test('Z331 the small fixes: the sector row lists its stocks, a tracking ETF is a
   assert.ok(q.includes('async function loadTrades()') && q.includes('trade->>symbol=eq.') && q.includes("id=\"quant-tk\"") && !q.includes('limit=500'));
   // 5. the headcount lists say their period
   assert.ok(src('headcount.js').includes('LAST 12 MONTHS') && src('headcount.js').includes('r.from && r.asOf'));
+});
+
+// ------------------------------------------------------------------------------------------------ z332 ---
+test('Z332 the calendar: a phone grid, the Fed decision\'s result, report numbers with growth, every company', () => {
+  const c = src('calendar.js');
+  assert.ok(c.includes("['ALL', 'Every company']") && c.includes('function fedResult(o)') && c.includes('function numbers(r)'));
+  assert.ok(c.includes('.cal-mini{display:block') && c.includes('.cal-full{display:none}') && c.includes('.cal-rep{display:none}'));
+  assert.ok(/calendar\.js\?v=20260615z33\d/.test(src('index.html')) && /quantdesk\.js\?v=20260615z33\d/.test(src('index.html')) && /headcount\.js\?v=20260615z33\d/.test(src('index.html')));
+  assert.ok(/const VALUATIO_BUILD = '20260615z33\d'/.test(src('app.js')));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
