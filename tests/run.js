@@ -4154,6 +4154,80 @@ test('Z332 the calendar: a phone grid, the Fed decision\'s result, report number
   assert.ok(/const VALUATIO_BUILD = '20260615z33\d'/.test(src('app.js')));
 });
 
+// ------------------------------------------------------------------------------------------------ z334 ---
+test('Z334 Bets (SR-180): before the closes arrive, the tape stand-in starts from the opening capital with the deposit on its day', () => {
+  const bot = { bankroll: 107104.51, transactions: [{ type: 'adjustment', amount: 3429.07, ts: '2026-06-22T15:00:00Z' }],
+    bets: [{ id: 'a', ticker: 'AAA', status: 'closed', entryDate: '2026-06-14', exitDate: '2026-07-01', pnl: 10 }] };
+  const f = load(['_botDailySeries'], { globals: {
+    botMarkToMarket: () => bot, loadBotPriceHistories() {}, _botCloseCache: {}, BOT_STARTING_BANKROLL: 100000,
+    _botEquityTape: [{ t: '2026-08-03T20:00:00Z', value: 107137.76 }, { t: '2026-12-28T20:00:00Z', value: 106900 }],
+    _botIsTradingDay: d => ![0, 6].includes(new Date(d + 'T12:00:00Z').getUTCDay()), botTickerLedger: () => ({ totalUnrealized: 0 }), _botPriceOf: () => null,
+    lastTradingDate: () => '2026-12-29', _betExitRealized: b => b.pnl, _betTrimEvents: () => [], _betDividendsTo: () => 0, window: {},
+  } });
+  const s = f._botDailySeries();
+  assert.deepStrictEqual([s[0].date, s[0].value, s[0].basis], ['2026-06-12', 100000, true]);     // the session before the first trade
+  assert.strictEqual(s[1].date, '2026-08-03'); assert.strictEqual(s[1].flow, 3429.07);          // the June deposit rides on the tape's first day
+  const capital = s[0].value + s.reduce((x, p) => x + (p.flow || 0), 0);
+  assert.strictEqual(+capital.toFixed(2), 103429.07);                                              // the card's capital, not $107,137.76
+});
+
+// ------------------------------------------------------------------------------------------------ z335 ---
+test('Z335 the admin feedback loop: where he is, the spot he points at, sent with his session, kept on the device when it fails', async () => {
+  const store = {}, posts = [];
+  const ls = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+  const el = (tag, props) => Object.assign({ tagName: tag, textContent: '', dataset: {}, classList: { contains: () => false }, querySelector: () => null, querySelectorAll: () => [], closest: () => null }, props || {});
+  const tabBtn = el('BUTTON', { dataset: { tab: 'bets' }, textContent: '↗ Bets' });
+  const viewBtn = el('BUTTON', { textContent: '◆ Portfolio' });
+  // the chart's own range / interval buttons are not a view of the page
+  const panel = el('DIV', { querySelectorAll: () => [el('BUTTON', { textContent: 'ALL' }), el('BUTTON', { textContent: 'D' }), el('BUTTON', { textContent: '1Y' }), viewBtn] });
+  const doc = { readyState: 'complete', body: { appendChild() {}, style: {} }, getElementById: () => null, createElement: () => el('DIV', { style: {}, setAttribute() {} }),
+    querySelector: q => (q === '.tab-btn.active[data-tab]' ? tabBtn : q === '.tab-panel.active' ? panel : null), querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} };
+  let ok = true;
+  const sb = { window: {}, document: doc, localStorage: ls, console, JSON, Date, Math, String, Array, Object, Error, setTimeout, setInterval: () => 0, encodeURIComponent,
+    getAnalyticsSupabaseUrl: () => 'https://x.supabase.co', portAuthSignedIn: () => true, portAuthEnsureFresh: async () => true,
+    _analyticsWriteHeaders: h => Object.assign({ apikey: 'anon', Authorization: 'Bearer SESSION' }, h || {}),
+    fetch: async (u, o) => { posts.push({ u, o }); return ok ? { ok: true, status: 201, text: async () => '[{"id":7}]' } : { ok: false, status: 403, text: async () => 'new row violates row-level security policy' }; } };
+  sb.window.NavGroups = { groupOf: t => (t === 'bets' ? { label: 'Bets', tabs: [['bets', 'Bets']] } : null) };
+  const vm = require('vm'); vm.createContext(sb); vm.runInContext(src('feedback.js'), sb);
+  const F = sb.window.AdminFeedback;
+  const w = F.where();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(w)), { tab: 'bets', crumbs: ['Bets', 'Portfolio'], ticker: null });
+  assert.strictEqual(F.pageLine(w, 'Bot equity'), 'Bets › Portfolio › Bot equity');
+  // the spot: the closest heading above the tap, inside the smallest box that has one (cased as read, the count cut)
+  const panelEl = el('DIV', {});
+  const head = el('H4', { textContent: '  OPEN POSITIONS · 40 names ', compareDocumentPosition: () => 4, contains: () => false });
+  const cardEl = el('DIV', { parentElement: panelEl, querySelectorAll: q => (q.includes('h4') ? [head] : []) });
+  const chart = el('DIV', { parentElement: cardEl });
+  assert.strictEqual(F.spotOf(el('svg', { parentElement: chart, closest: q => (q === '.tab-panel' ? panelEl : null) })), 'Open Positions');
+  // in a table: the column too
+  const ths = [el('TH', { textContent: 'Ticker' }), el('TH', { textContent: 'P/L' })];
+  const tableEl = el('TABLE', { parentElement: cardEl, querySelectorAll: q => (q === 'thead th' ? ths : []) });
+  const tr = el('TR', { parentElement: tableEl }), td0 = el('TD', { parentElement: tr }), td1 = el('TD', { parentElement: tr, textContent: '+$12.40' });
+  tr.children = [td0, td1];
+  td1.closest = q => (q === 'td, th' ? td1 : q === 'table' ? tableEl : q === '.tab-panel' ? panelEl : null);
+  assert.strictEqual(F.spotOf(td1), 'Open Positions › P/L column');
+  // the tab bar; a line with no heading above it
+  assert.strictEqual(F.spotOf(el('SPAN', { closest: q => (q === '.tab-nav' ? {} : null) })), 'the tab bar');
+  const line = el('SPAN', { parentElement: panelEl, textContent: "TRAPP2-1 can't be read right now - the macro book is offline", closest: q => (q === '.tab-panel' ? panelEl : null) });
+  assert.strictEqual(F.spotOf(line), "“TRAPP2-1 can't be read right now - the macro book…”");
+  // sent with his session, to the owner-only table
+  const got = await F.send({ page: 'Bets › Portfolio', note: 'chart and card differ', category: 'bug', priority: 'now' });
+  assert.strictEqual(got.id, 7);
+  assert.ok(posts[0].u === 'https://x.supabase.co/rest/v1/admin_feedback' && posts[0].o.method === 'POST' && posts[0].o.headers.Authorization === 'Bearer SESSION' && posts[0].o.headers.Prefer === 'return=representation');
+  // refused: a clear reason; flush keeps what it couldn't send
+  ok = false;
+  await assert.rejects(F.send({ note: 'x' }), /sign in as the owner/);
+  store['valuatio.feedback.queue.v1'] = JSON.stringify([{ note: 'a' }, { note: 'b' }]);
+  let r = await F.flush();
+  assert.deepStrictEqual([r.sent, F.queue().length], [0, 2]);
+  ok = true;
+  r = await F.flush();
+  assert.deepStrictEqual([r.sent, F.queue().length], [2, 0]);
+  // the page loads it after app.js and the nav groups
+  const html = src('index.html');
+  assert.ok(html.indexOf('feedback.js?v=') > html.indexOf('navgroups.js?v=') && html.indexOf('navgroups.js?v=') > html.indexOf('app.js?v='));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;

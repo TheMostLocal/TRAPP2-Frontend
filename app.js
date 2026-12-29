@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z332';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z335';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -43692,6 +43692,33 @@ function _botDailySeries() {
       if (d && _botIsTradingDay(d) && isFinite(pt.value)) byD.set(d, +pt.value);
     }
     series = [...byD.entries()].sort((a, z) => (a[0] < z[0] ? -1 : 1)).map(([date, value]) => ({ date, value, flow: 0 }));
+    // z334 (Opus; SR-180): the runner's tape starts Aug 3 with the book already up and the June deposit before it, so for
+    // the 20 s before the closes arrive the chart read 'since Aug 3 · put in $107,137.76 · −0.21 %' beside a Portfolio
+    // Value card on +3.39 %. The stand-in now starts where the journal does: the opening balance the session before the
+    // first trade, each deposit / withdrawal / adjustment on the first tape day on or after it - so the header's capital
+    // put in and its % are the card's from the first draw (the line between is straight until the closes come).
+    try {
+      let first = null;
+      for (const b of (bot.bets || [])) if (b.entryDate && (!first || b.entryDate < first)) first = b.entryDate;
+      if (series.length && first && first < series[0].date) {
+        let basisDay = null;
+        for (let t = Date.parse(first + 'T12:00:00Z') - 864e5, k = 0; k < 10; k++, t -= 864e5) {
+          const s2 = new Date(t).toISOString().slice(0, 10);
+          if (_botIsTradingDay(s2)) { basisDay = s2; break; }
+        }
+        if (basisDay) {
+          const fl = (bot.transactions || []).filter(t => t.type === 'deposit' || t.type === 'withdrawal' || t.type === 'adjustment')
+            .map(t => ({ d: String(t.ts || t.date || '').slice(0, 10), a: +t.amount || 0 })).filter(f => f.d && f.a);
+          for (const f of fl) {
+            if (f.d <= basisDay) continue;
+            const p = series.find(x => x.date >= f.d);
+            if (p) p.flow = +((p.flow || 0) + f.a).toFixed(2);
+          }
+          const atBasis = fl.filter(f => f.d <= basisDay).reduce((x, f) => x + f.a, 0);
+          series.unshift({ date: basisDay, value: +(BOT_STARTING_BANKROLL + atBasis).toFixed(2), flow: 0, basis: true });
+        }
+      }
+    } catch (e) {}
   }
   // LIVE ENDPOINT. Use the SAME per-ticker average-cost ledger the headline
   // uses, not a raw sum of b.pnl: raw pnl is un-normalized for FX and skips the
@@ -44937,8 +44964,8 @@ function renderBetsTab() {
   const view = _betsView === 'ledger' ? 'ledger' : 'portfolio';   // z171: the quant book has its own tab (Quant), never Bets
   const toggle = `
     <div style="display:flex;gap:0;margin:0 0 18px;border:1px solid var(--rule);border-radius:8px;overflow:hidden;width:fit-content">
-      <button class="bets-view-btn" data-view="portfolio" style="font-family:var(--mono);font-size:11px;padding:8px 18px;border:none;cursor:pointer;background:${view==='portfolio'?'var(--amber)':'transparent'};color:${view==='portfolio'?'#000':'var(--ink-dim)'};font-weight:${view==='portfolio'?'700':'400'}">◆ Portfolio</button>
-      <button class="bets-view-btn" data-view="ledger" style="font-family:var(--mono);font-size:11px;padding:8px 18px;border:none;cursor:pointer;background:${view==='ledger'?'var(--amber)':'transparent'};color:${view==='ledger'?'#000':'var(--ink-dim)'};font-weight:${view==='ledger'?'700':'400'}">▤ Ledger (${perf.bets.length})</button>
+      <button class="bets-view-btn" data-view="portfolio" aria-pressed="${view==='portfolio'}" style="font-family:var(--mono);font-size:11px;padding:8px 18px;border:none;cursor:pointer;background:${view==='portfolio'?'var(--amber)':'transparent'};color:${view==='portfolio'?'#000':'var(--ink-dim)'};font-weight:${view==='portfolio'?'700':'400'}">◆ Portfolio</button>
+      <button class="bets-view-btn" data-view="ledger" aria-pressed="${view==='ledger'}" style="font-family:var(--mono);font-size:11px;padding:8px 18px;border:none;cursor:pointer;background:${view==='ledger'?'var(--amber)':'transparent'};color:${view==='ledger'?'#000':'var(--ink-dim)'};font-weight:${view==='ledger'?'700':'400'}">▤ Ledger (${perf.bets.length})</button>
     </div>`;
 
   // ---- Action toolbar (sits BELOW the live summary cards, grouped by purpose)
