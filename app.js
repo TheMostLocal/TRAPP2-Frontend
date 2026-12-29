@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z324';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z325';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z324';   // pages/*.js: z324 probability.js (the Fed's own forecast behind the Fed signal); z307 probability.js (range calls in the paste preview and the calls list); z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z325';   // pages/*.js: z325 company.js (no products picked from a fund's description); z324 probability.js (the Fed's own forecast behind the Fed signal); z307 probability.js (range calls in the paste preview and the calls list); z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -1321,7 +1321,7 @@ function _valuationToUsd(stock) {
   if (row) { try { ensureRowNormalized(row); } catch (e) {} }
   const px = +stock.price;
   if (row && row._usdNormalized && +row.price > 0 && px > 0 && Math.abs(px / +row.price - 1) < 0.25) {   // already dollars
-    stock._usdNormalized = true; stock._localCurrency = row._localCurrency || ccy; stock._fxRate = row._fxRate; return stock;
+    stock._usdNormalized = true; stock._localCurrency = row._localCurrency || ccy; stock._fxRate = row._fxRate; _sourcesToUsd(stock, row); return stock;
   }
   const before = {};
   for (const f of ['priorClose', 'high52', 'low52', 'fmpHigh52', 'fmpLow52', 'operatingCashFlow', 'capex']) before[f] = stock[f];
@@ -1338,9 +1338,35 @@ function _valuationToUsd(stock) {
   if (fr != null && fr > 0 && fr !== 1) for (const f of ['operatingCashFlow', 'capex']) {
     if (typeof before[f] === 'number' && isFinite(before[f])) { stock._localFinancials[f] = before[f]; stock[f] = before[f] * fr; }
   }
+  _sourcesToUsd(stock, row);
   return stock;
 }
 if (typeof window !== 'undefined') window._valuationToUsd = _valuationToUsd;
+// z325 (SR-158, Claude Duet; the 12-26 16:25 ET audit): the header's EPS and market cap are the consensus of the raw
+// per-source values in stock._sources, which stayed as fetched - in yen for 7203.T - while stock.eps was converted, so
+// the header read 'EPS (TTM) $347.27' (yen with a $; about $2.15). A source value in the local unit (within 2x of the
+// local figure) is converted at the same rate as the converted field; one already in dollars is left alone. The local
+// and dollar figures come from the stock itself, else from its book row (the 'already in dollars' path above).
+function _sourcesToUsd(stock, row) {
+  const src = stock && stock._sources;
+  if (!src || stock._sourcesUsd) return stock;
+  const pairs = {
+    eps: [[stock._localFinancials && stock._localFinancials.eps, stock.eps], [row && row._localFinancials && row._localFinancials.eps, row && row.eps]],
+    marketCap: [[stock._localMarketCap, stock.marketCap], [row && row._localMarketCap, row && row.marketCap]],
+  };
+  for (const key of Object.keys(pairs)) {
+    if (!Array.isArray(src[key])) continue;
+    const pr = pairs[key].find(([l, u]) => typeof l === 'number' && isFinite(l) && l !== 0 && typeof u === 'number' && isFinite(u) && u !== 0 && u / l > 0 && u / l !== 1);
+    if (!pr) continue;
+    const local = pr[0], k = pr[1] / local;
+    const inLocal = v => { const n = +v; return v != null && v !== '' && isFinite(n) && n !== 0 && n / local > 0.5 && n / local < 2; };
+    src[key] = src[key].map(v => (inLocal(v) ? +v * k : v));
+    if (key === 'eps' && inLocal(stock.eps)) stock.eps = +stock.eps * k;   // the 'already in dollars' path left it local
+  }
+  stock._sourcesUsd = true;
+  return stock;
+}
+if (typeof window !== 'undefined') window._sourcesToUsd = _sourcesToUsd;
 
 // USD market cap for a row, normalizing on demand. Returns
 // { value, converted, currency, discrepancy } — discrepancy=true means we
@@ -6712,6 +6738,14 @@ function priceAsOf(s, now = Date.now()) {
 }
 
 function renderSummary(s) {
+  // z325 (SR-159, Claude Duet): the Company panel drew only when it was opened, so with XLE's Products open, loading
+  // 7203.T left 'State Street Energy Select Sector SPDR ETF Catalog' and xle.com on screen. A new ticker redraws it.
+  try {
+    if (state.valSubtab === 'company' && state.company && state.company.ticker && s && s.ticker
+        && String(state.company.ticker).toUpperCase() !== String(s.ticker).toUpperCase() && typeof onCompanyTabActive === 'function') {
+      setTimeout(() => { try { onCompanyTabActive(); } catch (e) {} }, 0);
+    }
+  } catch (e) {}
   document.getElementById('s-name').textContent = s.name;
   document.getElementById('s-tic').textContent = s.ticker;
   const priceEl = document.getElementById('s-price');
@@ -14631,7 +14665,11 @@ function _priceChartFormat(tk, inv, axis = false) {   // axis: whole units above
   const row = (typeof getStockbookRow === 'function') ? getStockbookRow(tk) : null;
   if (kind === 'fx') return v => (inv ? (+v).toPrecision(5) : fmtFxRate(v));
   if (kind === 'index') return v => (+v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const raw = String((row && row.currency) || 'USD');          // the history's unit: the TRADING currency (GBp stays pence)
+  // z325 (SR-86, Claude Duet): the history's unit is the TRADING currency (GBp stays pence). A book row normalized to
+  // dollars, or one with no currency column, said nothing here, so 2222.SR's riyal closes read '$26.28' beside a $7.01
+  // quote and 7203.T's yen '$3,563.00': the listing's own currency comes from its exchange suffix when the row has none.
+  const rc = row && row.currency && String(row.currency).toUpperCase() !== 'USD' ? row.currency : null;
+  const raw = String(rc || (typeof _tickerLocalCurrency === 'function' && _tickerLocalCurrency(tk)) || (row && row._localCurrency) || 'USD');
   if (raw === 'GBp' || raw === 'GBX') return v => (+v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + 'p';
   const ccy = raw.toUpperCase();
   const sym = ccy === 'USD' ? '$' : (typeof ccySymbol === 'function' ? ccySymbol(ccy) : ccy + ' ');
@@ -19773,6 +19811,17 @@ document.querySelectorAll('#fin-view-control .seg-btn').forEach(btn => {
   });
 });
 
+// z325 (SR-160, Claude Duet; the 12-26 16:25 ET audit): with no statements in the repos for a ticker (7203.T), a visitor
+// read 'FMP daily quota (250) exhausted … Open browser DevTools (F12)' or the steps to paste an FMP key - setup notes and
+// a dead end. The owner's device (z309's isOwnerDevice) keeps them; a visitor gets one plain line.
+function _finOwnerView() { try { return typeof isOwnerDevice === 'function' && isOwnerDevice(); } catch (e) { return false; } }
+function _finVisitorEmptyHtml(ticker, quarterly) {
+  const t = escapeHtml(String(ticker || ''));
+  return `<div class="empty" style="padding:40px;text-align:center;line-height:1.7;font-family:var(--mono);font-size:12px;color:var(--ink-dim)">
+    No ${quarterly ? 'quarterly' : 'annual'} statements for ${t} in Valuatio's files yet.${quarterly ? ' Annual may have them.' : ''}<br>
+    <span style="color:var(--ink-faint);font-size:11px">The figures at the top of the page come from the stock books and still apply.</span></div>`;
+}
+if (typeof window !== 'undefined') { window._finOwnerView = _finOwnerView; window._finVisitorEmptyHtml = _finVisitorEmptyHtml; }
 async function loadFinancials(ticker, forceRefresh = false) {
   const el = document.getElementById('financials-content');
   if (!el) return;
@@ -19813,6 +19862,7 @@ async function loadFinancials(ticker, forceRefresh = false) {
     }
   } catch {}
 
+  if (!getFmpKey() && !_finOwnerView()) { el.innerHTML = _finVisitorEmptyHtml(ticker, wantQuarterly); return; }   // z325 (SR-160)
   if (!getFmpKey()) {
     el.innerHTML = `
       <div class="empty" style="padding:40px;text-align:center;line-height:1.7">
@@ -19840,6 +19890,7 @@ async function loadFinancials(ticker, forceRefresh = false) {
 
     if (!income?.length && !balance?.length && !cashflow?.length) {
       const isQuarterly = period === 'quarter';
+      if (!_finOwnerView()) { el.innerHTML = _finVisitorEmptyHtml(ticker, isQuarterly); return; }   // z325 (SR-160)
       el.innerHTML = `
         <div class="empty" style="padding:40px;text-align:center;line-height:1.7;font-family:var(--mono);font-size:12px">
           <div style="color:var(--red);font-size:14px;margin-bottom:12px">No ${period} data returned for ${ticker}</div>
@@ -20944,16 +20995,22 @@ function _tapeFallbackCloseDate(nowMs) {
     return lastTradingDate(now);
   } catch (e) { return null; }
 }
+// z325 (SR-145): a coin's dated price is 'as of', not a close
+function _tapeCloseTitle(label) { return /^as of /.test(String(label || '')) ? `Last price (${label}), not a live price` : `Last close (${label}), not a live price`; }
 function _tapeQuote(ticker, row, nowMs) {
   let price = _tapePriceOf(ticker, row);   // z309: the book's price, else the backend tape's current one
   let pct = _tapeChangePct(ticker);
   let closeLabel = null;
-  if (!_tapeClosedNow(nowMs)) {
+  // z325 (SR-145, Claude Duet; the 12-26 14:25 ET audit): crypto trades every day, so the stock market's weekend or
+  // holiday is no close for it - z313 labelled BTC-USD 'Dec 24 close' on a Saturday. A coin keeps its current price;
+  // with none, its last one is dated 'as of', never called a close.
+  const crypto = typeof classifyAsset === 'function' && classifyAsset(ticker) === 'crypto';
+  if (crypto || !_tapeClosedNow(nowMs)) {
     // z311: in a session, nothing current at all - show the last close, dated
     if (price == null) {
       try {
         const lc = typeof vTapeLastClose === 'function' ? vTapeLastClose(ticker, nowMs) : null;
-        if (lc) { price = lc.price; closeLabel = lc.label; pct = lc.changePct != null && isFinite(lc.changePct) ? lc.changePct / 100 : null; }
+        if (lc) { price = lc.price; closeLabel = crypto ? 'as of ' + String(lc.label).replace(/ close$/, '') : lc.label; pct = lc.changePct != null && isFinite(lc.changePct) ? lc.changePct / 100 : null; }
       } catch (e) {}
     }
     return { price, pct, closeLabel };
@@ -21250,7 +21307,7 @@ function renderTickerTape() {
     return groupBadge + `
       <span class="ticker-tape-item${tagClass}" data-tape-ticker="${escapeHtml(it.ticker)}" onclick="executeCommand('${escapeHtml(it.ticker)}')">
         <span class="ticker-tape-tic">${escapeHtml(it.ticker)}</span>
-        <span class="ticker-tape-price${it.closeLabel ? ' is-close' : ''}"${it.closeLabel ? ` title="Last close (${escapeHtml(it.closeLabel)}), not a live price"` : ''}>${escapeHtml(priceText)}</span>
+        <span class="ticker-tape-price${it.closeLabel ? ' is-close' : ''}"${it.closeLabel ? ` title="${escapeHtml(_tapeCloseTitle(it.closeLabel))}"` : ''}>${escapeHtml(priceText)}</span>
         <span class="ticker-tape-pct ${pctClass}">${arrow}${pctText}</span>
       </span>
     `;
@@ -21345,7 +21402,7 @@ function _updateTickerTapePricesInPlace(items) {
       if (priceEl) {
         priceEl.textContent = priceText;
         priceEl.classList.toggle('is-close', !!it.closeLabel);   // z311: a live price replaces the dated close in place
-        if (it.closeLabel) priceEl.title = `Last close (${it.closeLabel}), not a live price`; else priceEl.removeAttribute('title');
+        if (it.closeLabel) priceEl.title = _tapeCloseTitle(it.closeLabel); else priceEl.removeAttribute('title');
       }
       if (pctEl) {
         pctEl.textContent = arrow + pctText;
@@ -29138,12 +29195,27 @@ async function fetchLeadership(ticker) {
   return result;
 }
 
+// z325 (SR-161, Claude Duet): is the shown ticker a fund? The book row's fund flags / Function first (z311's test).
+function _companyIsFund(s) {
+  if (!s || !s.ticker) return false;
+  try {
+    const row = (typeof getStockbookRow === 'function') ? getStockbookRow(s.ticker) : null;
+    const cls = (typeof classifyAssetRow === 'function') ? classifyAssetRow(row || s) : 'equity';
+    if (cls === 'etf' || cls === 'mutual') return true;
+    if (typeof _rowLooksLikeFund === 'function') return !!_rowLooksLikeFund(s, s.ticker);
+  } catch (e) {}
+  return false;
+}
+if (typeof window !== 'undefined') window._companyIsFund = _companyIsFund;
+
 // ---- Products tab ----
 async function renderCompanyProducts() {
   const s = state.stock;
   if (!s) return;
   const el = document.getElementById('company-products-body');
   if (!el) return;
+  const forTicker = s.ticker;   // z325 (SR-159): a reply for the last ticker never lands on this one's panel
+  el.innerHTML = `<div class="empty" style="padding:20px;font-family:var(--mono);font-size:11px;color:var(--ink-dim)">Loading ${escapeHtml(forTicker || '')} products…</div>`;
 
   // Four sources, merged:
   //   1) Wikidata P1056 (product or material produced) — most authoritative
@@ -29153,9 +29225,13 @@ async function renderCompanyProducts() {
   //      stream hints) via extractCompanyStructure — surfaces business-model
   //      facts the user wants visible on the Products page.
   const wd = await fetchTrapp2CompanyFacts(s.ticker);
+  if (!state.stock || state.stock.ticker !== forTicker) return;   // z325 (SR-159): the ticker changed while this loaded
   const wikidataProducts = (wd?.products || []).map(p => ({ name: p.name, category: 'Wikidata', source: 'wikidata' }));
   const curated = (CURATED_PRODUCTS[s.ticker] || []).map(p => ({ ...p, source: 'curated' }));
-  const extracted = extractProductsFromDescription(s.description).map(name => ({ name, category: 'Extracted', source: 'description' }));
+  // z325 (SR-161, Claude Duet): a fund has no products of its own - the word picker read 'In', 'It', 'Energy' and 'GICS'
+  // out of XLE's description, and the site was a guess (www.xle.com). A fund gets neither; its holdings aren't shown yet.
+  const isFund = _companyIsFund(s);
+  const extracted = isFund ? [] : extractProductsFromDescription(s.description).map(name => ({ name, category: 'Extracted', source: 'description' }));
 
   // NEW: structured description parser — pulls segments, services, regions,
   // customer types, and revenue-stream hints out of the description text.
@@ -29180,7 +29256,7 @@ async function renderCompanyProducts() {
     byCategory[cat].push(p);
   });
 
-  const website = s.website || (wd?.website) || `https://www.${s.ticker.toLowerCase()}.com`;
+  const website = s.website || (wd?.website) || (isFund ? null : `https://www.${s.ticker.toLowerCase()}.com`);   // z325: no guessed site for a fund
 
   // Source attribution
   const srcText = [];
@@ -29280,11 +29356,12 @@ async function renderCompanyProducts() {
 
     ${structureSections.join('')}
 
+    ${isFund ? `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-dim);line-height:1.6">${escapeHtml(s.ticker)} is a fund: it holds other companies' shares and has no products of its own. Its holdings aren't shown on this page yet.</div></div>` : ''}
     <div class="company-card">
-      <h4>Browse Live · ${escapeHtml(s.name || s.ticker)} Catalog</h4>
+      <h4>Browse Live · ${escapeHtml(s.name || s.ticker)}${isFund ? '' : ' Catalog'}</h4>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <a class="company-tag amber" href="${website}" target="_blank" rel="noopener" style="text-decoration:none">Company Website →</a>
-        <a class="company-tag amber" href="${website}/products" target="_blank" rel="noopener" style="text-decoration:none">${website}/products</a>
+        ${website ? `<a class="company-tag amber" href="${website}" target="_blank" rel="noopener" style="text-decoration:none">${isFund ? 'Fund website →' : 'Company Website →'}</a>` : ''}
+        ${website && !isFund ? `<a class="company-tag amber" href="${website}/products" target="_blank" rel="noopener" style="text-decoration:none">${website}/products</a>` : ''}
         <a class="company-tag amber" href="https://www.google.com/search?q=${encodeURIComponent((s.name || s.ticker) + ' products')}" target="_blank" rel="noopener" style="text-decoration:none">Google products search →</a>
         ${wd?.qid ? `<a class="company-tag amber" href="https://www.wikidata.org/wiki/${wd.qid}" target="_blank" rel="noopener" style="text-decoration:none">Wikidata entity →</a>` : ''}
       </div>
@@ -33858,8 +33935,8 @@ function renderPublicDebt(debtData) {
   if (!debtData || debtData.length === 0) {
     wrap.innerHTML = `
       <div class="empty" style="padding:30px;text-align:center;color:var(--ink-dim);font-family:var(--mono);font-size:11px;line-height:1.7">
-        Public debt data unreachable. Treasury Fiscal Data and FRED both blocked.<br>
-        <span style="color:var(--ink-faint)">Open DevTools (F12) → Console for details</span>
+        Public debt data unreachable. Treasury Fiscal Data and FRED both blocked.${_finOwnerView() ? `<br>
+        <span style="color:var(--ink-faint)">Open DevTools (F12) → Console for details</span>` : ''}
       </div>
     `;
     return;

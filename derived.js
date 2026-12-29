@@ -35,6 +35,7 @@
   const RAW = () => (typeof GH_RAW !== 'undefined' && GH_RAW ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const S = { doc: null, loading: null, filled: { r52: 0, x52: 0, beta: 0, adv: 0 } };
   const num = v => { if (v == null || v === '') return null; const x = typeof v === 'string' ? parseFloat(v.replace(/[$,%]/g, '')) : +v; return isFinite(x) ? x : null; };
+  const BETA_R2_FLOOR = 0.05;   // z325 (SR-94): below this R² the 1-year daily slope isn't shown as a beta
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const T = t => String(t || '').toUpperCase().trim();
   const entry = t => (S.doc && S.doc.tickers && S.doc.tickers[T(t)]) || null;
@@ -166,7 +167,10 @@
     if (!e) return null;
     const u = unit(s.ticker);
     const px = num(s.price) || e.px;
-    const live = num(s.price) != null;
+    // z325 (SR-162, Claude Duet): 'live price' only for a live quote - XLE's books' saved price (z308's 'last saved
+    // price (books, not live)') was tagged 'live price' here because any price at all counted
+    const live = num(s.price) != null && !s.priceSaved && !/saved|prev close|last close/i.test(String(s.priceSource || ''));
+    const pxTag = live ? 'live price' : (num(s.price) != null && s.priceSaved ? 'saved price' : 'last close');
     const row = (typeof getStockbookRow === 'function' && getStockbookRow(s.ticker)) || {};
     const rel = (a, b) => (a > 0 && b > 0 ? 100 * (a / b - 1) : null);
     const cells = [];
@@ -177,7 +181,7 @@
         'The lowest and highest CLOSE of the sessions dated after the same day a year earlier (Yahoo\'s 52-week range is intraday, so a closing range sits inside it).'));
     }
     const fh = rel(px, e.h52[0]), fl = rel(px, e.l52[0]);
-    cells.push(cell('From 52W high', signed(fh), fh > 0 ? 'above every close of the year' : `${live ? 'live price' : 'last close'}`, tone(fh)));
+    cells.push(cell('From 52W high', signed(fh), fh > 0 ? 'above every close of the year' : pxTag, tone(fh)));
     cells.push(cell('From 52W low', signed(fl), u === 'fx' ? `low ${dayShort(e.l52[1])}` : '', tone(fl)));
     if (u !== 'fx' && e.m50) cells.push(cell('50-day average', money(s, e.m50), `price ${signed(rel(px, e.m50))}`, null));
     if (u !== 'fx' && e.m200) cells.push(cell('200-day average', money(s, e.m200), `price ${signed(rel(px, e.m200))}`, null));
@@ -199,8 +203,14 @@
       cells.push(cell('Beta · 5Y monthly', e.b5[0].toFixed(2), `R² ${e.b5[2].toFixed(2)} · ${e.b5[1]} mo${ysub}`, null,
         `OLS slope of ${e.b5[1]} completed monthly price returns on the S&P 500's (Yahoo's "Beta (5Y Monthly)" method; the current month is left out). R² = the share of the moves the market explains.`));
     }
-    if (e.b1) cells.push(cell('Beta · 1Y daily', e.b1[0].toFixed(2), `R² ${e.b1[2].toFixed(2)} · ${e.b1[1]} sessions`, null,
-      'OLS slope of the last 252 daily returns on the S&P 500\'s, on the sessions both traded. Faster to react, noisier; a foreign listing\'s daily beta reads low (the markets close at different hours).'));
+    // z325 (SR-94, Claude Duet; traced 12-26, §1r entry 101): COST −0.10 and XLE −0.15 with R² 0.01 are real (no date
+    // shift: R² ≤ 0.01 at every lag −3..+3), but a slope the market explains 1 % of says nothing - shown as no reading.
+    if (e.b1) {
+      const weak = e.b1[2] != null && e.b1[2] < BETA_R2_FLOOR;
+      cells.push(cell('Beta · 1Y daily', weak ? '—' : e.b1[0].toFixed(2), weak ? `no reliable reading · R² ${e.b1[2].toFixed(2)} (slope ${e.b1[0].toFixed(2)})` : `R² ${e.b1[2].toFixed(2)} · ${e.b1[1]} sessions`, null,
+        'OLS slope of the last 252 daily returns on the S&P 500\'s, on the sessions both traded. Faster to react, noisier; a foreign listing\'s daily beta reads low (the markets close at different hours).' +
+        (weak ? ` Under R² ${BETA_R2_FLOOR} the market explains almost none of the daily moves, so the slope is not shown as a beta.` : '')));
+    }
     if (e.dd) cells.push(cell('Largest fall · 52W', e.dd[0] ? signed(e.dd[0]) : '0.0%', e.dd[1] ? `${dayShort(e.dd[1])} → ${dayShort(e.dd[2])}` : 'no fall from a high', e.dd[0] ? 'var(--neg)' : null,
       'The deepest close-to-close fall from a running high inside the 52 weeks.'));
     // liquidity
@@ -209,7 +219,7 @@
       cells.push(cell('Average volume', `${big(e.a20)} · ${big(e.a63)}`, `20d · 3m${ya ? ` · Yahoo ${big(ya)}${e.a63 && Math.abs(e.a63 / ya - 1) > 0.25 ? ' ≠' : ''}` : ''}`, null,
         'Shares a day: the mean over the last 20 and 63 sessions (Yahoo\'s "Avg. Volume" is the 3-month one).'));
     }
-    if (e.dv20) cells.push(cell('Dollar volume · 20d', u === 'money' && String(s.currency || 'USD').toUpperCase() === 'USD' ? (typeof fmt$ === 'function' ? fmt$(e.dv20) : big(e.dv20)) : big(e.dv20), 'traded a day (close × volume)', null));
+    if (e.dv20) cells.push(cell('Dollar volume · 20d', u === 'money' && String(s.currency || 'USD').toUpperCase() === 'USD' ? (typeof fmt$ === 'function' ? fmt$(e.dv20) : big(e.dv20)) : big(e.dv20), (String(s.ticker || '').toUpperCase().endsWith('-USD') ? 'traded a day (volume, already in dollars)' : 'traded a day (close × volume)'), null));
     if (e.rv != null) cells.push(cell('Last volume', `${e.rv.toFixed(2)}×`, `vs the 63 before (${dayShort(e.d)})`, e.rv >= 2 ? 'var(--amber)' : null));
     // returns
     const R = e.r || {};

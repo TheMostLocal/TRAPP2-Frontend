@@ -58,7 +58,9 @@
   function sharesOut(s) {
     try {
       const mf = window.MarketCapFormula && window.MarketCapFormula.entry && window.MarketCapFormula.entry(s.ticker);
-      if (mf && num(mf.s) > 0) return { n: num(mf.s), src: mf.p === 'sec' ? 'the SEC\'s cover count' : 'the trusted count (data/sec/shares.json)' };
+      // z325 (SR-162, Claude Duet): the file's count is the SEC's or Yahoo's (mcap.js's badge says which); a non-SEC one was
+      // called 'the trusted count' here while the market cap beside it said 'no SEC cover count' (XLE, QQQ)
+      if (mf && num(mf.s) > 0) return { n: num(mf.s), src: mf.p === 'sec' ? 'the SEC\'s cover count' : 'Yahoo\'s count (no SEC cover count)' };
     } catch (e) { /* not loaded */ }
     const n = num(s.sharesOutstanding);
     return n > 0 ? { n, src: 'the stock\'s own share count' } : null;
