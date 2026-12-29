@@ -4468,6 +4468,41 @@ test('Z340 earnings: every company with earnings on file - the season reports wi
   assert.ok(src('index.html').includes('earnings.js?v=20260615z340'));
 });
 
+// ------------------------------------------------------------------------------------------------ z341 ---
+test('Z341 options: the actual contracts - unusual (volume at or past open interest) and the most traded by style, and a board across the chains', () => {
+  const vm = require('vm');
+  const sb = { console, Math, Number, String, Array, Object, Set, JSON, isFinite, Date, document: undefined, fetch: async () => ({ ok: false }) };
+  sb.window = sb; sb.globalThis = sb;
+  vm.createContext(sb); vm.runInContext(src('optionshub.js'), sb);
+  const H = sb._optionsHub;
+  assert.strictEqual(JSON.stringify([H.styleOf(0), H.styleOf(7), H.styleOf(8), H.styleOf(45), H.styleOf(46), H.styleOf(180), H.styleOf(181)]), '["short","short","swing","swing","position","position","leaps"]');
+  near(H.moneyness(110, 100, 'call'), 0.10, 1e-12, 'a call 10 % above spot is 10 % OTM');
+  near(H.moneyness(90, 100, 'put'), 0.10, 1e-12, 'a put 10 % below spot is 10 % OTM');
+  assert.ok(H.isUnusual({ volume: 300, openInterest: 200 }) && !H.isUnusual({ volume: 90, openInterest: 10 }) && !H.isUnusual({ volume: 300, openInterest: 900 }) && H.isUnusual({ volume: 600, openInterest: 0 }));
+  const chain = { spot: 100, expiries: [
+    { expiry: '2027-01-02', dte: 4, calls: [{ strike: 105, volume: 5000, openInterest: 1200, mid: 1.1, iv: 0.4 }, { strike: 110, volume: 50, openInterest: 900 }], puts: [{ strike: 95, volume: 800, openInterest: 3000 }] },
+    { expiry: '2027-02-19', dte: 52, calls: [{ strike: 120, volume: 700, openInterest: 100 }], puts: [] },
+    { expiry: '2028-01-21', dte: 388, calls: [{ strike: 150, volume: 40, openInterest: 2000 }], puts: [{ strike: 80, volume: 0, openInterest: 50 }] } ] };
+  const list = H.contractsOf(chain);
+  assert.strictEqual(list.length, 6);
+  const pop = H.popularByStyle(list);
+  assert.strictEqual(JSON.stringify(pop.short.map(c => [c.type, c.strike])), '[["call",105],["put",95],["call",110]]');   // by volume
+  assert.strictEqual(JSON.stringify([pop.swing.length, pop.position.map(c => c.strike), pop.leaps.map(c => c.strike)]), '[0,[120],[150]]');   // zero-volume contracts left out
+  assert.strictEqual(JSON.stringify(list.filter(H.isUnusual).map(c => c.strike)), '[105,120]');
+  // the board: every print across the chains, calls or puts, by style
+  const d = { prints: [
+    { ticker: 'AAL', spot: 12, expiry: '2099-01-01', type: 'put', strike: 11.5, volume: 6881, openInterest: 2170, volOi: 3.2, iv: 0.46 },
+    { ticker: 'NVDA', spot: 140, expiry: '2099-01-01', type: 'call', strike: 150, volume: 9000, openInterest: 1000, volOi: 9.0, iv: 0.55 } ] };
+  let html = H.boardHtml(d);
+  assert.ok(html.includes('UNUSUAL ACTIVITY · 2 CONTRACTS ON 2 TICKERS') && html.indexOf('>NVDA<') < html.indexOf('>AAL<'), 'highest vol / OI first');
+  assert.ok(html.includes('+7.1% OTM') && html.includes('LEAPS'));
+  H._S.ux.side = 'put';
+  html = H.boardHtml(d);
+  assert.ok(html.includes('>AAL<') && !html.includes('>NVDA<'));
+  H._S.ux.side = '';
+  assert.ok(src('index.html').includes('optionshub.js?v=20260615z341'));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;

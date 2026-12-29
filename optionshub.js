@@ -19,7 +19,7 @@
   const API = () => (typeof GH_API_REPOS !== 'undefined' ? GH_API_REPOS : 'https://api.github.com/repos/TheMostLocal');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = v => (v == null || v === '' || !isFinite(+v)) ? null : +v;
-  const S = { data: null, at: 0, sort: 'ticker', dir: 'asc', q: '', limit: 300 };   // z196: ~2,300 chains - render 300 at a time
+  const S = { data: null, at: 0, sort: 'ticker', dir: 'asc', q: '', limit: 300, ux: { side: '', style: '', all: false }, chains: {}, open: new Set() };   // z196: ~2,300 chains - render 300 at a time; z341: the unusual board, opened rows
   const COLS = [
     ['ticker', 'Ticker', 'text'], ['spot', 'Spot', 'num'], ['iv', 'ATM IV', 'num'], ['move', 'Exp. move', 'num'],
     ['rank', 'IV rank', 'num'], ['skew', '25Δ skew', 'num'], ['slope', 'Term slope', 'num'], ['pcoi', 'Put/Call OI', 'num'],
@@ -43,9 +43,101 @@
     });
     // z208: no live quotes behind the chain - its volatility figures are not readings
     rows.forEach(r => { if (r.noQ) { r.iv = r.move = r.rank = r.skew = r.slope = null; } });
-    S.data = { rows, asOf: (summ && summ.asOf) || (man && man.asOf) || null, ok: !!(summ || man) };
+    // z341: every unusual print across the chains, with the ticker's spot (the summary's own list per ticker)
+    const prints = [];
+    for (const [t, s] of Object.entries(st)) for (const u of (Array.isArray(s.unusual) ? s.unusual : [])) prints.push(Object.assign({ ticker: String(t).toUpperCase(), spot: num(s.spot) }, u));
+    S.data = { rows, prints, asOf: (summ && summ.asOf) || (man && man.asOf) || null, ok: !!(summ || man) };
     S.at = Date.now();
     return S.data;
+  }
+
+  // ---------------- z341: the actual contracts (Collin 12-29: 'show the actual contracts, highlight the unusual ones,
+  // most popular per style') ----------------
+  const STYLES = [['short', 'Short-dated', 0, 7], ['swing', 'Swing', 8, 45], ['position', 'Position', 46, 180], ['leaps', 'LEAPS', 181, 1e9]];
+  const dteOf = iso => { const d = Date.parse(String(iso || '') + 'T21:00:00Z'); return isFinite(d) ? Math.max(0, Math.round((d - Date.now()) / 864e5)) : null; };
+  const styleOf = dte => (dte == null ? null : (STYLES.find(([, , lo, hi]) => dte >= lo && dte <= hi) || [])[0] || null);
+  const styleName = k => ((STYLES.find(x => x[0] === k) || [])[1] || '—');
+  const moneyness = (strike, spot, type) => { if (!spot || !strike) return null; const m = (strike - spot) / spot; return type === 'put' ? -m : m; };   // + = out of the money
+  // unusual by the chain's own numbers: volume at least open interest, and at least 100 contracts (500 when there is no OI)
+  const isUnusual = c => (c.openInterest > 0 ? c.volume >= c.openInterest && c.volume >= 100 : c.volume >= 500);
+  function contractsOf(chain) {
+    const out = [];
+    for (const e of (chain && chain.expiries) || []) {
+      const dte = e.dte != null ? e.dte : dteOf(e.expiry);
+      for (const [type, list] of [['call', e.calls], ['put', e.puts]]) for (const c of list || []) {
+        const vol = num(c.volume) || 0, oi = num(c.openInterest) || 0;
+        out.push({ expiry: e.expiry, dte, style: styleOf(dte), type, strike: num(c.strike), bid: num(c.bid), ask: num(c.ask), mid: num(c.mid), last: num(c.last),
+                   volume: vol, openInterest: oi, volOi: oi ? vol / oi : null, iv: num(c.iv), delta: num(c.delta) });
+      }
+    }
+    return out;
+  }
+  function popularByStyle(list, n = 3) {
+    const by = {};
+    for (const [k] of STYLES) by[k] = list.filter(c => c.style === k && c.volume > 0).sort((a, b) => b.volume - a.volume || b.openInterest - a.openInterest).slice(0, n);
+    return by;
+  }
+  async function chainOf(t) {
+    const c = S.chains[t];
+    if (c && Date.now() - c.at < 10 * 60000) return c.doc;
+    let doc = null;
+    try { const r = await fetch(`${RAW()}/TRAPP2-OPTIONS/main/data/options/${encodeURIComponent(t)}.json?_v=${Math.floor(Date.now() / 60000)}`, { cache: 'no-store' }); doc = r.ok ? await r.json() : null; } catch (e) { doc = null; }
+    S.chains[t] = { at: Date.now(), doc };
+    return doc;
+  }
+  const $2 = v => (v == null ? '—' : '$' + v.toFixed(2));
+  const kfmt = v => (v == null ? '—' : v >= 1e4 ? (v / 1e3).toFixed(0) + 'k' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : String(Math.round(v)));
+  function contractRow(c, spot) {
+    const m = moneyness(c.strike, spot, c.type), u = isUnusual(c);
+    const col = c.type === 'call' ? 'var(--pos)' : 'var(--neg)';
+    return `<tr${u ? ' style="background:rgba(212,162,76,0.10)"' : ''}>
+      <td style="white-space:nowrap">${esc(c.expiry)} <span style="color:var(--ink-faint)">${c.dte != null ? c.dte + 'd' : ''}</span></td>
+      <td style="color:${col};font-weight:700">${c.type === 'call' ? 'CALL' : 'PUT'}</td>
+      <td>${c.strike != null ? c.strike : '—'}${m != null ? ` <span style="color:var(--ink-faint)" title="${m >= 0 ? 'out of' : 'in'} the money by ${(Math.abs(m) * 100).toFixed(1)} %">${m >= 0 ? '+' : '−'}${(Math.abs(m) * 100).toFixed(1)}% ${m >= 0 ? 'OTM' : 'ITM'}</span>` : ''}</td>
+      <td>${$2(c.bid)} / ${$2(c.ask)}</td><td>${$2(c.mid != null ? c.mid : c.last)}</td>
+      <td style="text-align:right">${kfmt(c.volume)}</td><td style="text-align:right">${kfmt(c.openInterest)}</td>
+      <td style="text-align:right;${u ? 'color:var(--amber);font-weight:700' : ''}" title="volume ÷ open interest">${c.openInterest > 0 && c.openInterest < 10 ? 'new' : c.volOi != null ? c.volOi.toFixed(1) + '×' : '—'}${u ? ' ⚡' : ''}</td>
+      <td style="text-align:right">${c.iv != null ? (c.iv * 100).toFixed(0) + '%' : '—'}</td><td style="text-align:right">${c.delta != null ? c.delta.toFixed(2) : '—'}</td></tr>`;
+  }
+  const CH = `<thead><tr><th>Expiry</th><th>Type</th><th>Strike</th><th>Bid / ask</th><th>Mid</th><th style="text-align:right">Volume</th><th style="text-align:right">Open int.</th><th style="text-align:right">Vol / OI</th><th style="text-align:right">IV</th><th style="text-align:right">Delta</th></tr></thead>`;
+  async function detailHtml(t) {
+    const chain = await chainOf(t);
+    if (!chain) return `<div style="font-size:10px;color:var(--ink-faint)">The chain for ${esc(t)} couldn't be read.</div>`;
+    const spot = num(chain.spot), list = contractsOf(chain), pop = popularByStyle(list), unusual = list.filter(isUnusual).sort((a, b) => b.volume - a.volume).slice(0, 8);
+    const block = (title, rows, note) => `<div style="margin:6px 0 10px"><div style="font-size:9px;letter-spacing:.08em;color:var(--ink-dim);text-transform:uppercase;margin-bottom:3px">${title}</div>${rows.length
+      ? `<div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:640px;font-size:10.5px">${CH}<tbody>${rows.map(c => contractRow(c, spot)).join('')}</tbody></table></div>` : `<div style="font-size:10px;color:var(--ink-faint)">${note}</div>`}</div>`;
+    return `<div style="padding:8px 4px">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:10px;color:var(--ink-dim)"><b style="color:var(--ink)">${esc(t)}</b> spot ${$2(spot)} · ${list.length.toLocaleString()} contracts on ${((chain.expiries || []).length)} expiries · as of ${esc(when(chain.asOf ? Date.parse(chain.asOf) : null))}
+        <a href="#" data-oh-open="${esc(t)}" style="margin-left:auto;color:var(--amber)">Full chain, Greeks, surface →</a></div>
+      ${block('Unusual - volume at or above open interest (⚡)', unusual, 'Nothing unusual on this chain today.')}
+      ${STYLES.map(([k, name, lo, hi]) => block(`Most traded · ${name} (${hi > 1e8 ? `${lo}+` : `${lo}-${hi}`} days)`, pop[k], `No ${name.toLowerCase()} contracts traded today.`)).join('')}
+    </div>`;
+  }
+  function boardHtml(d) {
+    const all = (d.prints || []).map(u => { const dte = dteOf(u.expiry); return Object.assign({}, u, { dte, style: styleOf(dte) }); });
+    const f = all.filter(u => (!S.ux.side || u.type === S.ux.side) && (!S.ux.style || u.style === S.ux.style))
+      .sort((a, b) => (num(b.volume) || 0) - (num(a.volume) || 0) || (num(b.volOi) || 0) - (num(a.volOi) || 0));   // biggest first: the ratio is the flag, the volume the size
+    const shown = S.ux.all ? f : f.slice(0, 25);
+    const cnt = k => all.filter(u => u.style === k).length;
+    const btn = (key, val, label) => `<button class="seg-btn${S.ux[key] === val ? ' active' : ''}" data-oh-ux="${key}:${val}" style="font-size:9.5px">${label}</button>`;
+    return `<div class="company-card" style="margin:0 0 12px;font-family:var(--mono)">
+      <div style="display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center">
+        <span style="font-size:10px;letter-spacing:.12em;color:var(--ink-dim)">UNUSUAL ACTIVITY · ${all.length.toLocaleString()} CONTRACTS ON ${new Set(all.map(u => u.ticker)).size.toLocaleString()} TICKERS</span>
+        <span class="seg-control">${btn('side', '', 'All')}${btn('side', 'call', 'Calls')}${btn('side', 'put', 'Puts')}</span>
+        <span class="seg-control">${btn('style', '', 'Any style')}${STYLES.map(([k, n]) => btn('style', k, `${n} ${cnt(k)}`)).join('')}</span>
+      </div>
+      <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin-top:6px"><table class="sb-table" style="width:100%;min-width:640px;font-size:10.5px"><thead><tr><th>Ticker</th><th>Type</th><th>Strike</th><th>Expiry</th><th>Style</th><th style="text-align:right">Volume</th><th style="text-align:right">Open int.</th><th style="text-align:right">Vol / OI</th><th style="text-align:right">IV</th></tr></thead><tbody>
+        ${shown.map(u => { const m = moneyness(num(u.strike), u.spot, u.type), col = u.type === 'call' ? 'var(--pos)' : 'var(--neg)', vo = num(u.volOi);
+          return `<tr><td><a href="#" data-oh-x="${esc(u.ticker)}" style="color:var(--amber);font-weight:700;text-decoration:none">${esc(u.ticker)}</a></td><td style="color:${col};font-weight:700">${u.type === 'call' ? 'CALL' : 'PUT'}</td>
+            <td>${esc(u.strike)}${m != null ? ` <span style="color:var(--ink-faint)">${m >= 0 ? '+' : '−'}${(Math.abs(m) * 100).toFixed(1)}% ${m >= 0 ? 'OTM' : 'ITM'}</span>` : ''}</td>
+            <td style="white-space:nowrap">${esc(u.expiry)} <span style="color:var(--ink-faint)">${u.dte != null ? u.dte + 'd' : ''}</span></td><td>${esc(styleName(u.style))}</td>
+            <td style="text-align:right">${kfmt(num(u.volume))}</td><td style="text-align:right">${kfmt(num(u.openInterest))}</td>
+            <td style="text-align:right;${vo >= 5 ? 'color:var(--amber);font-weight:700' : ''}" title="volume ÷ open interest">${num(u.openInterest) != null && num(u.openInterest) < 10 ? `new <span style="color:var(--ink-faint);font-weight:400">(OI ${num(u.openInterest)})</span>` : vo != null ? vo.toFixed(1) + '×' : '—'}</td><td style="text-align:right">${num(u.iv) != null ? (num(u.iv) * 100).toFixed(0) + '%' : '—'}</td></tr>`; }).join('')
+          || `<tr><td colspan="9" style="color:var(--ink-faint)">No unusual prints${S.ux.side || S.ux.style ? ' for this filter' : ''} in today's chains.</td></tr>`}
+      </tbody></table></div>
+      ${f.length > 25 ? `<button class="btn btn-ghost" data-oh-uxall style="font-size:10px;margin-top:6px">${S.ux.all ? 'Show fewer' : `Show all ${f.length.toLocaleString()}`}</button>` : ''}
+      <div style="font-size:9px;color:var(--ink-faint);margin-top:6px;line-height:1.5">Unusual = TRAPP2-OPTIONS' flag: today's volume well past the contract's open interest - new positions, not churn; biggest first ('new' = open interest under 10, a fresh strike). Style by days to expiry: Short-dated ≤ 7, Swing 8-45, Position 46-180, LEAPS 181+. OTM / ITM against the ticker's spot. Tap a ticker for its contracts.</div>
+    </div>`;
   }
 
   const pct1 = v => v == null ? '—' : (v * 100).toFixed(1) + '%';
@@ -53,7 +145,7 @@
   const when = t => { if (!t) return '—'; const d = new Date(t); return isFinite(d) ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'; };
   function cell(r, k) {
     switch (k) {
-      case 'ticker': return `<a href="#" data-oh-open="${esc(r.ticker)}" style="color:var(--amber);font-weight:700;text-decoration:none;border-bottom:1px dotted var(--amber)">${esc(r.ticker)}</a>`;
+      case 'ticker': return `<button type="button" data-oh-x="${esc(r.ticker)}" title="Its contracts: unusual and most traded by style" style="background:none;border:none;color:var(--ink-dim);cursor:pointer;padding:0 4px 0 0;font-size:10px">${S.open.has(r.ticker) ? '▾' : '▸'}</button><a href="#" data-oh-open="${esc(r.ticker)}" style="color:var(--amber);font-weight:700;text-decoration:none;border-bottom:1px dotted var(--amber)">${esc(r.ticker)}</a>`;
       case 'spot': return r.spot == null ? '—' : '$' + r.spot.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       case 'iv': return r.iv == null ? '—' : `<span title="${esc(r.ivBasis)}">${pct1(r.iv)}</span>`;
       case 'move': return r.move == null ? '—' : '±' + r.move.toFixed(2) + '%';
@@ -91,7 +183,7 @@
     const all = sorted(d.rows.filter(r => !q || r.ticker.includes(q)));
     const rows = all.slice(0, S.limit);
     const icon = k => S.sort !== k ? '<span class="sort-icon">↕</span>' : `<span class="sort-icon active">${S.dir === 'asc' ? '↑' : '↓'}</span>`;
-    host.innerHTML = `<div class="company-card" style="margin:0 0 12px;font-family:var(--mono)">
+    host.innerHTML = boardHtml(d) + `<div class="company-card" style="margin:0 0 12px;font-family:var(--mono)">
         <div style="display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center">
           <span style="font-size:10px;letter-spacing:.12em;color:var(--ink-dim)">OPTIONS · ${d.rows.length} TICKER${d.rows.length === 1 ? '' : 'S'} WITH A CHAIN</span>
           <span style="font-size:10px;color:var(--ink-faint)">TRAPP2-OPTIONS · summary ${esc(when(d.asOf ? Date.parse(d.asOf) : null))}</span>
@@ -105,7 +197,7 @@
       </div>
       <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="sb-table" style="width:100%;min-width:760px">
         <thead><tr>${COLS.map(([k, l]) => `<th class="sortable" data-oh-sort="${k}" style="cursor:pointer;white-space:nowrap">${l}${icon(k)}</th>`).join('')}</tr></thead>
-        <tbody>${rows.map(r => `<tr>${COLS.map(([k]) => `<td style="white-space:nowrap">${cell(r, k)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${COLS.length}" style="color:var(--ink-faint)">No ticker matches "${esc(S.q)}".</td></tr>`}</tbody>
+        <tbody>${rows.map(r => `<tr data-oh-row="${esc(r.ticker)}">${COLS.map(([k]) => `<td style="white-space:nowrap">${cell(r, k)}</td>`).join('')}</tr>${S.open.has(r.ticker) ? `<tr data-oh-xrow="${esc(r.ticker)}"><td colspan="${COLS.length}" style="background:var(--bg-elev)"><div style="font-size:10px;color:var(--ink-faint)">Loading ${esc(r.ticker)}'s contracts…</div></td></tr>` : ''}`).join('') || `<tr><td colspan="${COLS.length}" style="color:var(--ink-faint)">No ticker matches "${esc(S.q)}".</td></tr>`}</tbody>
       </table></div>
       ${all.length > rows.length ? `<div style="margin-top:8px;display:flex;gap:8px;align-items:center;font-family:var(--mono);font-size:10px;color:var(--ink-dim)">Showing ${rows.length} of ${all.length} - filter or sort to narrow, or <button class="btn btn-ghost" id="oh-more" style="padding:3px 9px;font-size:10px">show ${Math.min(300, all.length - rows.length)} more</button></div>` : ''}
       <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px;line-height:1.5">ATM IV: at-the-money implied volatility from mid prices on the parity forward (30-day expiry when available, else the nearest) · expected move: ±1 standard deviation to that expiry · IV rank: today's ATM IV within its own history (needs 20 days) · 25Δ skew: put wing − call wing (positive = downside demand) · term slope: 90-day − 30-day ATM IV (negative = inverted, near-term stress) · quotes: share of clean two-sided quotes · unusual: strikes trading ≥ 500 contracts and ≥ 2× open interest.</div>`;
@@ -115,6 +207,23 @@
       render(host, opts);
     });
     host.querySelectorAll('[data-oh-open]').forEach(a => a.onclick = e => { e.preventDefault(); openChain(a.dataset.ohOpen); });
+    // z341: a ticker's contracts open under its row (from the board too); filters on the unusual board
+    host.querySelectorAll('[data-oh-x]').forEach(b => b.onclick = e => {
+      e.preventDefault();
+      const t = b.dataset.ohX;
+      if (S.open.has(t)) S.open.delete(t); else S.open.add(t);
+      if (S.open.has(t) && !d.rows.slice(0, S.limit).some(r => r.ticker === t)) { S.q = t; }   // from the board: bring its row into view
+      render(host, opts);
+    });
+    host.querySelectorAll('[data-oh-xrow]').forEach(async tr => {
+      const t = tr.dataset.ohXrow, html = await detailHtml(t);
+      if (!tr.isConnected) return;
+      tr.firstElementChild.innerHTML = html;
+      tr.querySelectorAll('[data-oh-open]').forEach(a => a.onclick = e => { e.preventDefault(); openChain(a.dataset.ohOpen); });
+    });
+    host.querySelectorAll('[data-oh-ux]').forEach(b => b.onclick = () => { const [k, v] = b.dataset.ohUx.split(':'); S.ux[k] = v; render(host, opts); });
+    const uxa = host.querySelector('[data-oh-uxall]');
+    if (uxa) uxa.onclick = () => { S.ux.all = !S.ux.all; render(host, opts); };
     const more = host.querySelector('#oh-more');
     if (more) more.onclick = () => { S.limit += 300; render(host, opts); };
     const qi = host.querySelector('#oh-q');
@@ -151,4 +260,5 @@
   }
 
   window.OptionsHub = { render, load, openChain, _state: S };
+  if (typeof window !== 'undefined') window._optionsHub = Object.assign(window._optionsHub || {}, { contractsOf, popularByStyle, isUnusual, styleOf, moneyness, boardHtml, detailHtml, _S: S });   // z341: for the tests
 })();
