@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z336';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z337';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -40850,7 +40850,7 @@ function renderBotTrainingInsights() {
       <td style="font-family:var(--mono);font-size:10px;text-align:right;color:${c}">${s.totalPnl >= 0 ? '+' : '−'}$${Math.abs(s.totalPnl).toLocaleString(undefined, { maximumFractionDigits: 0 })}${_botUnitNow() ? ' USD' : ''}</td>
     </tr>`;
   }).join('');
-  return `<div class="company-card" style="margin:0 0 18px">
+  return `<div class="company-card" id="bot-insights-card" style="margin:0 0 18px">
     <h4 style="margin-bottom:8px">Bot Training Insights <span style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);font-weight:400">· ${d.counts.closed} closed · ${d.performance.winRate != null ? (d.performance.winRate * 100).toFixed(1) + '% win' : ''} (${d.counts.wins}W / ${d.counts.losses}L${d.counts.flat ? ' / ' + d.counts.flat + ' flat' : ''}) · PF ${d.performance.profitFactor ?? '—'}</span></h4>
     ${takeawayList ? `<ul style="margin:0 0 14px;padding-left:18px;color:var(--ink-dim);font-size:11px;line-height:1.5">${takeawayList}</ul>` : ''}
     ${(() => { const L = (typeof botServerLearning === 'function') ? botServerLearning() : null; if (!L) return '';
@@ -40873,6 +40873,7 @@ function renderBotTrainingInsights() {
         </table>
       </div>
     </div>
+    ${typeof botInsightsHtml === 'function' ? botInsightsHtml(d) : ''}
     <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:12px;line-height:1.5">⤓ Export Training writes this full journal (every trade + why + what worked) to <strong>bot_training_data.json</strong> for the bot-data repo. ⤒ Import Repo restores it on a fresh device.</div>
   </div>`;
 }
