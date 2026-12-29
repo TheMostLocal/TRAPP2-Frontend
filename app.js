@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z325';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z326';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -1359,7 +1359,10 @@ function _sourcesToUsd(stock, row) {
     const pr = pairs[key].find(([l, u]) => typeof l === 'number' && isFinite(l) && l !== 0 && typeof u === 'number' && isFinite(u) && u !== 0 && u / l > 0 && u / l !== 1);
     if (!pr) continue;
     const local = pr[0], k = pr[1] / local;
-    const inLocal = v => { const n = +v; return v != null && v !== '' && isFinite(n) && n !== 0 && n / local > 0.5 && n / local < 2; };
+    // z326 (Opus): and nearer the local figure than the dollar one. At a rate near 1 (EUR, CHF, GBP, CAD, AUD) the 2x window
+    // holds both, so a dollar value - stock.eps itself, converted a few lines up - was converted a second time (+8 % for EUR).
+    const inLocal = v => { const n = +v; return v != null && v !== '' && isFinite(n) && n !== 0 && n / local > 0.5 && n / local < 2
+      && Math.abs(Math.log(n / local)) <= Math.abs(Math.log(n / pr[1])); };
     src[key] = src[key].map(v => (inLocal(v) ? +v * k : v));
     if (key === 'eps' && inLocal(stock.eps)) stock.eps = +stock.eps * k;   // the 'already in dollars' path left it local
   }
@@ -19277,9 +19280,22 @@ function normCdf(z) {
 // z297: the level word in a call's text - "under $100", "below 100", "stays under $100", "above $250", "over $1,000"
 function thesisDirectionWords(text) {
   const t = String(text || '').replace(/[\u2018\u2019]/g, "'");
-  const NUMX = '\\s*(?:the\\s+)?\\$?\\s?\\d';
-  const below = new RegExp('\\b(under|below|beneath|less than|lower than|sub)' + NUMX, 'i').exec(t) || /(<)\s*\$?\d/.exec(t);
-  const above = new RegExp('\\b(above|over|more than|greater than|higher than|exceeds?|beyond)' + NUMX, 'i').exec(t) || /(>)\s*\$?\d/.exec(t);
+  // z326 (Opus): only a price level counts. 'over 2027', 'beyond 2026' (a year with no $), 'less than 10%', 'more than 2x',
+  // 'over 3 months' (a share, a multiple, a span of time) set a direction before - the first number after the word is
+  // skipped when it is one of those, and the next one is tried.
+  const UNIT = '(%|\\s?(?:percent|pct|bps|basis points?|x|times|(?:trading\\s+)?(?:days?|weeks?|months?|years?|yrs?|quarters?|sessions?|hours?|minutes?))\\b)?';
+  const scan = (re) => {
+    for (let m; (m = re.exec(t));) {
+      const dollar = !!m[2], num = m[3].replace(/,/g, '');
+      if (m[4]) continue;
+      if (!dollar && !m[3].includes(',') && /^(19|20)\d\d$/.test(num)) continue;
+      return m;
+    }
+    return null;
+  };
+  const NUMX = '\\s*(?:the\\s+)?(\\$)?\\s?(\\d[\\d,]*(?:\\.\\d+)?)' + UNIT;
+  const below = scan(new RegExp('\\b(under|below|beneath|less than|lower than|sub)-?' + NUMX, 'gi')) || scan(new RegExp('(<)' + NUMX, 'g'));
+  const above = scan(new RegExp('\\b(above|over|more than|greater than|higher than|exceeds?|beyond)' + NUMX, 'gi')) || scan(new RegExp('(>)' + NUMX, 'g'));
   const stay = /\b(stays?|staying|remains?|holds?|keeps?)\s+(under|below|above|over)\b/i.test(t);
   if (below && (!above || below.index < above.index)) return { direction: 'below', word: below[1], stay };
   if (above) return { direction: 'above', word: above[1], stay };
@@ -19589,7 +19605,7 @@ document.getElementById('prob-sync-supabase-btn')?.addEventListener('click', asy
   try {
     const n = await analyticsSupabasePushKV();
     const why = n ? '' : analyticsPushWhy();                                        // z318: say why nothing was sent
-    analyticsSyncSay('prob-status', why || (n ? `Pushed ${n} probability row(s) to Supabase analytics_kv` : 'Nothing to send yet - no theses or calls saved on this device.'), why ? 'error' : n ? 'success' : '');
+    analyticsSyncSay('prob-status', why || (n ? `Sent ${analyticsPushedWords(n)} to Supabase` : 'Nothing to send yet - no theses or calls saved on this device.'), why ? 'error' : n ? 'success' : '');
   } catch { analyticsSyncSay('prob-status', 'Supabase push failed — check the Analytics config under Data Sources', 'error'); }
   finally { if (btn) { btn.textContent = orig; btn.disabled = false; } }
 });
@@ -21143,17 +21159,19 @@ function buildTickerTapeContent() {
       const ups = big.filter(x => x.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 6);
       const dns = big.filter(x => x.pct < 0).sort((a, b) => a.pct - b.pct).slice(0, 6);
       const label = em.session === 'pre' ? 'PRE-MARKET MOVERS' : 'AFTER-HOURS MOVERS';
-      [...ups, ...dns].forEach((x, i) => {
+      let lab = label;                      // z326: the label rides on the first mover actually shown
+      [...ups, ...dns].forEach(x => {
         if (seen.has(x.ticker)) return;
         seen.add(x.ticker);
         const row = _tapeRow(x.ticker) || {};
-        out.push({ ticker: x.ticker, name: row.name || x.ticker, price: x.px, changePct: x.pct, groupLabel: i === 0 ? label : null, tag: 'ext-' + em.session });
+        out.push({ ticker: x.ticker, name: row.name || x.ticker, price: x.px, changePct: x.pct, groupLabel: lab, tag: 'ext-' + em.session });
+        lab = null;
       });
     }
   } catch (e) {}
 
   const addItem = (ticker, opts = {}) => {
-    if (!ticker || seen.has(ticker)) return;
+    if (!ticker || seen.has(ticker)) return false;
     seen.add(ticker);
     const row = _tapeRow(ticker);
     const { price, pct, closeLabel } = _tapeQuote(ticker, row);   // z313 (SR-76): one rule for the price, its % and its date
@@ -21166,6 +21184,14 @@ function buildTickerTapeContent() {
       groupLabel: opts.groupLabel || null,
       tag: opts.tag || null,
     });
+    return true;
+  };
+  // z326 (Opus; the 12-29 06:59 ET look): a group's label sat on its FIRST ticker only, so when that ticker was already
+  // on the tape from an earlier group the label was dropped with it - TOP LOSERS went unlabelled when UNFI also led the
+  // pre-market movers, MAGNIFICENT 7 when AAPL is in MY TRADING. The label now goes on the first ticker the group adds.
+  const addGroup = (tickers, label, tag) => {
+    let first = true;
+    (tickers || []).forEach(t => { if (addItem(t, { groupLabel: first ? label : null, tag: tag || null })) first = false; });
   };
 
   // ===================================================================
@@ -21190,9 +21216,9 @@ function buildTickerTapeContent() {
     const watchingTics = portfolio.filter(p => p.position === 'Watching').map(p => p.ticker);
     // De-dupe within sub-groups while preserving order of addition
     const uniq = (arr) => [...new Set(arr.filter(Boolean))];
-    uniq(tradingTics).forEach((t, i) => addItem(t, { groupLabel: i === 0 ? 'MY TRADING' : null, tag: 'portfolio-trading' }));
-    uniq(trackingTics).forEach((t, i) => addItem(t, { groupLabel: i === 0 ? 'MY TRACKING' : null, tag: 'portfolio-tracking' }));
-    uniq(watchingTics).forEach((t, i) => addItem(t, { groupLabel: i === 0 ? 'MY WATCHING' : null, tag: 'portfolio-watching' }));
+    addGroup(uniq(tradingTics), 'MY TRADING', 'portfolio-trading');
+    addGroup(uniq(trackingTics), 'MY TRACKING', 'portfolio-tracking');
+    addGroup(uniq(watchingTics), 'MY WATCHING', 'portfolio-watching');
   } catch {}
 
   // ===================================================================
@@ -21208,23 +21234,23 @@ function buildTickerTapeContent() {
   // 'TOP LOSERS' even when they rose (KO +0.51 %, XLY +0.52 % on Dec 24, an up day with few known losers)
   const topGainers = withMoves.filter(r => r._pct > 0).sort((a, b) => b._pct - a._pct).slice(0, 5);
   const topLosers  = withMoves.filter(r => r._pct < 0).sort((a, b) => a._pct - b._pct).slice(0, 5);
-  topGainers.forEach((r, i) => addItem(r.ticker, { groupLabel: i === 0 ? 'TOP GAINERS' : null, tag: 'gainer' }));
-  topLosers.forEach((r, i)  => addItem(r.ticker, { groupLabel: i === 0 ? 'TOP LOSERS' : null, tag: 'loser' }));
+  addGroup(topGainers.map(r => r.ticker), 'TOP GAINERS', 'gainer');
+  addGroup(topLosers.map(r => r.ticker), 'TOP LOSERS', 'loser');
 
   // 2. Group: MAG 7
-  MAG_7.forEach((t, i) => addItem(t, { groupLabel: i === 0 ? 'MAGNIFICENT 7' : null }));
+  addGroup(MAG_7, 'MAGNIFICENT 7');
 
   // 3. Group: MAJOR INDICES
-  MAJOR_INDICES_TAPE.forEach((t, i) => addItem(t, { groupLabel: i === 0 ? 'INDICES' : null }));
+  addGroup(MAJOR_INDICES_TAPE, 'INDICES');
 
   // 4. Group: ETFs
-  MAJOR_ETFS_TAPE.forEach((t, i) => addItem(t, { groupLabel: i === 0 ? 'MAJOR ETFs' : null }));
+  addGroup(MAJOR_ETFS_TAPE, 'MAJOR ETFs');
 
   // 5. Group: CURRENCIES & CRYPTO
-  MAJOR_FX_CRYPTO.forEach((t, i) => addItem(t, { groupLabel: i === 0 ? 'CURRENCIES' : null }));
+  addGroup(MAJOR_FX_CRYPTO, 'CURRENCIES');
 
   // 6. Group: FED-WATCH ETFs
-  FED_WATCH_ETFS.forEach((t, i) => addItem(t, { groupLabel: i === 0 ? 'FED WATCH' : null }));
+  addGroup(FED_WATCH_ETFS, 'FED WATCH');
 
   return out;
 }
@@ -40178,6 +40204,15 @@ function _analyticsWriteHeaders(extra) {
 }
 if (typeof window !== 'undefined') window.analyticsPushStatus = () => _analyticsLastPushError;   // z244: 'not-owner' / 'forbidden' / …
 let _analyticsLastPushError = null;   // 'not-owner' | 'signed-out' | 'forbidden' | 'http-NNN' | 'network' | 'no-regime' | null
+let _analyticsLastPushCounts = null;  // z326: what the last kv push sent - { theses, calls, boards }
+// z326 (Opus; ⏰ 130 (w)'s wording question): 'Pushed 8 probability row(s)' were 3 theses, 1 call and 4 leaderboards
+function analyticsPushedWords(n) {
+  const c = _analyticsLastPushCounts;
+  if (!c) return `${n} row${n === 1 ? '' : 's'}`;
+  const part = (k, one, many) => (c[k] ? `${c[k]} ${c[k] === 1 ? one : many}` : null);
+  const bits = [part('theses', 'thesis', 'theses'), part('calls', 'call', 'calls'), part('boards', 'leaderboard', 'leaderboards')].filter(Boolean);
+  return bits.length > 1 ? bits.slice(0, -1).join(', ') + ' and ' + bits[bits.length - 1] : (bits[0] || `${n} rows`);
+}
 // z318 (Claude Duet, 12-26 - Collin's 'Do all five', number 5): the database takes his theses and calls only from his own
 // signed-in session (TRAPP2-ANALYTICS supabase/theses_owner_only.sql). The last push's reason in plain words, for the buttons.
 function analyticsPushWhy(code = _analyticsLastPushError) {
@@ -40292,7 +40327,7 @@ async function analyticsSupabasePushAll() {
   } else if (kv === 0) {
     analyticsSyncSay('analytics-supabase-status', 'Nothing to push yet — no theses or calls saved.', 'warn');
   } else {
-    analyticsSyncSay('analytics-supabase-status', `Pushed ${kv} analytics rows (theses + calls) to Supabase`, 'success');
+    analyticsSyncSay('analytics-supabase-status', `Sent ${analyticsPushedWords(kv)} to Supabase`, 'success');
   }
   return { grades, regime, kv, error: _analyticsLastPushError };
 }
@@ -40334,9 +40369,17 @@ async function analyticsSupabasePushKV() {
     const theses = (typeof loadTheses === 'function') ? loadTheses() : null;
     if (theses && typeof theses === 'object') {
       const list = Array.isArray(theses) ? theses : Object.values(theses);
+      const onTicker = new Map();
       for (const th of list) {
         const tic = th && (th.ticker || th.primaryTicker);
-        if (tic) rows.push({ key: `probability:${String(tic).toUpperCase()}`, value: th, updated_at: now });
+        if (!tic) continue;
+        // z326 (Opus): one row per thesis. Every thesis was keyed probability:<TICKER>, so a second thesis on a ticker put
+        // the same key in the request twice - Postgres refuses that ('ON CONFLICT DO UPDATE command cannot affect row a
+        // second time') and the whole sync failed, calls and leaderboards too. The first thesis on a ticker keeps the key
+        // it has always had (the three rows on file); another one on the same ticker adds its id.
+        const T = String(tic).toUpperCase(), k = (onTicker.get(T) || 0) + 1;
+        onTicker.set(T, k);
+        rows.push({ key: k === 1 ? `probability:${T}` : `probability:${T}:${th.id || k}`, value: th, updated_at: now });
       }
     }
     // Analyst / institution calls — one row per call, plus a per-source rollup so
@@ -40358,16 +40401,24 @@ async function analyticsSupabasePushKV() {
     // can no longer write them.
   } catch {}
   if (!rows.length) return 0;
+  // z326: a key twice in one request fails the whole request - the last row for a key is the one sent
+  const _byKey = new Map();
+  rows.forEach(r => _byKey.set(r.key, r));
+  const _rows = [..._byKey.values()];
   let sent = 0;
+  _analyticsLastPushCounts = { theses: 0, calls: 0, boards: 0 };
   try {
-    for (let i = 0; i < rows.length; i += 200) {
-      const chunk = rows.slice(i, i + 200);
+    for (let i = 0; i < _rows.length; i += 200) {
+      const chunk = _rows.slice(i, i + 200);
       const r = await fetch(`${getAnalyticsSupabaseUrl()}/rest/v1/analytics_kv?on_conflict=key`, {
         method: 'POST',
         headers: _analyticsWriteHeaders({ 'Prefer': 'resolution=merge-duplicates,return=minimal' }),
         body: JSON.stringify(chunk),
       });
-      if (r.ok) sent += chunk.length;
+      if (r.ok) {
+        sent += chunk.length;
+        chunk.forEach(x => { const k = String(x.key).split(':')[0]; _analyticsLastPushCounts[k === 'probability' ? 'theses' : k === 'call' ? 'calls' : 'boards']++; });
+      }
       else { const t = await r.text().catch(() => ''); console.warn('[analytics-supabase] kv push failed', r.status, t); _analyticsLastPushError = (r.status === 401 || r.status === 403) ? 'forbidden' : `http-${r.status}`; break; }
     }
   } catch (e) { console.warn('[analytics-supabase] kv push error', e.message); _analyticsLastPushError = 'network'; }
@@ -42205,7 +42256,9 @@ function botMarkToMarket() {
         const taxSensitive = bet.instrument === 'shares' && bet.direction === 'long';
         if (stillStrong && !betterOpportunity) {
           // Roll the horizon forward — keep riding the winner. (No sale.)
-          bet.horizonDays = ageDays + Math.max(7, Math.round(bet.horizonDays * 0.4));
+          // z326 (Opus): the roll is 40 % of the hold - for a bet with no horizonDays (the PLTR 12-24 bet: null, 180 planned)
+          // `null * 0.4` gave 0, so it rolled 7 days, not 72. z309's betHoldDays() stands in, as in the check above.
+          bet.horizonDays = ageDays + Math.max(7, Math.round(betHoldDays(bet) * 0.4));
           bet._rolledForMomentum = (bet._rolledForMomentum || 0) + 1;
           bet._lastRollDate = today;
         } else if (taxSensitive && botNearLongTerm(bet, today, 45) && (bet.pnl || 0) > 0) {

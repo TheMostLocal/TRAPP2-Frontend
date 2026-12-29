@@ -72,7 +72,7 @@
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.AnalystCalls) return;
-  const VER = 'z309';
+  const VER = 'z326';
 
   // tier: only for the firms on Collin's 12-21 list (his words, not checked facts); null = not on his list
   const T = { BB: 'bulge bracket', EB: 'elite boutique', GB: 'global bank', MM: 'middle market' };
@@ -307,19 +307,42 @@
 
   // ----------------------------------------------------------------------------- z297: lists of targets ---
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-  // the last weekday of a month (NYSE holidays aside: Dec 31 is a trading day whenever it is a weekday)
+  // the last trading day of a month. Dec 31 is a trading day whenever it is a weekday (the NYSE doesn't close for a New
+  // Year's Day on a Saturday). z326 (Opus): the two holidays that can be a month's last weekday are skipped - Memorial
+  // Day (May 31 on a Monday: 2027, 2032) and Good Friday (Mar 29 2024, Mar 30 2029) - so 'May 2027' isn't a closed day.
+  function goodFriday(year) {
+    const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+    const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+    const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;   // Easter Sunday
+    return iso(new Date(Date.UTC(year, month - 1, day - 2, 12)));
+  }
   function lastWeekday(year, month1) {
     const d = new Date(Date.UTC(year, month1, 0, 12));
-    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1);
+    const closed = x => x.getUTCDay() === 0 || x.getUTCDay() === 6 || iso(x) === goodFriday(year)
+      || (month1 === 5 && x.getUTCDay() === 1 && x.getUTCDate() >= 25);          // Memorial Day: May's last Monday
+    while (closed(d)) d.setUTCDate(d.getUTCDate() - 1);
     return iso(d);
   }
-  // a horizon named in a line: "YE 2027", "2027", "year end 2027", "June 2027", "mid-2027" (= June)
+  // a horizon named in a line: "YE 2027", "2027", "year end 2027", "June 2027", "mid-2027" (= June);
+  // z326 (Opus): quarters and halves - "Q2 2027", "2Q27", "Q3'27", "1H27", "H2 2027", "2H 2027" (the quarter's / half's end)
   function horizonIn(s) {
     const t = String(s);
     const mm = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(20\d\d)\b/i.exec(t);
     if (mm) return { year: +mm[2], month: MONTHS.indexOf(mm[1].slice(0, 3).toLowerCase()) + 1 };
+    const yr = v => (v.length === 2 ? 2000 + +v : +v);
+    const q = /\b(?:Q([1-4])\s?['\u2019]?\s?(20\d\d|\d\d)|([1-4])Q\s?['\u2019]?\s?(20\d\d|\d\d))\b/i.exec(t);
+    if (q) return { year: yr(q[2] || q[4]), month: 3 * +(q[1] || q[3]) };
+    const hf = /\b(?:H([12])\s?['\u2019]?\s?(20\d\d|\d\d)|([12])H\s?['\u2019]?\s?(20\d\d|\d\d))\b/i.exec(t);
+    if (hf) return { year: yr(hf[2] || hf[4]), month: 6 * +(hf[1] || hf[3]) };
     const mid = /\bmid[- ]?(20\d\d)\b/i.exec(t);
     if (mid) return { year: +mid[1], month: 6 };
+    // z326 (Opus): a span of years ("2026-2027 view", "2026/27") points at its later year - it read as the first one
+    const span = /\b(20\d\d)\s?(?:-|\u2013|\/|to)\s?(20\d\d|\d\d)\b/i.exec(t);
+    if (span) {
+      const a = +span[1], b = span[2].length === 2 ? Math.floor(a / 100) * 100 + +span[2] : +span[2];
+      if (b > a && b - a <= 5) return { year: b, month: 12 };
+    }
     const y = /\b(20\d\d)\b/.exec(t);
     return y ? { year: +y[1], month: 12 } : null;
   }
@@ -335,14 +358,17 @@
     return ticker;
   }
   const NUM = '(\\d{1,3}(?:,\\d{3})+|\\d{3,6})(?:\\.(\\d+))?';
-  const RANGE_RE = new RegExp('\\$?' + NUM + '\\s*(?:-|to)\\s*\\$?' + NUM);
+  const RANGE_RE = new RegExp('(\\$)?' + NUM + '\\s*(?:-|to)\\s*(\\$)?' + NUM, 'g');
   const BARE_RE = new RegExp('(?:^|[^\\d.,])\\$?' + NUM + '(?![\\d%])', 'g');
   // the target written after the firm on a list line: one number, or a range kept as low / high
   function listTarget(rest) {
     const t = String(rest);
-    const r = RANGE_RE.exec(t);
-    if (r) {
-      const lo = money(r[1], r[2]), hi = money(r[3], r[4]);
+    // z326 (Opus): "2026-2027" is two years, not a range of targets - skipped, as the bare years below are
+    const yearOnly = (dollar, whole, frac) => !dollar && !frac && !whole.includes(',') && +whole >= 1990 && +whole <= 2100;
+    RANGE_RE.lastIndex = 0;
+    for (let r; (r = RANGE_RE.exec(t));) {
+      if (yearOnly(r[1], r[2], r[3]) && yearOnly(r[4], r[5], r[6])) continue;
+      const lo = money(r[2], r[3]), hi = money(r[5], r[6]);
       if (lo > 0 && hi > lo) return { target: null, low: lo, high: hi };
     }
     const vals = [];
@@ -481,7 +507,10 @@
           const lt2 = listTarget(part.slice(hits[h].end - hits[h].start));
           if (!lt2) continue;                                            // a firm mentioned in passing ("BofA points to …")
           used = true;
-          const cut = part.search(/\s*\$?\d/);
+          // z326 (Opus): the number is looked for after the firm's name - '3Fourteen Research 7,000' and '22V Research 7,300'
+          // start with a digit, and the whole line (number included) became the desk
+          const off = hits[h].end - hits[h].start, after = part.slice(off).search(/\s*\$?\d/);
+          const cut = after >= 0 ? off + after : -1;
           const desk = (cut > 0 ? part.slice(0, cut) : part).trim();
           const matched = part.slice(0, hits[h].end - hits[h].start).trim();   // the firm's name or alias as written
           const hz = horizonIn(part) || ctx.horizon;
