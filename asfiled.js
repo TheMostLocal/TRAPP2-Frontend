@@ -138,8 +138,19 @@
     const mcLive = num(s.marketCap) || (e.mc && e.px && px ? e.mc[0] * px / e.px : null);
     const endOf = k => te[k] || e.end;
     const cells = [];
+    // z356 (SR-130, Claude Duet): a figure whose own twelve months end more than a quarter before the record's is not
+    // the company's current one - Deere has filed no OperatingIncomeLoss since its 10-K for the year to Oct 27, 2024,
+    // so 'Operating income $9.04B' sat beside the 10-K of Dec 17, 2026. It now shows as the last one filed, dimmed,
+    // with what the newer filings lack, never as today's. (The multiples already leave such a figure out.)
+    const OLD_DAYS = 100;
+    const lagDays = k => { const a = Date.parse(endOf(k) + 'T12:00:00Z'), z = Date.parse(e.end + 'T12:00:00Z'); return isFinite(a) && isFinite(z) ? Math.round((z - a) / 864e5) : 0; };
     const flow = (label, key, title) => {
       if (t[key] == null) return;
+      if (lagDays(key) > OLD_DAYS) {
+        cells.push(cell(label, '—', `none in the filings since ${day(endOf(key))} · last filed ${key === 'eps' || key === 'dps' ? usd(t[key]) : big(t[key])}`,
+          'var(--ink-dim)', `${title} The newest filings (to ${day(e.end)}) report no such line; the last one filed is for the twelve months to ${day(endOf(key))}, shown here for reference and not used.`));
+        return;
+      }
       const usable = !(key in use) || use[key] === 'sec';
       const sub = [vsYahoo(e, key, key === 'eps' ? usd : big), endOf(key) !== e.end ? `to ${day(endOf(key))}` : ''].filter(Boolean).join(' · ');
       cells.push(cell(label, key === 'eps' || key === 'dps' ? usd(t[key]) : big(t[key]), sub, usable ? null : 'var(--ink-dim)',
@@ -260,5 +271,5 @@
     ].every(Boolean);
   }
   if (!install()) document.addEventListener('DOMContentLoaded', install);
-  window.AsFiled = { load, entry, patchStock, blockHtml, renderBlock, renderCells, secMark, _S: S };   // z240: renderCells / secMark for tests/run.js
+  window.AsFiled = { load, entry, patchStock, blockHtml, renderBlock, renderCells, secMark, _S: S, build: 'z356' };   // z240: renderCells / secMark for tests/run.js
 })();
