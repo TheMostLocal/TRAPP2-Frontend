@@ -46,7 +46,7 @@
   const KIND = { person: 'One person or two', holder: 'Holder: management or not', missing: 'Missing figure', manual: "Your value vs the SEC's",
     disagree: 'SEC vs Yahoo', symbols: 'Ticker lists', xchk: 'Google Sheet check', ledger: 'Bot ledger', wrap: 'Market Wrap check', fin: 'Financials check',
     fieldEdit: 'Field edit', leadershipEdit: 'Leadership edit', news: 'News ticker', newsFix: 'News fix', newsRemoved: 'Removed article', newsReport: 'Reported article',
-    thesis: 'Thesis', sentiment: 'Post: bull or bear', ticker: 'Post: which ticker', grade: 'Reported ticker', newticker: 'New ticker from the news' };
+    thesis: 'Thesis', sentiment: 'Post: bull or bear', ticker: 'Post: which ticker', grade: 'Reported ticker', newticker: 'New ticker from the news', company: 'Company event' };
   const ANS = {                                 // one group per answer, in the order of the filter
     yes: { label: 'Accepted', mark: '✓', color: 'var(--pos)' },
     no: { label: 'Declined', mark: '✕', color: 'var(--neg)' },
@@ -162,7 +162,7 @@
     }
     return list;
   }
-  const FEED = new Set(['person', 'holder', 'missing', 'manual', 'disagree', 'symbols', 'xchk', 'ledger', 'wrap', 'fin', 'newticker']);   // the data-check cards
+  const FEED = new Set(['person', 'holder', 'missing', 'manual', 'disagree', 'symbols', 'xchk', 'ledger', 'wrap', 'fin', 'newticker', 'company']);   // the data-check cards
   const SKIP = new Set(['id', 'feed', 'feedAt', 'queuedAt', 'back', '_dedupe']);
   const SAME = { t: r => r.t, q: r => r.q, x: r => r.x, n: r => (r.ref || {}).names, u: r => (r.ref || {}).article };
   function keep(it, r) {                        // the card without what the record already says: c['='] names those parts
@@ -185,6 +185,7 @@
     const it = Object.assign({ id: r.id, type: FEED.has(k || r.k) ? 'dataCheck' : k || r.k }, FEED.has(k || r.k) ? { kind: k || r.k } : null, r.c);
     for (const [f, m] of Object.entries(it['='] || {})) if (SAME[m]) it[f] = SAME[m](r);
     delete it['='];
+    if (it.type === 'dataCheck' && !it.kind) it.kind = k || r.k;     // a kind this file doesn't know yet
     if (it.type !== 'dataCheck' && it.key && it.options) it._dedupe = `${it.type}:${it.key}`;
     return it;
   }
@@ -363,6 +364,7 @@
     let m;
     if ((m = /^person:([^:]+):([^+]+)\+(.+)$/.exec(id))) return { k: 'person', t: m[1], q: `${m[1]}: one person or two? ${words(m[2])} and ${words(m[3])} (the names as the item's id spells them)` };
     if ((m = /^holder:([^:]+):(.+)$/.exec(id))) return { k: 'holder', t: m[1], q: `${m[1]}: is ${words(m[2])} management? (the name as the item's id spells it)` };
+    if ((m = /^company:([^:]+):/.exec(id))) return { k: 'company', t: m[1] };
     if ((m = /^newticker:(.+)$/.exec(id))) return { k: 'newticker', t: m[1], q: `${m[1]}: add it to the app? The news named it, and no book had it` };
     if ((m = /^fin:([^:]+):([^:]+)/.exec(id))) return { k: KIND[m[2]] ? m[2] : 'fin', t: m[1] };
     if ((m = /^xchk:([^:]+):([^:]+)/.exec(id))) return { k: 'xchk', t: m[1], q: `${m[1]}: ${{ eps: 'EPS', revenue: 'revenue', shares: 'shares' }[m[2]] || m[2]} against your Google Sheet` };

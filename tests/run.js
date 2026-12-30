@@ -6285,6 +6285,14 @@ test('Z384 a press over many items: one of them or all of them go back, the rest
   d.appConfirm = async () => false; await d.NewTickers.answerAll('no'); assert.strictEqual(d.q().length, 39);
 });
 
+test('Z384 a kind of data check that is newer than this file goes back as the card it was', () => {
+  const co = k => ({ id: `${k}:EA:deal`, type: 'dataCheck', feed: true, source: 'Company events', area: 'Bot', kind: k, sev: 'watch', ticker: 'EA', label: 'EA is being bought', detail: 'cash, $210 a share' });
+  for (const k of ['company', 'brandnew']) {
+    const c = co(k), d = undoDevice({ queue: [c] }); d.tick(); d.DataReview.done(c.id); d.ReviewLog.go('answered'); d.press('Put back in Review', c.id);
+    assert.deepStrictEqual(plainCard(d.loadReviewQueue()[0]), plainCard(c), k); d.ReviewLog.go('open'); assert.ok(/EA is being bought/.test(d.html()));
+  }
+});
+
 test('Z384 the owner only: a visitor has no button, and calling the undo by hand does nothing', async () => {
   const Z = Z369, d = undoDevice({ queue: [Z.person, Z.wrap] }); d.tick(); d.DataReview.person(Z.person.id, 'same'); d.ReviewLog.go('answered'); assert.ok(/ReviewUndo\./.test(d.html()));
   d.owner = false; const before = JSON.stringify(d.store), at = d.log()[0].at;
