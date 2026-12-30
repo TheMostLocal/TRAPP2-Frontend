@@ -131,6 +131,13 @@
       + lines(c.see) + (Array.isArray(c.wrongIf) && c.wrongIf.length ? `<div style="margin-top:4px"><strong>What would prove it wrong:</strong> ${esc(c.wrongIf.join('; '))}</div>` : '')
       + (done && t.exitNote ? `<div style="margin-top:4px"><strong>Why it was closed:</strong> ${esc(t.exitNote)}</div>` : '') + '</div>');
   }
+  // closed trades: what each kind of reason has made so far (the trader's own record), the newest ten, the rest folded
+  function closedCard(b, done) {
+    const by = Object.entries((b.memory || {}).bySetup || {}).sort((x, y) => y[1].n - x[1].n).slice(0, 8), rest = done.slice(10, 60);
+    const kinds = by.length ? `<div style="padding:0 0 8px">${by.map(([k, v]) => `<div style="${MONO}font-size:10.5px;line-height:1.6;color:var(--ink-dim)">${esc(k.replace(/_/g, ' '))}: ${esc(v.n)} trade${v.n === 1 ? '' : 's'}, ${Math.round(100 * (num(v.won) || 0) / (num(v.n) || 1))}% won, ${signed(v.pl, 0)}</div>`).join('')}</div>` : '';
+    return card(`Closed · ${done.length}`, kinds + done.slice(0, 10).map(t => row(t)).join('')
+      + (rest.length ? fold(`closed-${b.trader}`, `${rest.length} more`, rest.map(t => row(t)).join('') + (done.length > 60 ? say(`The ${done.length - 60} before these are in the book’s file.`) : '')) : ''));
+  }
   function lookCard(b) {
     const k = b.look, names = k && Array.isArray(k.names) ? k.names : null;
     if (!names) return '';
@@ -178,7 +185,7 @@
     const open = b.trades.filter(t => t.status === 'open').sort((x, y) => money(y) - money(x)), done = b.trades.filter(t => t.status === 'closed').sort((x, y) => String(y.exitAt || y.exitDate).localeCompare(String(x.exitAt || x.exitDate)));
     h += card(`Open positions · ${open.length}`, open.length ? open.map(t => row(t, num(b.value))).join('') : say('Nothing held.'));
     h += own(b);
-    if (done.length) h += card(`Closed · ${done.length}`, done.slice(0, 40).map(t => row(t)).join('') + (done.length > 40 ? say(`The ${done.length - 40} before these are in the book’s file.`) : ''));
+    if (done.length) h += closedCard(b, done);
     h += lookCard(b);
     if ((b.reviews || []).length) h += card('Reviews for Collin', b.reviews.slice(-5).reverse().map(r => `<div style="${MONO}font-size:10.5px;color:var(--ink-dim);line-height:1.65;padding:4px 0;border-bottom:1px dotted var(--rule)"><strong>${esc(day(r.date))}</strong>${lines(r.text)}</div>`).join(''));
     if ((b.refused || []).length) h += card('Refused: not its field', b.refused.slice(-10).reverse().map(r => `<div style="${MONO}font-size:10.5px;line-height:1.6;padding:3px 0">${esc(at(r.at))} · ${esc(r.ticker)}: ${esc(r.why)}</div>`).join(''));

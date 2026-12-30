@@ -6399,7 +6399,7 @@ test('Z382 the Floor with a book: what it holds and why, what it closed, what is
     equityCurve: [{ date: '2026-12-29', value: 100000 }, { date: '2026-12-30', value: 101000 }],
     trades: [T('a'), T('b', { ticker: bad, name: bad, notional: 5000, case: { see: [bad], wrongIf: [bad] }, companyEvent: { why: `Bbb was bought ${bad}`, frozen: true } }), T('c', { ticker: 'CCC', pendingDeal: { by: 'Buyer Inc.' } }),
       T('d', { ticker: 'DDD', status: 'closed', exitPrice: 12, exitDate: '2026-12-30', exitReason: 'trail', exitNote: `5 % off ${bad}`, realizedPL: 200, returnPct: 20, dividendIncome: 3 })],
-    look: { date: '2026-12-30', names: Array.from({ length: 11 }, (_, i) => ({ t: `N${i}`, setup: i ? 'breakout' : bad, state: i ? 'right, not opened today' : 'opened', facts: [['in a month', i ? '+20 %' : bad]] })) },
+    memory: { bySetup: { five_down: { n: 20, won: 11, pl: -120.4 }, [bad]: { n: 1, won: 1, pl: 203 } } }, look: { date: '2026-12-30', names: Array.from({ length: 11 }, (_, i) => ({ t: `N${i}`, setup: i ? 'breakout' : bad, state: i ? 'right, not opened today' : 'opened', facts: [['in a month', i ? '+20 %' : bad]] })) },
     refused: [{ at: '2026-12-30T20:36:00Z', ticker: 'ADR', what: 'buy shares', why: `not a United States company ${bad}` }], reviews: [{ date: '2026-12-30', text: [bad] }] };
   const files = { 'data/floor/floor.json': FLOOR382([MEM382('VITO', { trading: true, status: 'trading', mandate: bad, money: { file: 'data/floor/books/VITO.json', asOf: book.asOf } })]), 'config/floor/mandates.json': RULES382, 'data/floor/books/VITO.json': book };
   const { D, el, went, paths } = floorDesk(files);
@@ -6415,6 +6415,9 @@ test('Z382 the Floor with a book: what it holds and why, what it closed, what is
   assert.ok(h.includes('+$203.00') && h.includes('Why it was closed:</strong> 5 % off'));                 // a closed trade: its realized money and its dividends
   assert.ok(h.includes('3 more') && h.includes('N10') && h.includes('in a month +20 %') && h.includes('Refused: not its field') && h.includes('Reviews for Collin'));
   assert.ok(/<polyline[^>]+points="0\.0,[\d.]+ 600\.0,[\d.]+"/.test(h));
+  assert.ok(/five down: 20 trades, 55% won, <span style="color:var\(--neg\)">−\$120<\/span>/.test(h) && h.includes('&lt;img src=x onerror=alert(1)&gt;: 1 trade, 100% won'), 'what each kind of reason has made');
+  book.trades.push(...Array.from({ length: 70 }, (_, i) => T(`z${i}`, { ticker: `Z${i}`, status: 'closed', exitDate: '2026-11-01', exitPrice: 11, realizedPL: 5 })));
+  await D.refresh(true); assert.ok(el.innerHTML.includes('Closed · 71') && el.innerHTML.includes('50 more') && el.innerHTML.includes('The 11 before these are in the book’s file.') && el.innerHTML.includes('data-fd-fold="closed-VITO"'));
   // a ticker opens; a fold stays open over a new paint
   el.on.click({ preventDefault() {}, stopPropagation() {}, target: { closest: s => (s === '[data-fd-tk]' ? { getAttribute: () => 'AAA' } : null) } });
   assert.deepStrictEqual(went, ['AAA']);
