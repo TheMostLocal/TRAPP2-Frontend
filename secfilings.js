@@ -67,7 +67,8 @@
     const tm = ctl ? setTimeout(() => ctl.abort(), 4000) : null;
     try {
       const r = await (fetchFn || fetch)(`${u}/rest/v1/management_scores?ticker=eq.${encodeURIComponent(tk)}&select=ticker,score,label,points,evidence,reasons,window,why_not,version,as_of`,
-        { headers: { apikey: a, Authorization: 'Bearer ' + a, Accept: 'application/json' }, cache: 'no-store', signal: ctl ? ctl.signal : undefined });
+        { headers: Object.assign((k => (/^eyJ[\w-]*\.[\w-]+\.[\w-]+$/.test(String(k || '')) ? { apikey: k, Authorization: 'Bearer ' + k } : { apikey: k }))(a), { Accept: 'application/json' }), cache: 'no-store',   // z345: Bearer only for a legacy JWT key
+         signal: ctl ? ctl.signal : undefined });
       if (!r.ok) return null;
       const rows = await r.json();
       return Array.isArray(rows) && rows[0] && rows[0].ticker ? rows[0] : null;

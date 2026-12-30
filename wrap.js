@@ -104,7 +104,8 @@
       const u = (an || (typeof getSupabaseUrl === 'function' ? getSupabaseUrl() : '') || '').replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
       const a = an ? (typeof getAnalyticsSupabaseAnon === 'function' ? getAnalyticsSupabaseAnon() : '') : (typeof getSupabaseAnon === 'function' ? getSupabaseAnon() : '');
       if (!u || !a) return { err: 'no Supabase settings in this browser' };
-      const r = await fetch(u + '/rest/v1/quant_state?id=eq.live&select=doc,updated_at', { headers: { apikey: a, Authorization: 'Bearer ' + a }, cache: 'no-store' });
+      // z345 (⏰ 168 (a)): the key on apikey; Bearer only when it is a legacy JWT (a new sb_publishable_ key is not)
+      const r = await fetch(u + '/rest/v1/quant_state?id=eq.live&select=doc,updated_at', { headers: (k => (/^eyJ[\w-]*\.[\w-]+\.[\w-]+$/.test(String(k || '')) ? { apikey: k, Authorization: 'Bearer ' + k } : { apikey: k }))(a), cache: 'no-store' });
       if (!r.ok) return { err: 'HTTP ' + r.status };
       const j = await r.json();
       const row = j && j[0];

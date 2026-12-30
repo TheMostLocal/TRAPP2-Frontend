@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z344';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z345';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -39588,12 +39588,21 @@ function setPortSupabaseConfig(url, anon) {
 // owner-only (RLS), so signed out the portfolio stays in this browser only.
 function portSupabaseConfigured() { return !!(getPortSupabaseUrl() && getPortSupabaseAnon() && portAuthSignedIn()); }
 
+// z345 (STATUS ⏰ 168 (a), Supabase retires the legacy anon / service_role keys in early 2027): a new publishable key
+// (sb_publishable_…) is not a JWT and goes on `apikey` only. Authorization: Bearer carries a signed-in session's token,
+// or a legacy anon key (a JWT) exactly as before - so today's requests don't change and a new key works once it's set.
+function _sbIsJwt(k) { return typeof k === 'string' && /^eyJ[\w-]*\.[\w-]+\.[\w-]+$/.test(k); }
+function _sbAuthHeaders(key, bearer) {
+  const h = { 'apikey': key };
+  const b = bearer || (_sbIsJwt(key) ? key : '');
+  if (b) h['Authorization'] = `Bearer ${b}`;
+  return h;
+}
+if (typeof window !== 'undefined') { window._sbAuthHeaders = _sbAuthHeaders; window._sbIsJwt = _sbIsJwt; }
 function _portSupabaseHeaders(extra) {
   const anon = getPortSupabaseAnon();
   const sess = _portAuthGet();
-  return Object.assign({
-    'apikey': anon,
-    'Authorization': `Bearer ${sess ? sess.access_token : anon}`,
+  return Object.assign(_sbAuthHeaders(anon, sess ? sess.access_token : ''), {
     'Content-Type': 'application/json',
   }, extra || {});
 }
@@ -39622,7 +39631,7 @@ async function _portAuthPost(path, body, bearer) {
   const anon = getPortSupabaseAnon();
   const r = await fetch(`${getPortSupabaseUrl()}/auth/v1/${path}`, {
     method: 'POST',
-    headers: { 'apikey': anon, 'Authorization': `Bearer ${bearer || anon}`, 'Content-Type': 'application/json' },
+    headers: Object.assign(_sbAuthHeaders(anon, bearer), { 'Content-Type': 'application/json' }),   // z345
     body: JSON.stringify(body || {}),
   });
   let j = null; try { j = await r.json(); } catch {}
@@ -40359,8 +40368,7 @@ function setAnalyticsSupabaseConfig(url, anon) {
 }
 function analyticsSupabaseConfigured() { return !!(getAnalyticsSupabaseUrl() && getAnalyticsSupabaseAnon()); }
 function _analyticsSupabaseHeaders() {
-  const anon = getAnalyticsSupabaseAnon();
-  return { 'apikey': anon, 'Authorization': `Bearer ${anon}` };
+  return _sbAuthHeaders(getAnalyticsSupabaseAnon());      // z345: Bearer only for a legacy (JWT) key
 }
 
 // Pull research grades from Supabase → reshape into the same {byTicker, metrics}
@@ -40518,13 +40526,13 @@ async function analyticsSupabaseLoadKV(category) {
 //   TRAPP2-ANALYTICS supabase/anon_write_lock.sql.
 function _analyticsWriteHeaders(extra) {
   const anon = getAnalyticsSupabaseAnon();
-  let bearer = anon;
+  let bearer = '';                                         // z345: no session -> the key's own rule (_sbAuthHeaders)
   try {   // z244: the owner's session when the analytics tables are in the PORT project (they are: one project)
     const sess = (typeof _portAuthGet === 'function') ? _portAuthGet() : null;
     const pu = (typeof getPortSupabaseUrl === 'function') ? getPortSupabaseUrl() : '';
     if (sess && sess.access_token && pu && pu === getAnalyticsSupabaseUrl()) bearer = sess.access_token;
   } catch {}
-  return { 'apikey': anon, 'Authorization': `Bearer ${bearer}`, 'Content-Type': 'application/json', ...(extra || {}) };
+  return { ..._sbAuthHeaders(anon, bearer), 'Content-Type': 'application/json', ...(extra || {}) };
 }
 if (typeof window !== 'undefined') window.analyticsPushStatus = () => _analyticsLastPushError;   // z244: 'not-owner' / 'forbidden' / …
 let _analyticsLastPushError = null;   // 'not-owner' | 'signed-out' | 'forbidden' | 'http-NNN' | 'network' | 'no-regime' | null
