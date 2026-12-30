@@ -294,7 +294,7 @@
     if (mods) L.push('modules: ' + mods);
     const list = allChecks(), n = counts(list);
     L.push('', `CHECKS - ${['error', 'stale', 'divergence', 'watch', 'ok'].map(k => `${n[k] || 0} ${k}`).join(' · ')}`);
-    if (w && w.review) L.push(`REVIEW - ${w.review.open} open in Review (data/review/open.json) · ${w.review.reviewed} reviewed`);
+    if (w && w.review) L.push(`REVIEW - ${w.review.total || w.review.open} cards open in Review (data/review/open.json${w.review.rest ? ' + rest.json' : ''}) · ${w.review.reviewed} reviewed`);
     list.forEach(c => {
       const s = SEV[c.sev] || SEV.watch;
       const rv = c.reviewed ? ` [${reviewedLabel(c)}]` : c.review ? ' [in Review]' : '';
