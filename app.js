@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z363';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z369';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -22317,6 +22317,7 @@ function recordFieldEdit(ticker, field, value, opts = {}) {
       const rq = loadReviewQueue();
       const dedupKey = `${tk}:${field}`;
       const filtered = rq.filter(x => !(x.type === 'fieldEdit' && x.dedupKey === dedupKey));
+      for (const x of rq) if (!filtered.includes(x)) _reviewSay(x.id, 'none', 'replaced', 'Replaced by a newer edit before you answered');   // z369
       filtered.unshift({
         id: `rev-${now}`, type: 'fieldEdit', dedupKey,
         ticker: tk, field, value: rec.value, oldValue: rec.oldValue,
@@ -36675,11 +36676,20 @@ function loadReviewQueue() {
   const res = loadReviewResolved();
   return _reviewQueueRaw().filter(x => x && !res[x.id]);
 }
+// z369: the answer in words for Review's history (reviewlog.js), said just before the item leaves the queue:
+// v = 'yes' accepted | 'no' declined | 'chg' changed | 'seen' reviewed or skipped, a = its code, w = in plain words
+function _reviewSay(id, v, a, w, ref) { try { if (window.ReviewLog) window.ReviewLog.say(id, { v, a, w, ref }); } catch {} }
 function saveReviewQueue(q) {
   try {
     // z137: whatever left the queue was decided - tombstone it (every resolve path ends here)
-    const keep = new Set((q || []).map(x => x.id)), gone = _reviewQueueRaw().filter(x => x && !keep.has(x.id)).map(x => x.id);
-    if (gone.length) { const m = loadReviewResolved(), at = new Date().toISOString(); for (const id of gone) m[id] = m[id] || at; saveReviewResolved(m); _xtrappSoon('review'); }
+    const keep = new Set((q || []).map(x => x.id)), left = _reviewQueueRaw().filter(x => x && !keep.has(x.id)), gone = left.map(x => x.id);
+    if (gone.length) {
+      const m = loadReviewResolved(), at = new Date().toISOString(), now = left.filter(x => !m[x.id]);
+      for (const id of gone) m[id] = m[id] || at;
+      saveReviewResolved(m);
+      try { if (window.ReviewLog) window.ReviewLog.took(now, at); } catch (e) { console.warn('[review] history not saved:', e.message); }   // z369: the whole record, kept for good
+      _xtrappSoon('review');
+    }
     localStorage.setItem(REVIEW_QUEUE_KEY, JSON.stringify(q || []));
   } catch {}
 }
@@ -36692,6 +36702,7 @@ function renderReviewHub() {
   if (typeof updateReviewBadge === 'function') { try { updateReviewBadge(); } catch {} }
   const body = document.getElementById('review-body');
   if (!body) return;
+  if (window.ReviewLog && window.ReviewLog.show(body)) return;   // z369: the answered items are on screen (the owner's device only)
   const queue = loadReviewQueue();
   const lex = (typeof loadLexicon === 'function') ? loadLexicon() : { bull: {}, bear: {}, meta: {} };
 
@@ -36726,7 +36737,7 @@ function renderReviewHub() {
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="btn" style="font-size:10px;background:var(--pos)" onclick="reviewFieldEditApprove('${q.id}')">✓ Approve (verify)</button>
         <button class="btn" style="font-size:10px;background:var(--neg)" onclick="reviewFieldEditReject('${q.id}')">✕ Revert to source</button>
-        <button class="btn btn-ghost" style="font-size:10px" onclick="reviewDismiss('${q.id}')">Keep as-is (skip)</button>
+        <button class="btn btn-ghost" style="font-size:10px" onclick="reviewDismiss('${q.id}','keep')">Keep as-is (skip)</button>
       </div>
     </div>`;
 
@@ -36740,7 +36751,7 @@ function renderReviewHub() {
       ${q.detail?`<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);margin-bottom:8px">${escapeHtml(q.detail)}${q.ticker?' · '+escapeHtml(q.ticker):''}${q.value!=null?' · '+escapeHtml(String(q.value)):''}</div>`:''}
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         ${(q.options||[]).map((o,i)=>`<button class="btn btn-ghost" style="font-size:10px" onclick="reviewGenericOption('${q.id}',${i})">${escapeHtml(o.label)}</button>`).join('')}
-        <button class="btn" style="font-size:10px;background:var(--pos)" onclick="reviewDismiss('${q.id}')">✓ OK / Confirm</button>
+        <button class="btn" style="font-size:10px;background:var(--pos)" onclick="reviewDismiss('${q.id}','ok')">✓ OK / Confirm</button>
         <button class="btn btn-ghost" style="font-size:10px" onclick="reviewDismiss('${q.id}')">Skip</button>
       </div>
     </div>`;
@@ -36871,7 +36882,7 @@ function renderReviewHub() {
       </div>
     </div>`;
 
-  body.innerHTML = dataSection + pendingSection + lexSection + otherSection + `
+  body.innerHTML = (window.ReviewLog ? window.ReviewLog.tabs(queue.length) : '') + dataSection + pendingSection + lexSection + otherSection + `
     <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--rule)">
       <div class="regime-section-title">XTRAPP BACKEND</div>
       <div class="gt-section-sub">The lexicon + tracked posts persist to the XTRAPP repo (data/xtrapp_data.json), wiring into the app like the other data feeds. Export to commit, and the app reads it back on load.</div>
@@ -36913,6 +36924,8 @@ function reviewConfirm(id, direction) {
       entryPrice: item.entryPrice, detailLabel: 'reviewed', postedAt: item.postedAt,
     }, direction);
   }
+  const read = item.brainGuess, word = { bullish: 'Bullish', bearish: 'Bearish', neutral: 'Neutral / noise' }[direction] || direction;   // z369
+  _reviewSay(id, direction === read ? 'yes' : 'chg', direction, read && direction !== read ? `${word}, where the model read ${read}` : word);
   saveReviewQueue(q.filter(x => x.id !== id));
   renderReviewHub();
   if (typeof flashStatus === 'function') flashStatus(`Confirmed ${direction} — model retrained`, 'success');
@@ -36922,7 +36935,10 @@ function reviewResolveTicker(id, ticker) {
   const item = q.find(x => x.id === id);
   if (item) { item.primaryTicker = ticker; item.type = 'sentiment'; saveReviewQueue(q); renderReviewHub(); }
 }
-function reviewDismiss(id) {
+function reviewDismiss(id, how) {                  // z369: 'ok' | 'keep' | 'said' (the caller named the answer) | nothing = Skip
+  if (how === 'ok') _reviewSay(id, 'yes', 'ok', 'OK, confirmed');
+  else if (how === 'keep') _reviewSay(id, 'seen', 'keep', 'Kept as it is, not verified');
+  else if (how !== 'said') _reviewSay(id, 'seen', 'skip', 'Skipped');
   saveReviewQueue(loadReviewQueue().filter(x => x.id !== id));
   renderReviewHub();
 }
@@ -36944,6 +36960,7 @@ function reviewFieldEditApprove(id) {
     if (r) { delete r._preOverride; if (typeof applyOverridesToRow === 'function') applyOverridesToRow(r); if (typeof normalizeRowFields === 'function') normalizeRowFields(r); }
     _researchCache = null;
   } catch {}
+  _reviewSay(id, 'yes', 'approve', 'Approved and verified');
   saveReviewQueue(loadReviewQueue().filter(x => x.id !== id));
   renderReviewHub();
   if (typeof flashStatus === 'function') flashStatus(`Verified ${n} change(s) for ${q.ticker} — now trumps fresh data + queued for XTRAPP`, 'success');
@@ -36963,6 +36980,7 @@ function reviewFieldEditReject(id) {
     if (r) { delete r._preOverride; if (typeof applyOverridesToRow === 'function') applyOverridesToRow(r); if (typeof normalizeRowFields === 'function') normalizeRowFields(r); }
     _researchCache = null;
   } catch {}
+  _reviewSay(id, 'no', 'revert', 'Reverted to the source');
   saveReviewQueue(loadReviewQueue().filter(x => x.id !== id));
   renderReviewHub();
   if (typeof flashStatus === 'function') flashStatus(`Reverted ${q.ticker} to source data`, 'success');
@@ -36990,6 +37008,7 @@ function _reviewApproveOne(q) {
     } else if (q.options && q.options.length && typeof reviewGenericOption === 'function') {
       reviewGenericOption(q.id, 0);
     } else {
+      _reviewSay(q.id, 'yes', 'ok', 'Approved as shown');
       saveReviewQueue(loadReviewQueue().filter(x => x.id !== q.id));
     }
     return true;
@@ -37002,10 +37021,12 @@ function reviewApproveSelected() {
   if (!checked.length) { if (typeof flashStatus === 'function') flashStatus('Select at least one item to approve', 'error'); return; }
   const queue = loadReviewQueue();
   let approved = 0;
+  if (window.ReviewLog) window.ReviewLog.bulk(checked.length > 1);   // z369: one press, several items
   for (const id of checked) {
     const q = queue.find(x => x.id === id);
     if (q && _reviewApproveOne(q)) approved++;
   }
+  if (window.ReviewLog) window.ReviewLog.bulk(false);
   renderReviewHub();
   if (typeof flashStatus === 'function') flashStatus(`Approved ${approved} selected item(s) — verified + queued for XTRAPP`, 'success');
 }
@@ -37018,11 +37039,14 @@ async function reviewAutoApproveAll() {
   if (!queue.length) return;
   if (typeof confirm === 'function' && !await appConfirm(`Auto-approve all ${queue.length} pending items, accepting the current value for each?`)) return;
   let approved = 0;
+  if (window.ReviewLog) window.ReviewLog.bulk(true);                 // z369: one press, several items
   for (const q of [...queue]) {
     if (_reviewApproveOne(q)) approved++;
   }
   // Belt-and-suspenders: clear anything that didn't self-remove (the data checks stay).
+  for (const q of loadReviewQueue()) if (q.type !== 'dataCheck') _reviewSay(q.id, 'yes', 'ok', q.primaryTicker ? `Approved as read: ${q.primaryTicker}` : 'Approved as shown');
   saveReviewQueue(loadReviewQueue().filter(q => q.type === 'dataCheck'));
+  if (window.ReviewLog) window.ReviewLog.bulk(false);
   renderReviewHub();
   if (typeof flashStatus === 'function') flashStatus(`Auto-approved ${approved} review item(s) — model retrained, changes queued for XTRAPP`, 'success');
 }
@@ -37040,6 +37064,7 @@ function reviewNewsConfirm(id) {
   const { item, article } = _findQueuedArticle(id);
   if (!item) return;
   setArticleFix(article, 'confirmed', article.tickers || (article.ticker ? [article.ticker] : []));
+  _reviewSay(id, 'yes', 'correct', `All correct${article.ticker ? ': ' + article.ticker : ''}`);
   saveReviewQueue(loadReviewQueue().filter(x => x.id !== id));
   if (typeof renderNewsFeed === 'function') { try { renderNewsFeed(); } catch {} }
   renderReviewHub();
@@ -37052,6 +37077,7 @@ function reviewNewsFix(id) {
   if (!raw) { if (typeof flashStatus === 'function') flashStatus('Enter the correct ticker first', 'error'); return; }
   const tickers = raw.split(/[,\s]+/).filter(Boolean);
   setArticleFix(article, 'fixed', tickers);
+  _reviewSay(id, 'chg', 'ticker', `Ticker fixed to ${tickers.join(', ')}`);
   saveReviewQueue(loadReviewQueue().filter(x => x.id !== id));
   if (typeof renderNewsFeed === 'function') { try { renderNewsFeed(); } catch {} }
   renderReviewHub();
@@ -37061,6 +37087,7 @@ function reviewNewsBad(id) {
   const { item, article } = _findQueuedArticle(id);
   if (!item) return;
   setArticleFix(article, 'bad', []);
+  _reviewSay(id, 'no', 'bad', 'Bad article, hidden from future pulls');
   saveReviewQueue(loadReviewQueue().filter(x => x.id !== id));
   if (typeof renderNewsFeed === 'function') { try { renderNewsFeed(); } catch {} }
   renderReviewHub();
@@ -37147,11 +37174,13 @@ function _afterThesisFix() {
 function reviewThesisConfirm(id) {
   const { item, thesis } = _findThesisForReview(id);
   if (thesis) thesis.reviewed = { decision: 'confirmed', at: new Date().toISOString() };
+  _reviewSay(id, 'yes', 'correct', 'Correct');
   _dequeue(id); _afterThesisFix();
   if (typeof flashStatus === 'function') flashStatus(thesis ? `Confirmed: ${thesis.ticker} ${thesis.direction} $${thesis.strike} by ${String(thesis.targetDate || '').slice(0, 10)} — it's in Data & Research → Probability` : 'Review item closed', 'success');
 }
 function reviewThesisFixTicker(id, ticker) {
   const { thesis } = _findThesisForReview(id);
+  _reviewSay(id, 'chg', 'ticker', `Ticker changed to ${ticker.toUpperCase()}${thesis && thesis.ticker !== ticker.toUpperCase() ? `, was ${thesis.ticker}` : ''}`);
   if (thesis) { thesis.ticker = ticker.toUpperCase(); thesis.snapshots = []; thesis.reviewed = { decision: 'ticker fixed', at: new Date().toISOString() }; }  // reset snapshots — different ticker
   _dequeue(id); _afterThesisFix();
   if (typeof flashStatus === 'function') flashStatus(`Thesis ticker → ${ticker.toUpperCase()}`, 'success');
@@ -37164,6 +37193,7 @@ function reviewThesisFixTickerInput(id) {
 function reviewThesisFlip(id) {
   const { thesis } = _findThesisForReview(id);
   if (thesis) { thesis.direction = thesis.direction === 'above' ? 'below' : 'above'; thesis.reviewed = { decision: 'direction flipped', at: new Date().toISOString() }; }
+  _reviewSay(id, 'chg', 'flip', `Direction flipped${thesis ? ' to ' + thesis.direction : ''}`);
   _dequeue(id); _afterThesisFix();
   if (typeof flashStatus === 'function') flashStatus(`Direction flipped → ${thesis?.direction}`, 'success');
 }
@@ -37172,6 +37202,7 @@ function reviewThesisDelete(id) {
   const tid = item && item.thesisId;
   _thesesLive();
   if (tid) { state.probability.theses = state.probability.theses.filter(t => t.id !== tid); _thesisTombstone(tid); }
+  _reviewSay(id, 'no', 'delete', 'Thesis deleted');
   _dequeue(id); _afterThesisFix();
   if (typeof flashStatus === 'function') flashStatus('Thesis deleted', 'success');
 }
@@ -37195,6 +37226,9 @@ function reviewGenericOption(id, optIdx) {
     renderReviewHub();
     return;
   }
+  // z369: which options stand by what the card showed and which turn it down; any other keeps its own words, no side taken
+  const YES = ['approveNewsFix', 'approveLeadershipEdit', 'confirmNewsRemoval', 'newsReportKeep'], NO = ['revertNewsFix', 'revertLeadershipEdit', 'restoreNewsArticle', 'newsReportRemove'];
+  if (opt) _reviewSay(id, YES.includes(opt.action) ? 'yes' : NO.includes(opt.action) ? 'no' : 'seen', opt.action || 'option', opt.label, { action: opt.action });
   _dequeue(id);
   renderReviewHub();
 }
@@ -37317,6 +37351,7 @@ function _buildXtrappPayload() {
     // Open review items so the human-in-the-loop queue follows you too.
     reviewQueue: (typeof loadReviewQueue === 'function') ? loadReviewQueue().filter(x => !(x && x.feed)) : [],   // z220: the data-check feed reloads itself
     reviewResolved: (typeof loadReviewResolved === 'function') ? loadReviewResolved() : {},   // z137
+    reviewHistory: window.ReviewLog ? window.ReviewLog.load() : [],                                // z369: every answered item, whole (reviewlog.js)
     finFixes: (window.FinMerge ? window.FinMerge.loadFixes() : {}),                                // z220: values entered in Review
     // Unified edit log + edits queue (timestamped manual edits: grades [3-mo TTL],
     // reclassifications, leadership, sector/function — all permanent except grades).
@@ -37614,7 +37649,7 @@ function _ghUrls(repo, path, owner, branch) {
 // Core committer — PUTs `obj` to owner/repo@branch:path via the Contents API.
 // Returns true on a real push, false if it fell back to clipboard + web editor.
 async function _ghCommit(target, obj, message) {
-  const json = (typeof obj === 'string') ? obj : JSON.stringify(obj, null, 2);
+  let json = (typeof obj === 'string') ? obj : JSON.stringify(obj, null, 2);
   const { api, edit } = _ghUrls(target.repo, target.path, target.owner, target.branch);
   const dest = `${target.owner}/${target.repo}`;
   const token = getGitHubToken();
@@ -37629,7 +37664,7 @@ async function _ghCommit(target, obj, message) {
     const headers = { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' };
     let sha;
     const cur = await fetch(`${api}?ref=${encodeURIComponent(target.branch)}`, { headers });
-    if (cur.ok) sha = (await cur.json()).sha;
+    if (cur.ok) { const meta = await cur.json(); sha = meta.sha; if (await _xtKeepHistory(obj, meta, `${api}?ref=${encodeURIComponent(target.branch)}`, headers)) json = JSON.stringify(obj, null, 2); }   // z369
     else if (cur.status !== 404) throw new Error('read HTTP ' + cur.status);
     const b64 = btoa(unescape(encodeURIComponent(json)));
     const put = await fetch(api, {
@@ -37814,9 +37849,30 @@ async function setGitHubToken() {
   flashStatus('GitHub token stored (this browser only) — repo saves are now one-tap', 'success');
 }
 if (typeof window !== 'undefined') window.setGitHubToken = setGitHubToken;
+// z369: a push replaces the whole file, so another device's answered Review items that this one hasn't loaded yet would be
+// lost. What the file holds is joined into the payload first (and into this device's list). -> did the payload change?
+// The file can't be read: throws, so nothing is replaced and the push is tried again. A broken file holds nothing to keep.
+async function _xtKeepHistory(payload, meta, api, headers) {
+  if (!payload || payload._schema !== 'valuatio-xtrapp-v1' || !window.ReviewLog) return false;
+  let txt;
+  if (meta && meta.encoding === 'base64' && meta.content) txt = decodeURIComponent(escape(atob(meta.content.replace(/\s/g, ''))));
+  else {                                          // over 1 MB GitHub sends the content only when asked for it raw
+    const r = await fetch(api, { headers: { ...headers, Accept: 'application/vnd.github.raw' }, cache: 'no-store' });
+    if (!r.ok) throw new Error('GitHub read failed: HTTP ' + r.status);
+    txt = await r.text();
+  }
+  let theirs = null;
+  try { theirs = JSON.parse(txt).reviewHistory; } catch { return false; }
+  if (!Array.isArray(theirs) || !theirs.length) return false;
+  const all = window.ReviewLog.merge(payload.reviewHistory, theirs);
+  if (JSON.stringify(all) === JSON.stringify(payload.reviewHistory)) return false;
+  payload.reviewHistory = all;
+  window.ReviewLog.mergeIn(theirs);
+  return true;
+}
 async function pushXtrappToGitHub(opts = {}) {
   const payload = _buildXtrappPayload();
-  const json = JSON.stringify(payload, null, 2);
+  let json = JSON.stringify(payload, null, 2);
   const token = localStorage.getItem(GH_TOKEN_KEY);
   if (!token) {
     if (opts.auto) { _xtSync.lastError = 'no GitHub token on this device'; return false; }
@@ -37832,7 +37888,7 @@ async function pushXtrappToGitHub(opts = {}) {
     // Need the current file's sha to update it (absent = first creation).
     let sha;
     const cur = await fetch(XTRAPP_FILE_API, { headers });
-    if (cur.ok) sha = (await cur.json()).sha;
+    if (cur.ok) { const meta = await cur.json(); sha = meta.sha; if (await _xtKeepHistory(payload, meta, XTRAPP_FILE_API, headers)) json = JSON.stringify(payload, null, 2); }   // z369
     else if (cur.status !== 404) throw new Error('GitHub read failed: HTTP ' + cur.status);
     // UTF-8 safe base64
     const b64 = btoa(unescape(encodeURIComponent(json)));
@@ -38323,6 +38379,7 @@ async function _fetchXtrappDataInner() {
     if (j.reviewResolved && typeof j.reviewResolved === 'object') {
       try { saveReviewResolved(Object.assign({}, j.reviewResolved, loadReviewResolved())); } catch {}
     }
+    if (window.ReviewLog) { try { window.ReviewLog.mergeIn(j.reviewHistory); } catch (e) { console.warn('[xtrapp] review history merge failed:', e.message); } }   // z369: both devices' answers, joined
     if (Array.isArray(j.reviewQueue) && typeof loadReviewQueue === 'function' && typeof saveReviewQueue === 'function') {
       try {
         const res = loadReviewResolved();

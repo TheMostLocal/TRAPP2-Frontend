@@ -20,6 +20,8 @@
 //  card's, or every card the current filter shows; fields without one stay open, nothing is written blank.
 //  "Use all Yahoo" takes Yahoo's figure on every SEC-vs-Yahoo card the filter shows. Same fixes, same notes as the
 //  one-field buttons (plus bulk: true), so a later re-check of suggested values can find exactly what was taken.
+//  z369: every answer given here goes into Review's history (reviewlog.js: what was asked, the answer, when) - the
+//  Answered view lists it. say() names the answer just before the card leaves; a card with fields still open is part().
 // ============================================================
 (function () {
   'use strict';
@@ -219,15 +221,20 @@
 
   // ---------------------------------------------------------------- the decisions ----
   const find = id => rawQ().find(x => x && x.id === id);
-  function decide(id) {                         // the hub's own resolve path: reviewResolved -> XTRAPP
-    if (typeof reviewDismiss === 'function') reviewDismiss(id);
+  const say = (id, v, a, w, ref) => { try { if (window.ReviewLog) window.ReviewLog.say(id, { v, a, w, ref }); } catch (e) {} };   // z369
+  const bulk = on => { try { if (window.ReviewLog) window.ReviewLog.bulk(on); } catch (e) {} };
+  function decide(id) {                         // the hub's own resolve path: reviewResolved -> XTRAPP (each caller says its answer first)
+    if (typeof reviewDismiss === 'function') reviewDismiss(id, 'said');
     else { writeQ(rawQ().filter(x => x && x.id !== id)); refreshHub(); }
   }
   function flash(msg, kind) { try { if (typeof flashStatus === 'function') flashStatus(msg, kind || 'success'); } catch (e) {} }
   function fixKey(f) { return `${f.stmt}|${f.period}|${f.field}`; }
-  function afterFix(q, handled) {
-    const left = (q.fields || []).filter((_, i) => !handled.has(i));
-    if (!left.length) { decide(q.id); return; }
+  const named = f => `${f.label || f.field}, ${String(f.stmt || '').endsWith('Quarterly') ? 'quarter' : 'year'} ending ${f.period}`;
+  function afterFix(q, handled, v, a, w) {      // z369: v, a, w = the answer, for Review's history
+    const left = (q.fields || []).filter((_, i) => !handled.has(i)), took = (q.fields || []).filter((_, i) => handled.has(i));
+    const ref = { fix: took.map(fixKey) };
+    if (!left.length) { say(q.id, v, a, w, ref); decide(q.id); return; }
+    try { if (window.ReviewLog) window.ReviewLog.part(Object.assign({}, q, { fields: took }), { v, a, w, ref, left: left.length }); } catch (e) {}
     const all = rawQ(), cur = all.find(x => x && x.id === q.id);
     if (cur) { cur.fields = left; writeQ(all); }
     refreshHub();
@@ -235,17 +242,17 @@
   function save(id) {
     const q = find(id);
     if (!q || !window.FinMerge) return;
-    const handled = new Set(); let bad = 0;
+    const handled = new Set(), typed = []; let bad = 0;
     (q.fields || []).forEach((f, i) => {
       const el = document.getElementById(`${domId(id)}-${i}`);
       const v = parseVal(el ? el.value : '');
       if (v == null) return;
       if (!isFinite(v)) { bad++; if (el) el.style.borderColor = 'var(--neg)'; return; }
       window.FinMerge.setFix(q.ticker, fixKey(f), { value: v, note: 'entered in Review' });
-      handled.add(i);
+      handled.add(i); typed.push(`${named(f)}: ${fmtV(v)}`);
     });
     if (bad) flash(`${bad} value${bad === 1 ? '' : 's'} not understood - use a number like 32.2B, 1,234 or 4.90`, 'error');
-    if (handled.size) { flash(`${q.ticker}: ${handled.size} value${handled.size === 1 ? '' : 's'} saved - XTRAPP syncs them; the page, the audit and the wrap read them`); afterFix(q, handled); }
+    if (handled.size) { flash(`${q.ticker}: ${handled.size} value${handled.size === 1 ? '' : 's'} saved - XTRAPP syncs them; the page, the audit and the wrap read them`); afterFix(q, handled, 'chg', 'value', 'Entered ' + typed.join(' · ')); }
     else if (!bad) flash('Enter a value, use the suggested one, or mark the field N/A', 'error');
   }
   function suggested(id, i) {
@@ -253,28 +260,30 @@
     if (!f || !f.suggested || num(f.suggested.value) == null || !window.FinMerge) return;
     window.FinMerge.setFix(q.ticker, fixKey(f), { value: f.suggested.value, note: 'suggested: ' + (f.suggested.how || '') });
     flash(`${q.ticker}: ${f.label || f.field} = ${fmtV(f.suggested.value)} (suggested) saved`);
-    afterFix(q, new Set([i]));
+    afterFix(q, new Set([i]), 'yes', 'suggested', `Used the suggested value. ${named(f)}: ${fmtV(f.suggested.value)}`);
   }
   function na(id, i) {
     const q = find(id), f = q && (q.fields || [])[i];
     if (!f || !window.FinMerge) return;
     window.FinMerge.setFix(q.ticker, fixKey(f), { na: true, note: 'not applicable (your review)' });
     flash(`${q.ticker}: ${f.label || f.field} marked not applicable`);
-    afterFix(q, new Set([i]));
+    afterFix(q, new Set([i]), 'no', 'na', `Marked not applicable: ${named(f)}`);
   }
   function useYahoo(id) {
     const q = find(id);
     if (!q || !q.values || num(q.values.yahoo) == null || !window.FinMerge || !q.stmt || !q.period || !q.field) return;
     window.FinMerge.setFix(q.ticker, `${q.stmt}|${q.period}|${q.field}`, { value: q.values.yahoo, note: "Yahoo's figure over the SEC's (your review)" });
     flash(`${q.ticker}: Yahoo's ${q.field} used`);
+    sayYahoo(q);
     decide(id);
   }
+  function sayYahoo(q) { say(q.id, 'chg', 'yahoo', `Used Yahoo's ${fmtV(q.values.yahoo)} in place of the SEC's ${fmtV(q.values.sec)}`, { fix: [`${q.stmt}|${q.period}|${q.field}`] }); }
   // z225 bulk fill: the one-field logic, applied to every field / card that has the value - never a blank
   function fillSuggested(q) {                   // -> number of fields filled on this card
     const idx = sugIdx(q);
     if (!idx.length || !window.FinMerge) return 0;
     idx.forEach(i => { const f = q.fields[i]; window.FinMerge.setFix(q.ticker, fixKey(f), { value: f.suggested.value, note: 'suggested: ' + (f.suggested.how || ''), bulk: true }); });
-    afterFix(q, new Set(idx));                  // a card with fields still open stays in Review with just those
+    afterFix(q, new Set(idx), 'yes', 'suggested', `Used the suggested value${idx.length === 1 ? '' : 's'}. ${idx.map(i => `${named(q.fields[i])}: ${fmtV(q.fields[i].suggested.value)}`).join(' · ')}`);   // a card with fields still open stays in Review with just those
     return idx.length;
   }
   function suggestedAll(id) {
@@ -290,7 +299,9 @@
     const ok = typeof appConfirm === 'function' ? await appConfirm(`Use the suggested value for ${total} field${total === 1 ? '' : 's'} on ${cards.length} card${cards.length === 1 ? '' : 's'}? Each is saved as a fix (it rides in XTRAPP to every device). Fields without a suggestion stay open.`) : true;
     if (!ok) return;
     let n = 0;
+    bulk(true);
     cards.forEach(q => { n += fillSuggested(find(q.id)); });
+    bulk(false);
     refreshHub();
     flash(`${n} suggested value${n === 1 ? '' : 's'} saved across ${cards.length} card${cards.length === 1 ? '' : 's'}`);
   }
@@ -299,14 +310,23 @@
     if (!cards.length || !window.FinMerge) return;
     const ok = typeof appConfirm === 'function' ? await appConfirm(`Use Yahoo's figure over the SEC's on ${cards.length} card${cards.length === 1 ? '' : 's'}? Each is saved as a fix (it rides in XTRAPP to every device).`) : true;
     if (!ok) return;
+    bulk(true);
     cards.forEach(q => {
       window.FinMerge.setFix(q.ticker, `${q.stmt}|${q.period}|${q.field}`, { value: q.values.yahoo, note: "Yahoo's figure over the SEC's (your review)", bulk: true });
+      sayYahoo(q);
       decide(q.id);
     });
+    bulk(false);
     refreshHub();
     flash(`Yahoo's figure used on ${cards.length} card${cards.length === 1 ? '' : 's'}`);
   }
-  function done(id) { decide(id); }
+  function done(id) {                           // z369: 'Keep mine' and 'Keep the SEC figure' press this too - the value in place stands
+    const q = find(id), v = (q && q.values) || {};
+    if (q && q.kind === 'manual' && num(v.manual) != null) say(id, 'yes', 'keep', `Kept yours, ${fmtV(v.manual)}`);
+    else if (q && q.kind === 'disagree' && num(v.yahoo) != null) say(id, 'yes', 'keep', `Kept the SEC figure, ${fmtV(v.sec)}`);
+    else say(id, 'seen', 'reviewed', 'Marked reviewed');
+    decide(id);
+  }
   function listText(q) {                        // z268: the card as plain text - what to change in data/tickers.txt
     return [`${q.book || ''} data/tickers.txt - ${q.lines.length} line${q.lines.length === 1 ? '' : 's'} (Valuatio symbol registry, ${String(q.asOf || '').slice(0, 10)})`]
       .concat(q.lines.map(x => `line ${x.line}: ${x.listed || x.symbol} - ${x.suggest}. ${x.why}${x.source ? ' [' + x.source + ']' : ''}`)).join('\n');
@@ -324,6 +344,7 @@
     const q = find(id);
     if (!q || !q.fixKey || !q.ticker || !window.FinMerge) return;
     window.FinMerge.clearFix(q.ticker, q.fixKey);
+    say(id, 'chg', 'sec', `Used the SEC's ${fmtV((q.values || {}).sec)} in place of yours`);
     decide(id);
     flash(`${q.ticker}: the SEC's figure is used - your value stays in the history (data/fin/manual_values.json)`);
   }
@@ -336,6 +357,7 @@
         saveReviewResolved(m);
       }
     } catch (e) {}
+    say(id, ans === 'yes' ? 'yes' : 'no', ans, ans === 'yes' ? 'Management' : 'Outside holder');
     decide(id);
     flash(ans === 'yes' ? 'Management - the stake counts as ownership held at the next SEC run (07:05 / 18:10 ET)' : 'An outside holder - never counted, not asked again');
   }
@@ -348,6 +370,7 @@
         saveReviewResolved(m);
       }
     } catch (e) {}
+    say(id, ans === 'same' ? 'yes' : 'no', ans, ans === 'same' ? 'Same person' : 'Different people');
     decide(id);                                 // -> reviewResolved[id], XTRAPP pushed within seconds
     flash(ans === 'same' ? 'Same person - merged in the SEC leadership at the next SEC run (07:05 / 18:10 ET)' : 'Different people - kept apart, not asked again');
   }
@@ -358,7 +381,10 @@
     const ok = typeof appConfirm === 'function' ? await appConfirm(`Mark these ${ids.length} data checks reviewed? They leave Review on every device and stay down until the problem changes.`) : true;
     if (!ok) return;
     const keep = new Set(ids);
+    bulk(ids.length > 1);
+    ids.forEach(id => say(id, 'seen', 'reviewed', 'Marked reviewed'));
     if (typeof saveReviewQueue === 'function' && typeof loadReviewQueue === 'function') saveReviewQueue(loadReviewQueue().filter(x => !keep.has(x.id)));
+    bulk(false);
     refreshHub();
     flash(`${ids.length} data checks marked reviewed`);
   }
