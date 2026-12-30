@@ -26,7 +26,7 @@
    ========================================================================== */
 (function () {
   'use strict';
-  const VER = 'z333';
+  const VER = 'z365';
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const base = () => {
@@ -603,6 +603,19 @@
   // every call while TRAPP2-1's copy doesn't answer). A new ticker now gets its own 'reading…' line at once, before
   // anything is awaited; a hidden section or no ticker leaves no line; one read per ticker runs at a time.
   function clearHost(host) { if (host && host.dataset.t) { host.innerHTML = ''; host.title = ''; host.dataset.t = ''; host.dataset.at = ''; } }
+  // z365 (SR-85 again, the 12-30 site check: SOL-USD read 'no pattern scan for 7203.T', PL=F 'PATTERN READ · SOL-USD', NQ=F
+  // EURGBP=X's, each for a few seconds): the summary's ticker line - what z333 follows - changes only when the new
+  // ticker's quote has loaded, seconds after Fetch & Value; until then the line kept the ticker before. While a ticker is
+  // loading (the Fetch button reads 'Loading…'), the line names THAT ticker at once, and a read of the one before writes
+  // nothing. The ticker in the box, as loadValuation reads it.
+  function loadingTicker() {
+    try {
+      const btn = document.getElementById('fetch-btn'), inp = document.getElementById('ticker');
+      if (!btn || !btn.disabled || !inp) return null;
+      const v = String(inp.value || '').trim().toUpperCase();
+      return v || null;
+    } catch (e) { return null; }
+  }
   async function renderPrediction() {
     const sec = $('#price-chart-section');
     if (!sec || sec.style.display === 'none') { clearHost($('#pat-pred')); return; }
@@ -614,6 +627,14 @@
       host = document.createElement('div'); host.id = 'pat-pred';
       const wrap = $('.price-chart-wrap', sec);
       if (wrap && wrap.nextSibling) sec.insertBefore(host, wrap.nextSibling); else sec.appendChild(host);
+    }
+    const next = loadingTicker();                                // z365: another ticker on its way in
+    if (next && next !== t) {
+      if (host.dataset.t !== next || host.dataset.at !== 'wait') {
+        host.title = ''; host.innerHTML = `<span class="k">PATTERN READ · ${esc(next)}</span><span>reading…</span>`;
+        host.dataset.t = next; host.dataset.at = 'wait';
+      }
+      return;
     }
     const busy = /^busy:(\d+)$/.exec(host.dataset.at || '');      // a read for this ticker under way (a stuck one is retried after 15 s)
     if (host.dataset.t === t && (host.dataset.at === String(P.loadedAt) || (busy && Date.now() - +busy[1] < 15000))) return;
@@ -682,7 +703,18 @@
       const c = $('.ta-chart-section'); if (c && c.scrollIntoView) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
   }
   window.patternRead = t => (P.current ? predictPattern(String(t).toUpperCase()) : null);
-  window.__patternsTest = { P, predictPattern, shownTicker, renderPrediction, loadShared };       // z240: tests/run.js; z325: + renderPrediction
+  window.__patternsTest = { P, predictPattern, shownTicker, renderPrediction, loadShared, loadingTicker };       // z240: tests/run.js; z325: + renderPrediction; z365: + loadingTicker
+
+  // z365 (SR-85): the line follows a switch the moment it happens - when Fetch & Value starts or ends and when the summary's
+  // ticker changes - not only on the 1.2 s poll below (z333's 'up to ~2 s' window, seen live 12-29)
+  try {
+    if (typeof MutationObserver === 'function') {
+      const mo = new MutationObserver(() => { try { renderPrediction(); } catch (e) {} });
+      const fb = document.getElementById('fetch-btn'), tic = document.getElementById('s-tic');
+      if (fb) mo.observe(fb, { attributes: true, attributeFilter: ['disabled'] });
+      if (tic) mo.observe(tic, { childList: true, characterData: true, subtree: true });
+    }
+  } catch (e) {}
 
   // Follows CHANGES of the TA ticker only, so a ticker opened from the signals
   // list (or openPatterns()) stays put until the TA ticker itself changes.

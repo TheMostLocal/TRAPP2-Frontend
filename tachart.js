@@ -79,10 +79,16 @@
       return { code: c, sym };
     } catch (e) { return null; }
   }
+  // z365 (SR-240): a future the exchange quotes in US cents (corn, wheat, soybeans, coffee, sugar, cotton) has its history in
+  // cents, and the chart printed it with a '$' ('$443.25' for 443.25 cents a bushel). CENTS = 0.01 while such a chart
+  // renders: every price it prints is in dollars, to the quarter cent ($4.4325), as the quote above it. The lines and the
+  // indicators stay as they are (a ratio of two prices doesn't change).
+  let CENTS = 1;
   function usd(v, d) {
     if (!fin(v)) return '—';
     if (UNIT) return (v < 0 ? '−' : '') + UNIT.sym + uNum(Math.abs(v)) + UNIT.suf;
     if (LOCAL) { const a = Math.abs(v); if (d == null) d = a >= 1000 ? 0 : a >= 1 ? 2 : a >= 0.01 ? 3 : 4; return (v < 0 ? '−' : '') + LOCAL.sym + num(a, d); }
+    if (CENTS !== 1) return usdRaw(v * CENTS, d == null ? 4 : Math.max(d, 4));
     return usdRaw(v, d);
   }
   const pct = (v, d = 1) => !fin(v) ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + num(Math.abs(v), d) + '%';
@@ -393,6 +399,11 @@
       const d = step != null ? Math.max(0, Math.min(8, -Math.floor(Math.log10(step) + 1e-9))) : (a >= 100 ? 0 : a >= 1 ? 2 : 4);
       return (v < 0 ? '−' : '') + UNIT.sym + num(a, Math.min(d, a >= 1000 ? 0 : 8));
     }
+    if (CENTS !== 1) {                // z365: cents on the axis, dollars on the label - two to four decimals as the step needs
+      const w = v * CENTS, st = step != null ? step * CENTS : null;
+      let dd = 4; if (st != null) for (dd = 2; dd < 4 && Math.abs(Math.round(st * 10 ** dd) - st * 10 ** dd) > 1e-6; dd++);   // $0.0025 steps: 4
+      return (w < 0 ? '−$' : '$') + num(Math.abs(w), dd);
+    }
     if (a >= 1e5) return '$' + num(v / 1e3, 0) + 'K';
     const d = step != null ? Math.max(0, Math.min(4, -Math.floor(Math.log10(step) + 1e-9))) : (a >= 100 ? 0 : a >= 1 ? 2 : 3);
     return '$' + num(v, Math.min(d, a >= 1000 ? 0 : 4));
@@ -545,6 +556,8 @@
     UNIT = U ? { sym: U.sym, suf: U.suf } : null;
     LOCAL = U ? null : localCcy(T);            // z298: no UNITS - a foreign listing's prices in its own currency, said so
     if (LOCAL) hints.push(`<span class="h">Prices in ${esc(LOCAL.code)}, the listing's own currency (the quote above is in US dollars)</span>`);
+    CENTS = !U && !LOCAL && typeof usCentsQuote === 'function' && usCentsQuote(T, typeof state !== 'undefined' ? state.stock : null) ? 0.01 : 1;   // z365
+    if (CENTS !== 1) hints.push(`<span class="h">Prices in US dollars: the exchange quotes ${esc(T)} in US cents, shown here in dollars as the quote above</span>`);
     if (U && U.pend.length) Promise.all(U.pend).then(scheduleRender).catch(() => {});
     const nat = U ? U.nat : P.closes;          // what the line and the indicators are in: the unit per bar, or the listing price
     const indN = key => (U ? indU(P, U, key) : ind(P, key));
