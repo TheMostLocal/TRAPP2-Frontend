@@ -110,7 +110,7 @@
       const w = whoSaid(t);
       const on = t.ticker ? ` · on ${esc(t.ticker)}` : t.on ? ` · on ${esc(t.on)}` : '';
       return `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);line-height:1.6">🎯 PRICE TARGET ${esc(ACT[t.action] || 'at')} <b style="color:var(--ink)">${esc(money(t.cur, t.value))}</b>`
-        + `${t.from != null ? ` from ${esc(money(t.cur, t.from))}` : ''}${t.rating ? ` · ${esc(t.rating)}` : ''}${on} · <span title="${esc(w.long)}">said by ${esc(w.short)}${t.by && t.by.kind === 'analyst' ? '' : t.by && t.by.kind === 'author' ? ' (the author)' : ''}</span></div>`
+        + `${t.from != null ? ` from ${esc(money(t.cur, t.from))}` : ''}${t.rating ? ` · ${esc(t.rating)}` : ''}${on} · <span title="${esc(w.long)}">said by ${esc(w.short)}${t.by && t.by.kind === 'author' && t.by.name ? ' (the author)' : ''}</span></div>`
         + `<div style="font-size:11px;color:var(--ink);font-style:italic;margin:2px 0 6px">“${esc(t.quote || '')}” <span style="font-style:normal;font-family:var(--mono);font-size:9px;color:var(--ink-faint)">- the ${esc(t.where || 'text')}, word for word</span></div>`;
     }).join('') + `</div>`;
   }

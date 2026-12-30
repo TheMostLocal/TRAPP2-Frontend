@@ -34,12 +34,22 @@ function invLogit(x) { return 1 / (1 + Math.exp(-x)); }
 
 function sigmoid(x, k = 1) { return 1 / (1 + Math.exp(-k * x)); }
 
-function probHistorical(history, currentPrice, strike, direction, daysAhead) {
-  if (!history || history.length < 30) return null;
+// z350 (SR-137: 'CRWV below $100' read 54 % with the price at $57). Two things were wrong. The deadline is in calendar days
+// and was used as trading days, so a year counted as 1.45. And the stock's own past return was carried forward as if it were
+// known: an average over a few years pins the future down only to +- volatility / sqrt(years) (90 % a year over 2 years:
+// +- 64 points), so it now counts against the 10-year Treasury yield by exactly that, with true yearly returns taken to
+// differ by about 5 points between stocks. `prior` is what an asset earns with nothing known (0 for futures and FX).
+const DRIFT_SPREAD = 0.05;
+function probHistorical(history, currentPrice, strike, direction, daysAhead, prior = 0.045) {
+  // one close per day (today's ticks share one date)
+  const byDay = new Map();
+  (history || []).forEach((h, k) => { if (h && h.price > 0) byDay.set(h.date ? String(h.date).slice(0, 10) : k, h.price); });
+  const px = [...byDay.values()], keys = [...byDay.keys()];
+  if (px.length < 30) return null;
   // Daily log returns
   const returns = [];
-  for (let i = 1; i < history.length; i++) {
-    const r = Math.log(history[i].price / history[i - 1].price);
+  for (let i = 1; i < px.length; i++) {
+    const r = Math.log(px[i] / px[i - 1]);
     if (isFinite(r)) returns.push(r);
   }
   if (returns.length < 20) return null;
@@ -47,19 +57,30 @@ function probHistorical(history, currentPrice, strike, direction, daysAhead) {
   const variance = returns.reduce((s, r) => s + (r - mu) ** 2, 0) / (returns.length - 1);
   const sigma = Math.sqrt(variance);
   if (!isFinite(sigma) || sigma <= 0) return null;
-  // Project to T trading days
-  const T = daysAhead;
-  const meanLogP = Math.log(currentPrice) + mu * T;
-  const sdLogP = sigma * Math.sqrt(T);
-  // P(P_T > K) for direction='above'; otherwise complement
-  const z = (Math.log(strike) - meanLogP) / sdLogP;
-  const probAbove = 1 - normCdf(z);
+  // how many closes a year this history has: about 252 for a stock, 365 for a coin
+  const span = typeof keys[0] === 'string' ? (Date.parse(keys[keys.length - 1]) - Date.parse(keys[0])) / (365.25 * 864e5) : 0;
+  const perYear = span > 0.05 ? returns.length / span : 252, years = returns.length / perYear;
+  const vol = sigma * Math.sqrt(perYear);
+  const past = mu * perYear + vol * vol / 2;                                  // the past yearly return, not its log
+  const trust = DRIFT_SPREAD ** 2 / (DRIFT_SPREAD ** 2 + vol * vol / years);  // how much of it to believe
+  const drift = prior + trust * (past - prior);
+  const T = Math.max(1, daysAhead) / 365.25;
+  const z = (Math.log(strike / currentPrice) - (drift - vol * vol / 2) * T) / (vol * Math.sqrt(T));
+  const probAbove = 1 - normCdf(z);                                           // P(P_T > K)
   return {
     p: direction === 'above' ? probAbove : 1 - probAbove,
-    annualizedVol: sigma * Math.sqrt(252),
-    annualizedDrift: mu * 252,
-    realizedVol52w: sigma * Math.sqrt(252),
+    annualizedVol: vol,
+    annualizedDrift: drift,
+    pastReturn: past,
+    trust,
+    years,
+    realizedVol52w: vol,
   };
+}
+// what an asset is expected to earn when its past says little: the 10-year yield; nothing for a future or a currency
+function _driftPrior(ticker) {
+  if (typeof classifyAsset === 'function' && ['future', 'fx'].includes(classifyAsset(ticker))) return 0;
+  try { return riskFree10Y().pct / 100; } catch (e) { return 0.045; }
 }
 
 function probValuation(ticker, currentPrice, strike, direction) {
@@ -82,6 +103,8 @@ function probValuation(ticker, currentPrice, strike, direction) {
 function resolveMacroETF(rowOrSector) {
   if (typeof rowOrSector === 'string') return sectorNameToETF(rowOrSector);
   if (!rowOrSector) return null;
+  // z350: a future, a currency, a coin or an index has no sector fund ('Precious Metals' made gold a Materials stock)
+  if (rowOrSector.ticker && typeof classifyAsset === 'function' && ['future', 'fx', 'crypto', 'index', 'option'].includes(classifyAsset(rowOrSector.ticker))) return null;
   return sectorNameToETF(rowOrSector.sector)
       || sectorNameToETF(rowOrSector.subSector)
       || sectorNameToETF(rowOrSector.industry)
@@ -263,12 +286,14 @@ function probCrossSignals(thesis, sbRow, currentPrice) {
       // Net easing pressure in [-1, 1]: positive = cuts expected
       const easingPressure = Math.max(-1, Math.min(1, -fed.expectedBpsChange / 75)); // -75bps → +1.0
       // Sector sensitivity sign: +1 = benefits from cuts, -1 = hurt by cuts
-      const sector = (sbRow?.sector || sbRow?.subSector || '').toLowerCase();
+      // z350 (SR-165): the industry too - the books say 'Consumer Cyclical' for a homebuilder and 'Consumer Defensive' for
+      // staples, so neither word was ever found in the sector alone
+      const sector = [sbRow?.sector, sbRow?.subSector, sbRow?.industry].filter(Boolean).join(' · ').toLowerCase();
       let sensitivity = 0;
-      if (/real estate|reit|utilities|homebuild|residential|construction/.test(sector)) sensitivity = 1;
+      if (/real estate|reit|utilities|homebuild|residential construction/.test(sector)) sensitivity = 1;
       else if (/technology|software|growth|biotech|semiconductor/.test(sector)) sensitivity = 0.6; // long-duration growth
       else if (/bank|financial|insurance/.test(sector)) sensitivity = -0.5; // banks' NIM can compress when cutting
-      else if (/energy|materials|staples/.test(sector)) sensitivity = 0.1;
+      else if (/energy|materials|staples|consumer defensive/.test(sector)) sensitivity = 0.1;
       if (sensitivity !== 0) {
         // Combine: easing × positive-sensitivity → bullish push
         const push = easingPressure * sensitivity;  // [-1, 1]
@@ -396,7 +421,7 @@ async function computeThesisProbability(thesis) {
 
   // 1. Historical
   const hist = await getPriceHistory(ticker).catch(() => null);
-  const histResult = probHistorical(hist, currentPrice, thesis.strike, thesis.direction, thesisRemainingDays(thesis));
+  const histResult = probHistorical(hist, currentPrice, thesis.strike, thesis.direction, thesisRemainingDays(thesis), _driftPrior(ticker));
   const histDiag = {
     historyFound: !!hist,
     historyLength: hist?.length || 0,
@@ -447,7 +472,12 @@ async function computeThesisProbability(thesis) {
     cross: crossResult?.p ?? null,
     manual: manualP,
   };
-  const blended = blendProbabilities(components, thesis.weights);
+  // z350 (SR-137): the macro quad, the cross-signals and your own prior left at 50 % say nothing about THIS price level: at
+  // 50 % they mean 'no view'. Averaged in as '50 %' they pulled every call towards a coin toss, however far past its level
+  // the price was. They now lean on the price odds: a neutral one leaves them as they are.
+  const base = histResult ? histResult.p : null;
+  const lean = p => (p == null || base == null ? p : invLogit(logit(base) + logit(p)));
+  const blended = blendProbabilities({ ...components, macro: lean(components.macro), cross: lean(components.cross), manual: manualP === 0.5 ? null : manualP }, thesis.weights);
 
   return {
     currentPrice,
@@ -619,7 +649,7 @@ function _wireAnalystPaste(host) {
       ticker: c.ticker, target: c.target == null ? null : c.target, date: c.date, kind: c.kind || null, targetLow: c.targetLow, targetHigh: c.targetHigh }));
     parsed = r.calls.map(c => Object.assign(c, { already: existing.some(e => A.sameCall(e, c)) }));
     const msg = host.querySelector('#ac-msg');
-    const today = new Date().toISOString().slice(0, 10);
+    const today = etTradingDate();                        // z350: New York's day
     msg.innerHTML = `${parsed.length} call(s) read${parsed.filter(c => c.already).length ? ` · ${parsed.filter(c => c.already).length} already logged (unticked)` : ''}`
       + (r.dayWords && postedAt === today ? ' · <span style="color:var(--amber)">weekday words found - set "Posted on" to the post\'s date</span>' : '')
       + (r.warnings.length ? ` · <span style="color:var(--neg)">${esc(r.warnings.join('; '))}</span>` : '');
@@ -674,7 +704,7 @@ function renderCallsView(host) {
   _ensureCallsCSS();
   const calls = loadCalls();
   const sources = loadCallSources();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = etTradingDate();                          // z350: New York's day
   const scored = calls.map(scoreCall).sort((a, b) => (a.date < b.date ? 1 : -1));
   // z307: a range call's result in words (rangeCallOutcome in app.js)
   const money$ = v => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -707,7 +737,7 @@ function renderCallsView(host) {
       <td style="font-weight:700;color:${c.retPct == null ? 'var(--ink-faint)' : c.retPct >= 0 ? 'var(--pos)' : 'var(--neg)'}">${c.retPct == null ? (c.rawPct == null ? '—' : (c.rawPct >= 0 ? '+' : '') + c.rawPct + '%') : (c.retPct >= 0 ? '+' : '') + c.retPct + '%'}</td>
       <td style="max-width:260px">${chip(c)} <span style="font-size:9.5px;color:var(--ink-dim)">${escH(c.reason || '')}</span></td>
       <td style="color:var(--ink-faint)">${c.days != null ? c.days + 'd' : '—'}</td>
-      <td style="white-space:nowrap">${c.status === 'open' && c.direction !== 'neutral' ? `<button class="btn btn-ghost" data-callclose="${escH(c.id)}" data-callas="${c.kind === 'range' || c.kind === 'ceiling' || c.kind === 'floor' || c.kind === 'avoid' ? 'win' : c.target != null ? 'loss' : (c.retPct > 0 ? 'win' : 'loss')}" style="font-size:9px;padding:2px 7px" title="Close this call out">Close out</button> ` : ''}<button class="btn btn-ghost" data-callrm="${escH(c.id)}" style="font-size:9px;padding:2px 7px">✕</button></td>
+      <td style="white-space:nowrap">${c.status === 'open' && c.direction !== 'neutral' ? `<button class="btn btn-ghost" data-callclose="${escH(c.id)}" data-callkind="${['range', 'ceiling', 'floor', 'avoid'].includes(c.kind) ? 'held' : 'rating'}" data-callas="${c.kind === 'range' || c.kind === 'ceiling' || c.kind === 'floor' || c.kind === 'avoid' ? 'win' : c.target != null ? 'loss' : (c.retPct > 0 ? 'win' : 'loss')}" style="font-size:9px;padding:2px 7px" title="Close this call out">Close out</button> ` : ''}<button class="btn btn-ghost" data-callrm="${escH(c.id)}" style="font-size:9px;padding:2px 7px">✕</button></td>
     </tr>`).join('');
   const openNow = scored.filter(c => c.status === 'open' && c.direction !== 'neutral');
   const openRet = openNow.filter(c => c.retPct != null);
@@ -795,7 +825,8 @@ function renderCallsView(host) {
   host.querySelectorAll('[data-callclose]').forEach(b => b.addEventListener('click', () => {   // z330
     const id = b.getAttribute('data-callclose'), as = b.getAttribute('data-callas');
     const q = as === 'loss' ? 'Close this call out as a LOSS? It stops counting as open (a target not reached, or a rating behind).'
-      : 'Close this call out as HELD (a win)? It was never broken; it stops counting as open.';
+      : b.getAttribute('data-callkind') === 'held' ? 'Close this call out as HELD (a win)? It was never broken; it stops counting as open.'
+        : 'Close this rating out as a WIN? The price has gone its way so far; it stops counting as open.';      // z350: a rating isn't 'held'
     if (typeof confirm === 'function' && !confirm(q)) return;
     if (typeof closeOutCall === 'function') closeOutCall(id, as);
     renderProbabilityTab();
@@ -1404,7 +1435,7 @@ function renderThesisCard(thesis, result) {
         // now. We keep at most one snapshot per calendar day (latest wins) and
         // cap the history at 120 points to bound storage.
         if (!Array.isArray(thesis.probTimeline)) thesis.probTimeline = [];
-        const todayKey = new Date().toISOString().slice(0, 10);
+        const todayKey = etTradingDate();
         const last = thesis.probTimeline[thesis.probTimeline.length - 1];
         if (!last || last.date !== todayKey) {
           thesis.probTimeline.push({ date: todayKey, prob: blended, price: currentPrice });
@@ -1454,7 +1485,7 @@ function renderThesisCard(thesis, result) {
         ${compCell('ai', 'AI Inference', components.ai, weights.ai,
           details.ai?.interpretation || (details.ai?.error || 'Need 30+ days of history'))}
         ${compCell('hist', 'Historical', components.hist, weights.hist,
-          details.hist ? `Realized vol ${(details.hist.realizedVol52w * 100).toFixed(0)}% ann`
+          details.hist ? `<span title="The past ${(details.hist.years || 0).toFixed(1)} years returned ${((details.hist.pastReturn || 0) * 100).toFixed(0)}% a year. A record that short, at this volatility, is ${Math.round((details.hist.trust || 0) * 100)}% believed; the rest is the 10-year Treasury yield (nothing for futures and currencies).">Vol ${(details.hist.realizedVol52w * 100).toFixed(0)}% · drift ${((details.hist.annualizedDrift || 0) * 100).toFixed(1)}% a year</span>`
             : result.diagnostics?.hist?.historyFound
               ? `Only ${result.diagnostics.hist.historyLength} days · need 30+`
               : 'No price history in sheet')}
@@ -1743,7 +1774,7 @@ async function probAIInference(thesis, sbRow) {
   const features = {};
 
   // 1. Log-normal baseline (the original historical signal)
-  const baseline = probHistorical(history, currentPrice, strike, direction, daysAhead);
+  const baseline = probHistorical(history, currentPrice, strike, direction, daysAhead, _driftPrior(ticker));
   features.baseline = baseline?.p ?? 0.5;
 
   // 2. Momentum

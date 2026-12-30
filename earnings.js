@@ -69,7 +69,7 @@
   function allView(se, today) {
     const rows = Object.entries((S.cal && S.cal.tickers) || {});
     const q = se.quarter || {}, from = q.from || '';
-    today = today || new Date().toISOString().slice(0, 10);
+    today = today || new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });   // z350: New York's day (UTC's is tomorrow after 7 PM)
     const sec = sectorMap();
     const rep = [], up = [];
     for (const [t, c] of rows) {
@@ -82,7 +82,7 @@
     up.sort((a, b) => a.date.localeCompare(b.date) || a.ticker.localeCompare(b.ticker));
     const dec = rep.filter(r => r.est != null), beat = dec.filter(r => r.act > r.est).length, miss = dec.filter(r => r.act < r.est).length;
     const sur = dec.filter(r => r.est).map(r => (r.act - r.est) / Math.abs(r.est)).sort((a, b) => a - b);
-    const med = sur.length ? sur[Math.floor(sur.length / 2)] : null;
+    const med = sur.length ? (sur[Math.floor((sur.length - 1) / 2)] + sur[Math.floor(sur.length / 2)]) / 2 : null;   // z350: an even count's median is the mean of the middle two
     const rv = rep.filter(r => r.revEst != null && r.revAct != null), rbeat = rv.filter(r => r.revAct > r.revEst).length;
     return { rows: rows.length, rep, up, beat, miss, dec: dec.length, med, rv: rv.length, rbeat };
   }

@@ -90,6 +90,13 @@
   const sp = x => (x == null || !isFinite(x) ? '—' : `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1)}%`);
   const sh = x => (x == null || !isFinite(x) ? '—' : `${Math.round(x * 100)}%`);
   const num = (x, nd) => (x == null || !isFinite(x) ? '—' : (+x).toFixed(nd));
+  // z350 (SR-104): the header read 'normal, steady' over a box saying 'a credit-stress episode is on'. Both are right - the
+  // level is ordinary, the widening from the 6-month low isn't undone - so the header now says the second half too.
+  function episodeLine(doc) {
+    const hy = doc && doc.series && doc.series.hy, e = hy && ((doc.now || {}).episodeOn || []).includes('hy') && hy.episode;
+    if (!e || hy.gap == null) return '';
+    return `The level is ${esc(hy.band || 'ordinary')}, but the widening that began ${day(e.start)} is not over: still ${Math.round(hy.gap * 100)} bp above its 6-month low (it ends when the gap is under 50 bp).`;
+  }
   function contextHtml(doc) {
     const note = t => `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">${t}</div>`;
     if (!doc || !doc.series || !doc.series.hy) return note("Credit in context arrives with TRAPP2-ANALYTICS' next Today's Trends run (data/derived/credit_context.json).");
@@ -237,6 +244,7 @@
           ${r ? `<div style="font-family:var(--mono);font-size:15px;font-weight:700;color:${r.regime[1]}">${r.regime[0]} · ${Math.round(r.hyBp)} bp</div>` : ''}
           <div style="margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--ink-faint)">ICE BofA via FRED · ${esc(asOf)}</div></div>
         <div style="font-family:var(--mono);font-size:10.5px;color:var(--ink);margin-top:6px;line-height:1.6">${r ? esc(r.text) : 'High-yield spreads not in the data yet.'}</div>
+        <div id="cr-episode" style="font-family:var(--mono);font-size:10px;color:var(--amber);margin-top:3px;line-height:1.6"></div>
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px">Bands for the junk spread: tight &lt; 300 bp · normal &lt; 450 · wide &lt; 650 · stressed &lt; 900 · distressed beyond. Context, not a signal: the bot records it on every trade.</div>
       </section>
       <section class="company-card" style="margin:0 0 12px" id="cr-context"><div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">Loading credit in context…</div></section>
@@ -249,7 +257,10 @@
       <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);line-height:1.6;margin-bottom:12px">Sources: ICE BofA indices (FRED; ICE limits FRED to ~3 years), Moody's seasoned yields (FRED, since 1986), FINRA TRACE (official API, noncommercial use), the books' ETF closes. Not wired, by design: BondTerminal (paid terminal), aistockwire / CCIR / ZeroHedge (articles and research pages without a data feed — scraping them would break their terms and break on any redesign). Single bonds (e.g. CoreWeave's 2030–2032 notes) can come from FINRA's TRACE trade data with the same credentials — next step once connected.</div>`;
     host.querySelectorAll('[data-cr-pick]').forEach(tr => tr.onclick = () => { S.pick = tr.dataset.crPick; drawChart(d); host.querySelector('#cr-chart').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
     drawChart(d);
-    loadContext().then(doc => { const el = host.querySelector('#cr-context'); if (el && host.isConnected) el.innerHTML = contextHtml(doc); }).catch(() => {});   // z247
+    loadContext().then(doc => {
+      const el = host.querySelector('#cr-context'); if (el && host.isConnected) el.innerHTML = contextHtml(doc);   // z247
+      const n = host.querySelector('#cr-episode'); if (n && host.isConnected) n.textContent = episodeLine(doc);      // z350
+    }).catch(() => {});
     const etf = await etfHtml();
     const box = host.querySelector('#cr-etfs');
     if (box) { box.innerHTML = etf || '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No ETF history.</div>';
@@ -267,5 +278,5 @@
       changeFmt: isSpread ? ((v, b) => `${v >= b ? '+' : '−'}${Math.abs(Math.round(v - b))} bp`) : isTR ? null : ((v, b) => `${v >= b ? '+' : '−'}${Math.abs(v - b).toFixed(2)} pp`),
       fmt: v => (isSpread ? Math.round(v) + ' bp' : isTR ? v.toFixed(1) : v.toFixed(2) + '%'), axisFmt: v => (isSpread ? Math.round(v) + '' : isTR ? Math.round(v) + '' : v.toFixed(1) + '%') });
   }
-  window.CreditTab = { render, load, _read: read, _back: back, _pctile: pctile, _regimeOf: regimeOf, _contextHtml: contextHtml, version: 'z248' };
+  window.CreditTab = { render, load, _read: read, _episodeLine: episodeLine, _back: back, _pctile: pctile, _regimeOf: regimeOf, _contextHtml: contextHtml, version: 'z248' };
 })();

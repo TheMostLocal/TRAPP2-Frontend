@@ -94,17 +94,50 @@ test('F5 option P/L per structure - debit spread, long call, long put', () => {
 });
 
 // ------------------------------------------------------------------------------------------------ SR-F4 ---
+const OPT_MATHS = ['_optN', '_opt76', '_opt76Iv', '_optYears', '_optGreeks', '_optWing'];
+const OPT_LIVE = 'const _optLive = o => !!(o && o.bid > 0 && o.ask >= o.bid);\n';                 // app.js, word for word (checked in Z350)
 test('F4 skew / term - one convention: the app computes exactly what the pipeline card shows (same chain)', () => {
   const fx = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'options_chain_syn.json'), 'utf8'));
-  const { optionsSkewTerm } = load(['_optIvOf', 'optionsSkewTerm']);
-  const r = optionsSkewTerm(fx.chain);
-  assert.deepStrictEqual(r, { skew25: fx.expect.skew25, termSlope: fx.expect.termSlope, atmIv30: fx.expect.atmIv30, dte30: fx.expect.dte30 });
-  assert.ok(r.skew25 > 0, 'puts richer reads +');                         // +5.0 pts
+  // z350: a real chain (AAPL, 12-29 1551 ET) and what TRAPP2-OPTIONS' z347 code reads on it
+  const rx = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'options_chain_z350.json'), 'utf8'));
+  const { optionsSkewTerm } = load(['_optIvOf', ...OPT_MATHS, 'optionsSkewTerm'], { pre: OPT_LIVE });
+  const r = optionsSkewTerm(rx.chain);
+  for (const k of ['skew25', 'skewErr', 'termSlope', 'atmIv30']) near(r[k], rx.expect[k], 0.00011, k);
+  assert.ok(r.skewExpiry === rx.expect.skewExpiry && r.dte30 === rx.expect.dte30);
+  assert.ok(r.skew25 > 0, 'puts richer reads +');
+  const bare = JSON.parse(JSON.stringify(rx.chain));
+  for (const e of bare.expiries) for (const o of [...e.calls, ...e.puts]) { o.bid = 0; o.ask = 0; }
+  assert.strictEqual(optionsSkewTerm(bare).skew25, null, 'a chain without a live bid and ask has no skew, not the nearest IV');
   assert.ok(fx.botSignal.skew < 0, 'the bot\'s ATM gap on the same chain is negative - why it may not be shown as skew');
   const src = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
   assert.ok(src.includes('25Δ skew ${skewTxt}') && !src.includes('put/call skew ${skewTxt}'), 'the engine line shows the card convention');
   assert.ok(!src.includes("lead(mo.heaviestSkew, 'skew'"), 'the Market Options leaders are not the ATM gap');
   assert.strictEqual(optionsSkewTerm({ spot: 100, expiries: [] }), null);
+});
+
+// ------------------------------------------------------------------------------------------------ z350 options ---
+test('Z350 options: Greeks from the mid on the forward (SR-193), monthly expiries and years on the pills (SR-191, SR-192), a day that is over', () => {
+  const app = src('app.js');
+  assert.ok(app.includes(OPT_LIVE.trim()));
+  const G = load(OPT_MATHS, { pre: OPT_LIVE });
+  // at the money, no carry: call delta N(s/2), put delta N(s/2) - 1, the same gamma and vega; put-call parity on the forward
+  const e = { expiry: '2027-12-29', t: 1, r: 0.05, forward: 100 * Math.exp(0.05) }, c0 = G._opt76('call', e.forward, 100, 1, 0.05, 0.2), p0 = G._opt76('put', e.forward, 100, 1, 0.05, 0.2);
+  near(c0, 10.4506, 0.0005, 'Black-Scholes 100 / 100 / 1y / 5 % / 20 %'); near(p0, 5.5735, 0.0005, 'its put');
+  const c = G._optGreeks({ strike: 100, bid: c0 - 0.05, ask: c0 + 0.05 }, 'call', e, 100, 0, null), p = G._optGreeks({ strike: 100, bid: p0 - 0.05, ask: p0 + 0.05 }, 'put', e, 100, 0, null);
+  near(c.iv, 0.2, 1e-4, 'the volatility back'); near(c.delta, 0.6368, 5e-4, 'call delta'); near(p.delta, -0.3632, 5e-4, 'put delta');
+  near(c.gamma, 0.01876, 5e-5, 'gamma'); near(c.vega, 0.3752, 5e-4, 'vega a point'); near(c.theta, -6.4140 / 365, 5e-4, 'theta a day'); near(p.theta, -1.6579 / 365, 5e-4, 'put theta a day');
+  assert.strictEqual(G._optGreeks({ strike: 380, bid: 0, ask: 0, last: 0.44, iv: 0.83 }, 'put', e, 460, 0, null), null, 'no live quote: no Greeks');
+  assert.strictEqual(G._optGreeks({ strike: 50, bid: 40, ask: 41 }, 'call', e, 100, 0, null), null, 'under its exercise value: no volatility');
+  near(G._optYears({ expiry: '2027-01-15' }, '2027-01-14T21:00:00Z'), 1 / 365, 1e-9, 'one day to 4 PM EST'); near(G._optYears({ expiry: '2027-07-16' }, '2027-07-15T20:00:00Z'), 1 / 365, 1e-9, 'and to 4 PM EDT');
+  // the pills: January's third Friday is a monthly, June 2027's standard expiry is the Thursday, another year is written out
+  const s = app.slice(app.indexOf('  const _isMonthly = (e) => {'), app.indexOf('  const _bucketTag = {'));
+  const P = new Function('marketSession', '_optEtNow', s + '\nreturn { m: _isMonthly, b: _bucketOf, l: _expLabel };')(d => ({ tradingDay: d.toISOString().slice(0, 10) !== '2027-06-18' }), () => ({ day: '2026-12-29' }));
+  assert.deepStrictEqual(['2027-01-15', '2027-01-08', '2027-06-17', '2027-06-24'].map(x => P.m({ expiry: x })), [true, false, true, false]);
+  assert.ok(P.m({ expiry: '2027-01-15', monthly: false }) === false, "the file's own flag wins");
+  assert.deepStrictEqual([P.b({ expiry: '2027-01-15', dte: 17 }), P.b({ expiry: '2027-01-08', dte: 10 }), P.b({ expiry: '2029-06-15', dte: 899 })], ['monthly', 'near', 'leap']);
+  assert.deepStrictEqual([P.l({ expiry: '2026-12-31' }), P.l({ expiry: '2029-06-15' })], ['12-31', '06-15 ’29']);
+  const O = load(['_optDayOver'], { globals: { _optEtNow: () => ({ day: '2026-12-24', min: 790 }), marketSession: () => ({ date: '2026-12-24', closeMin: 780 }) } });
+  assert.strictEqual(O._optDayOver(), true, 'a half day is over at 1 PM');
 });
 
 // ------------------------------------------------------------------------------------------------ SR-F1 / F2 ---
@@ -1429,7 +1462,7 @@ test('Z265 one person or two - the SEC leadership asks in Review (12-22: DGX lis
   assert.ok(resolved['person:DGX:davis+davis-james#same'] && dismissed[0] === 'person:DGX:davis+davis-james', 'the answer beside the decision (XTRAPP)');
   D.person('person:DGX:x+y', 'maybe');
   assert.strictEqual(dismissed.length, 1, 'only same / different');
-  assert.ok(/datareview\.js\?v=20260615z2[6-9]\d/.test(src('index.html')));
+  assert.ok(/datareview\.js\?v=20260615z(2[6-9]|3)\d/.test(src('index.html')));
 });
 
 // ------------------------------------------------------------------------------------------------ z266 ---
@@ -1455,7 +1488,7 @@ test('Z266 a value you entered vs the SEC filing - Review: keep mine, or use the
   D.useSec(q.id);
   assert.deepStrictEqual(cleared, [['AVGO', 'balance|2026-11-01|totalStockholdersEquity']]);
   assert.deepStrictEqual(dismissed, [q.id]);
-  assert.ok(/datareview\.js\?v=20260615z2[6-9]\d/.test(src('index.html')));
+  assert.ok(/datareview\.js\?v=20260615z(2[6-9]|3)\d/.test(src('index.html')));
 });
 
 // ------------------------------------------------------------------------------------------------ z268 ---
@@ -1520,7 +1553,7 @@ test('Z268 dead symbols - the symbol registry: a book\'s tickers.txt lines in Re
   const des = extract('fnDES');
   assert.ok(des.includes('symNote = await window.Symbols.note(merged.ticker || ticker)') && des.includes('setFnOverlayBody(`${symNote}'), 'DES shows the history on top');
   const ix = src('index.html');
-  assert.ok(/<script src="datareview\.js\?v=20260615z2\d\d"><\/script>\n<script src="symbols\.js\?v=20260615z268"><\/script>/.test(ix));   // z276: datareview's ?v= moves on
+  assert.ok(/<script src="datareview\.js\?v=20260615z\d+"><\/script>\n<script src="symbols\.js\?v=20260615z268"><\/script>/.test(ix));   // z276: datareview's ?v= moves on
 });
 
 // ------------------------------------------------------------------------------------------------ z276 ---
@@ -1553,7 +1586,7 @@ test('Z276 Review asks whether a 13D/13G individual is management - Yes / No, an
   assert.ok(resolvedMap['holder:TSLA:elon-musk#yes'], 'the answer rides beside the decision');
   assert.deepStrictEqual(dismissed, [q.id]);
   const ix = src('index.html');
-  assert.ok(ix.includes('<script src="datareview.js?v=20260615z276"></script>'));
+  assert.ok(/<script src="datareview\.js\?v=20260615z(27[6-9]|2[89]\d|3\d\d)"><\/script>/.test(ix));
 });
 
 // ------------------------------------------------------------------------------------------------ z270 ---
@@ -2544,7 +2577,7 @@ test('Z301 SR-86 Toyota: no CAPM value from negative free cash flow; the 52-week
   }
   rows.push({ d: '2025-12-10', c: 9000 });                       // outside the year to 12-25: ignored
   rows.sort((a, b) => (a.d < b.d ? -1 : 1));
-  const { range52FromDaily, fill52wFromBook } = load(['range52FromDaily', 'fill52wFromBook'], { globals: { window: {} } });
+  const { range52FromDaily, fill52wFromBook } = load(['range52FromDaily', '_rangeWithToday', 'fill52wFromBook'], { globals: { window: {} } });
   const r = range52FromDaily(rows, 1 / 156, '2026-12-25');
   near(r.high, 3490 / 156, 1e-9, 'high'); near(r.low, 3000 / 156, 1e-9, 'low');
   assert.strictEqual(range52FromDaily(rows.slice(0, 3), 1, '2026-12-25'), null);
@@ -3757,7 +3790,7 @@ test('Z324 Probability: rate-sensitive sectors get a headwind, banks a tailwind,
 test('Z324 the thesis card names the Fed input and what it rests on', async () => {
   const card = fed => {
     const cross = PROB(fed).probCrossSignals({ ticker: 'O', direction: 'above' }, { sector: 'Real Estate', revenueGrowth: 0.05 }, 60);
-    const { renderThesisCard } = load(['renderThesisCard'], { file: 'pages/probability.js', globals: { thesisRemainingDays: () => 90, fmt$: v => '$' + v, renderProbabilitySparkline: () => '', saveTheses: () => {}, state: { probability: { theses: [] } } } });
+    const { renderThesisCard } = load(['renderThesisCard'], { file: 'pages/probability.js', globals: { etTradingDate: () => '2026-12-29', thesisRemainingDays: () => 90, fmt$: v => '$' + v, renderProbabilitySparkline: () => '', saveTheses: () => {}, state: { probability: { theses: [] } } } });
     const w = { ai: 0.35, hist: 0.18, val: 0.18, macro: 0.09, cross: 0.1, manual: 0.1 };
     return words(renderThesisCard({ id: 't', ticker: 'O', direction: 'above', strike: 65, days: 90, createdAt: '2026-12-26', manualPrior: 0.5, weights: w },
       { currentPrice: 60, sector: 'Real Estate', blended: 0.5, weights: w, components: { cross: cross.p, manual: 0.5 }, details: { cross }, diagnostics: {} }));
@@ -4124,13 +4157,13 @@ test('Z331 the small fixes: the sector row lists its stocks, a tracking ETF is a
   assert.ok(el.innerHTML.includes('AAPL') && el.innerHTML.includes('-0.55%') && el.innerHTML.includes('13.1%'), el.innerHTML.slice(0, 200));
   // 2. the header: the regime engine's read beside a quad that expects another one
   const badge = { style: {}, innerHTML: '' };
-  const g = load(['renderRegimeBadge'], { globals: {
+  const g = load(['regimeDayET', 'renderRegimeBadge'], { globals: { escapeHtml: x => String(x), _etParts: d => ({ date: d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) }),
     document: { getElementById: () => badge }, REGIME_LABELS: { neutral: { label: 'Neutral / Mixed', color: '#888' }, expansion: { label: 'Expansion', color: '#0f0' } },
     state: { marketRegime: { regime: 'neutral', confidence: 0.98, date: '2026-12-29' }, macro: { current: { quad: 1 } } }, localStorage: { getItem: () => null },
   } });
   g.renderRegimeBadge();
   assert.ok(/disagrees with Quad 1/.test(badge.innerHTML) && !/98% confidence ·/.test(badge.innerHTML), badge.innerHTML);
-  const h = load(['renderRegimeBadge'], { globals: {
+  const h = load(['regimeDayET', 'renderRegimeBadge'], { globals: { escapeHtml: x => String(x), _etParts: d => ({ date: d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) }),
     document: { getElementById: () => badge }, REGIME_LABELS: { expansion: { label: 'Expansion', color: '#0f0' }, neutral: { label: 'N', color: '#888' } },
     state: { marketRegime: { regime: 'expansion', confidence: 0.9, date: '2026-12-29' }, macro: { current: { quad: 1 } } }, localStorage: { getItem: () => null },
   } });
@@ -4151,8 +4184,8 @@ test('Z332 the calendar: a phone grid, the Fed decision\'s result, report number
   const c = src('calendar.js');
   assert.ok(c.includes("['ALL', 'Every company']") && c.includes('function fedResult(o)') && c.includes('function numbers(r)'));
   assert.ok(c.includes('.cal-mini{display:block') && c.includes('.cal-full{display:none}') && c.includes('.cal-rep{display:none}'));
-  assert.ok(/calendar\.js\?v=20260615z33\d/.test(src('index.html')) && /quantdesk\.js\?v=20260615z3[3-9]\d/.test(src('index.html')) && /headcount\.js\?v=20260615z33\d/.test(src('index.html')));
-  assert.ok(/const VALUATIO_BUILD = '20260615z33\d'/.test(src('app.js')));
+  assert.ok(/calendar\.js\?v=20260615z3[3-9]\d/.test(src('index.html')) && /quantdesk\.js\?v=20260615z3[3-9]\d/.test(src('index.html')) && /headcount\.js\?v=20260615z3[3-9]\d/.test(src('index.html')));
+  assert.ok(/const VALUATIO_BUILD = '20260615z3[3-9]\d'/.test(src('app.js')));
 });
 
 // ------------------------------------------------------------------------------------------------ z334 ---
@@ -4426,6 +4459,13 @@ test('Z339 bonds: the coupon a new Treasury pays per $1,000, what one bought 3 m
   near(r30.duration, 15.6, 0.3, 'duration');
   assert.ok(r30.up1 < -130 && r30.up1 > -160, String(r30.up1));
   assert.ok(r30.old < 1000 && r30.oldGain < 0, 'yields rose 15 bp: the bond bought 3 months ago is worth less');
+  // z350: three months older - half-way to its coupon a 5 % bond at 5 % is 1000 x 1.025^0.5 = 1012.42 with 12.50 accrued
+  const mid = sb.bondPriceAt(5, 5, 9.75);
+  near(mid.dirty, 1012.4228, 0.001, 'with interest'); near(mid.accrued, 12.5, 1e-9, 'accrued'); near(mid.clean, 999.9228, 0.001, 'quoted');
+  near(sb.bondPriceAt(4, 5, 10).clean, sb.bondPrice(4, 5, 10), 1e-9, 'on a coupon day the two agree');
+  // rolling down a rising curve: the same yields as three months ago still move the price
+  const curve = { '5yr': 4.0, '7yr': 4.2, '10yr': 4.5 }, roll = sb.bondRow('10yr', 4.5, 4.5, curve);
+  near(roll.yLeft, 4.475, 1e-9, '9.75 years: between the 7- and the 10-year'); assert.ok(roll.old > 1001 && roll.old < 1003, String(roll.old));
   // bills: no coupon - bought below $1,000
   const b3 = sb.bondRow('3mo', 3.70, 3.90);
   assert.strictEqual(b3.kind, 'bill');
@@ -4439,7 +4479,7 @@ test('Z339 bonds: the coupon a new Treasury pays per $1,000, what one bought 3 m
   assert.ok(sb.bondCells('1mo', 3.70, null).includes('no coupon · $996.97 → $1,000'), sb.bondCells('1mo', 3.70, null));
   assert.strictEqual(sb.bondCells('15yr', 4, 4), '<td>—</td><td>—</td><td>—</td>');
   const app = src('app.js');
-  assert.ok(app.includes("${typeof bondCells === 'function' ? bondCells(key, t, m3) : ''}") && app.includes('Coupon per $1,000'));
+  assert.ok(app.includes("${typeof bondCells === 'function' ? bondCells(key, t, m3, today) : ''}") && app.includes('Coupon per $1,000'));
   const html = src('index.html');
   assert.ok(html.indexOf('bondmath.js?v=') > html.indexOf('app.js?v='));
 });
@@ -4466,7 +4506,7 @@ test('Z340 earnings: every company with earnings on file - the season reports wi
   assert.strictEqual(JSON.stringify(A.up.map(u => [u.ticker, u.date])), '[["AAA","2027-01-20"],["BBB","2027-02-05"]]');
   const e = src('earnings.js');
   assert.ok(e.includes('data-ern-ix="ALL"') && e.includes("moreBtn('res', res.length, resAll.length)") && e.includes("moreBtn('up', up.length, upAll.length)") && e.includes('Rev. surprise'));
-  assert.ok(src('index.html').includes('earnings.js?v=20260615z340'));
+  assert.ok(/earnings\.js\?v=20260615z3[4-9]\d/.test(src('index.html')));
 });
 
 // ------------------------------------------------------------------------------------------------ z341 ---
@@ -4479,11 +4519,14 @@ test('Z341 options: the actual contracts - unusual (volume at or past open inter
   assert.strictEqual(JSON.stringify([H.styleOf(0), H.styleOf(7), H.styleOf(8), H.styleOf(45), H.styleOf(46), H.styleOf(180), H.styleOf(181)]), '["short","short","swing","swing","position","position","leaps"]');
   near(H.moneyness(110, 100, 'call'), 0.10, 1e-12, 'a call 10 % above spot is 10 % OTM');
   near(H.moneyness(90, 100, 'put'), 0.10, 1e-12, 'a put 10 % below spot is 10 % OTM');
-  assert.ok(H.isUnusual({ volume: 300, openInterest: 200 }) && !H.isUnusual({ volume: 90, openInterest: 10 }) && !H.isUnusual({ volume: 300, openInterest: 900 }) && H.isUnusual({ volume: 600, openInterest: 0 }));
+  // z350: the pipeline's rule - 500 contracts and twice the open interest
+  assert.ok(H.isUnusual({ volume: 600, openInterest: 300 }) && !H.isUnusual({ volume: 300, openInterest: 10 }) && !H.isUnusual({ volume: 700, openInterest: 400 }) && H.isUnusual({ volume: 600, openInterest: 0 }));
+  const day = n => new Date(Date.now() + n * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   const chain = { spot: 100, expiries: [
-    { expiry: '2027-01-02', dte: 4, calls: [{ strike: 105, volume: 5000, openInterest: 1200, mid: 1.1, iv: 0.4 }, { strike: 110, volume: 50, openInterest: 900 }], puts: [{ strike: 95, volume: 800, openInterest: 3000 }] },
-    { expiry: '2027-02-19', dte: 52, calls: [{ strike: 120, volume: 700, openInterest: 100 }], puts: [] },
-    { expiry: '2028-01-21', dte: 388, calls: [{ strike: 150, volume: 40, openInterest: 2000 }], puts: [{ strike: 80, volume: 0, openInterest: 50 }] } ] };
+    { expiry: day(-1), dte: 0, calls: [{ strike: 100, volume: 99999, openInterest: 1 }], puts: [] },                       // z350: over - not listed
+    { expiry: day(4), dte: 4, calls: [{ strike: 105, volume: 5000, openInterest: 1200, mid: 1.1, iv: 0.4 }, { strike: 110, volume: 50, openInterest: 900 }], puts: [{ strike: 95, volume: 800, openInterest: 3000 }] },
+    { expiry: day(52), dte: 52, calls: [{ strike: 120, volume: 700, openInterest: 100 }], puts: [] },
+    { expiry: day(388), dte: 388, calls: [{ strike: 150, volume: 40, openInterest: 2000 }], puts: [{ strike: 80, volume: 0, openInterest: 50 }] } ] };
   const list = H.contractsOf(chain);
   assert.strictEqual(list.length, 6);
   const pop = H.popularByStyle(list);
@@ -4517,7 +4560,7 @@ test('Z343 audit fixes: an expiry is gone at the 4 PM ET close (SR-196), index s
   // 03:00 UTC on 12-30 is still 12-29 in New York (the browser's own midnight was the bug's other half)
   assert.strictEqual(F._optEtNow(Date.parse('2026-12-30T03:00:00Z')).day, '2026-12-29');
   const app = src('app.js');
-  assert.ok(app.includes("}).filter(e => e.dteNow > 0 || (e.dteNow === 0 && et.min < 16 * 60));"));
+  assert.ok(app.includes("}).filter(e => e.dteNow > 0 || (e.dteNow === 0 && !_optDayOver()));"));
   assert.ok(app.includes("const kind = /^\\^/.test(tk) ? 'Index' : /=F$/.test(tk) ? 'Futures'") && app.includes("'Market cap n/a'"));
   assert.ok(app.includes("({ agree: 'AGREE', close: 'CLOSE CALL', disagree: 'MIXED READ' }[hv.verdict])") && app.includes("'% likely'"));
   assert.ok(src('optionshub.js').includes("timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET'"));
@@ -4527,7 +4570,7 @@ test('Z343 audit fixes: an expiry is gone at the 4 PM ET close (SR-196), index s
 test('Z344 audit fixes: Macro Quad loads by itself (SR-198), the news card Today from the tape quote (SR-195), no Beta 1.00 / EPS $0.00 on an empty card (SR-200)', () => {
   const app = src('app.js');
   assert.ok(/if \(tabName === 'macro' && !state\.macro\) \{\s*loadMacroTab\(false\);\s*\}/.test(app), 'the Macro Quad tab loads without waiting for Refresh');
-  assert.ok(app.includes("const q = _tapeQuote(article.ticker, sbRow, Date.now());") && app.includes('${escapeHtml(dayLabel)}'));
+  assert.ok(app.includes("_tapeQuote(article.ticker, sbRow, Date.now())") && app.includes('${escapeHtml(dayLabel)}'));
   const stub = app.slice(app.indexOf('function openManualMode(ticker)'), app.indexOf('function openManualMode(ticker)') + 900);
   assert.ok(/beta: null,/.test(stub) && /eps: null,/.test(stub) && !/beta: 1\.0,/.test(stub));
   assert.ok(app.includes('beta: stock.beta || DEFAULTS.defaultBeta,') && app.includes('eps: stock.eps || 0,'), 'the model keeps its defaults');
@@ -4700,6 +4743,104 @@ test('Z349 Risk: the old calculator is out, its saved rows open under Build your
   assert.ok(!/renderHolyGrailChart|RISK_PRESETS|state\.risk\b/.test(app + src('derived.js')) && !/risk-comp-corr|holy-grail-svg/.test(html), 'no sliders, presets or typed returns');
   assert.ok(app.includes("window.RiskTab.render(document.getElementById('risk-mount'))") && html.includes('<div id="risk-mount"></div>'));
   assert.ok(html.indexOf('risk.js?v=') > html.indexOf('derived.js?v=') && html.indexOf('risk.js?v=') > html.indexOf('charts.js?v='));
+});
+
+// ------------------------------------------------------------------------------------------------ z350 ---
+test('Z350 the odds on a price: calendar days are not trading days, a short record is not a forecast, neutral evidence leaves them alone (SR-137)', () => {
+  const P = load(['logit', 'invLogit', 'probHistorical', 'blendProbabilities'], { file: 'pages/probability.js', globals: { DRIFT_SPREAD: 0.05, normCdf: extractCdf() } });
+  // +2 % / -1.8 % by turns on 252 closes a year: volatility ~30 %, a strong past
+  const day = i => new Date(Date.UTC(2024, 0, 1) + i * 864e5 * 365.25 / 252).toISOString().slice(0, 10);
+  let p = 100; const h = Array.from({ length: 505 }, (_, i) => ({ date: day(i), price: (p *= i % 2 ? 1.02 : 0.982) }));
+  const S = h[h.length - 1].price, r = P.probHistorical(h, S, S, 'above', 365.25, 0.05);
+  const x = [Math.log(1.02), Math.log(0.982)], sd = Math.sqrt(((x[0] - x[1]) / 2) ** 2 * 504 / 503) * Math.sqrt(252);
+  near(r.annualizedVol, sd, 0.002); near(r.years, 2, 0.02);
+  near(r.trust, .0025 / (.0025 + sd * sd / 2), 0.002, 'two years at this volatility say little');
+  near(r.p, 1 - extractCdf()(-(r.annualizedDrift - sd * sd / 2) / sd), 0.003, 'a year ahead is a year, not 1.45 of them');
+  near(P.probHistorical(h, S, S, 'below', 365.25, 0.05).p, 1 - r.p, 1e-12);
+  // far past the level: $57 against 'below $100' in 90 days at 90 % volatility
+  let q = 40; const wild = Array.from({ length: 440 }, (_, i) => ({ date: day(i), price: (q *= i % 2 ? 1.06 : 0.9475) }));
+  const w = P.probHistorical(wild, 57.05, 100, 'below', 90, 0.05); assert.ok(w.p > 0.85 && w.p < 0.99, `it read 54 %: ${w.p}`);
+  // today's ticks share one date: they are one close
+  near(P.probHistorical(h.concat([1, 2, 3].map(k => ({ date: h[h.length - 1].date, price: S }))), S, S, 'above', 90).annualizedVol, r.annualizedVol, 1e-9);
+  assert.strictEqual(P.probHistorical(h.slice(0, 20), S, S, 'above', 90), null);
+  const s = src('pages/probability.js');
+  assert.ok(s.includes('macro: lean(components.macro), cross: lean(components.cross), manual: manualP === 0.5 ? null : manualP'));
+});
+function extractCdf() { return load(['normCdf'], {}).normCdf; }
+
+test('Z350 today\'s dollar ticks join a foreign history in its own currency; no rate, no tick (SR-174: 2222.SR\'s $1.87 low)', () => {
+  const rows = { '2222.SR': { price: 7, _usdNormalized: true, _fxRate: 1 / 3.75 }, AAPL: { price: 340 } };
+  const f = load(['_tickToListing', '_appendIntradayToHistory', '_intradayAsHistory'], { globals: { getStockbookRow: t => rows[t] || null, ensureRowNormalized: () => {}, _tickerLocalCurrency: t => (/\.SR$/.test(t) ? 'SAR' : /\.T$/.test(t) ? 'JPY' : null),
+    getIntradayPoints: () => [{ t: 1, p: 7 }], etTradingDate: () => '2026-12-29' } });
+  const hist = [{ date: '2026-12-28', price: 26.3, close: 26.3 }], out = f._appendIntradayToHistory('2222.SR', hist);
+  near(out[1].price, 26.25, 1e-9); near(Math.min(...out.map(r => r.price)), 26.25, 1e-9);
+  near(f._appendIntradayToHistory('AAPL', hist)[1].price, 7, 1e-12); assert.strictEqual(f._appendIntradayToHistory('7203.T', hist).length, 1, 'no rate for it: left out');
+  const { _rangeWithToday: rw } = load(['_rangeWithToday'], {});
+  assert.deepStrictEqual([{ ...rw({ price: 1.0632, low52: 1.0676, high52: 1.1974 }) }.low52, { ...rw({ price: 1.25, low52: 1.0676, high52: 1.1974 }) }.high52, { ...rw({ price: 0.2, low52: 1.0676, high52: 1.1974 }) }.low52], [1.0632, 1.25, 1.0676], 'a new low today counts, a units mix-up does not');
+  assert.strictEqual(f._intradayAsHistory('7203.T'), null); near(f._intradayAsHistory('2222.SR')[0].close, 26.25, 1e-9);
+});
+
+test('Z350 the valuation\'s risk-free rate is the Treasury\'s 10-year of the day, and the box says where it is from (SR-175)', () => {
+  const curve = { rows: [{ date: '2026-12-28', '10yr': 5.02 }, { date: '2026-12-29', '10yr': 5.06 }, { date: '2026-12-30', '10yr': null }] }, st = { inputs: { riskFreeRate: 5.06 } };
+  const g = c => ({ _tsyCurve: c, DEFAULTS: { riskFreeRate: 0.045 }, state: st }), f = load(['riskFree10Y', 'riskFreeNote'], { globals: g(curve) });
+  assert.deepStrictEqual({ ...f.riskFree10Y() }, { pct: 5.06, date: '2026-12-29' }); assert.strictEqual(f.riskFreeNote(), 'US Treasury, 2026-12-29');
+  st.inputs.riskFreeRate = 4.5; assert.ok(/^kept as typed or saved - the 10-year is 5\.06% \(2026-12-29\)$/.test(f.riskFreeNote()));
+  const none = load(['riskFree10Y', 'riskFreeNote'], { globals: g({}) }); assert.deepStrictEqual({ ...none.riskFree10Y() }, { pct: 4.5, date: null }); assert.ok(/stand-in/.test(none.riskFreeNote()));
+  const a = src('app.js'); assert.ok(!a.includes('i.taxRate = taxRate'), 'last year\'s effective rate no longer lands in the marginal box (SR-177)');
+  assert.ok(!a.includes('daily_treasury_yield_curve_rates') && a.includes('Math.max(Math.min(0.1, i.beta), i.beta + boxMuller()'), 'SR-152, SR-153');
+});
+
+test('Z350 a currency is quoted the right way round, its range in the same units, and never with a $ (SR-178)', () => {
+  const els = {}, el = id => (els[id] = els[id] || { textContent: '', title: '', style: {} }), st = { priceChart: {} };
+  const f = load(['updateFxPriceDisplay', 'fxInvertOn'], { globals: { document: { getElementById: el }, classifyAsset: () => 'fx', state: st } });
+  f.updateFxPriceDisplay({ ticker: 'EURUSD=X', price: 1.0641, high52: 1.2, low52: 1.06 });
+  assert.strictEqual(els['s-price'].textContent, '1.0641 USD per EUR'); assert.strictEqual(els['s-52w'].textContent, '1.06 – 1.2'); assert.strictEqual(els['s-52w-pct'].textContent, '3% of range');
+  f.updateFxPriceDisplay({ ticker: 'JPY=X', price: 160, high52: 200, low52: 125 });
+  assert.strictEqual(els['s-price'].textContent, '0.0062500 USD per JPY'); assert.strictEqual(els['s-52w'].textContent, '0.0050000 – 0.0080000'); assert.strictEqual(els['s-52w-pct'].textContent, '42% of range');
+  Object.assign(st.priceChart, { fxInvert: false, fxInvertFor: 'JPY=X' }); assert.strictEqual(f.fxInvertOn('JPY=X'), false); assert.strictEqual(f.fxInvertOn('KRW=X'), true, 'your choice holds for that pair only'); assert.strictEqual(f.fxInvertOn('GBPUSD=X'), false);
+});
+
+test('Z350 the quant book\'s value counts every live trade, whatever the ledger has loaded (SR-189)', () => {
+  const s = src('quantdesk.js'), i = s.indexOf('  function bookTotals(d) {'), bookTotals = new Function(s.slice(i, s.indexOf('\n  }\n', i) + 4) + '; return bookTotals;')();
+  const shadow = Array.from({ length: 1000 }, () => ({ mode: 'shadow', pnl: -9 })), live = Array.from({ length: 14 }, (_, k) => ({ mode: 'live', pnl: k ? -4 : -6.49 }));
+  const summ = { asOf: '2026-12-29T21:02:00Z', live: { n: 14 }, shadow: { n: 19489 }, curve: [['a', 0, 0], ['b', -58.49, -179190.55]] };
+  let b = bookTotals({ trades: shadow, liveTrades: live, summ }); assert.strictEqual(b.live.n, 14); near(b.live.pnl, -58.49, 1e-9); near(b.shadow.pnl, -179190.55, 1e-9); assert.strictEqual(b.shadow.n, 19489);
+  b = bookTotals({ trades: shadow, liveTrades: null, summ }); near(b.live.pnl, -58.49, 1e-9); assert.ok(b.live.asOf);
+  b = bookTotals({ trades: shadow, summ: null }); assert.deepStrictEqual([b.live.n, b.live.loaded], [0, true], 'nothing to go by: it says so');
+});
+
+test('Z350 the calendar: the Fed\'s minutes three weeks after a decision, a holiday by its name, and minutes are not a decision (SR-187)', async () => {
+  const doc = CAL(); doc.fed.meetings = [{ start: '2026-12-08', date: '2026-12-09', sep: true }].concat(doc.fed.meetings);
+  const k = await calendar('2026-12-29T17:00:00Z', { 'data/macro/calendar.json': doc }); k.S.ym = '2026-12'; const t = k.text();
+  assert.ok(/Wed 30 Fed minutes 2:00 PM ET . expected: three weeks after the Dec 8-9 meeting/.test(t), t.slice(t.indexOf('Tue 29'), t.indexOf('Tue 29') + 200));
+  assert.ok(/Fri 25 Market closed Christmas Day/.test(t)); assert.ok(/Fed decision Dec 9(?!,)/.test(t), 'the minutes are not a second decision');
+  k.S.ym = '2027-02'; assert.ok(/Wed 17 Fed minutes/.test(k.text()) && k.text().includes('no Fed decision'));
+});
+
+test('Z350 small ones: a peso is not ConocoPhillips, a place is not a product, euros are not dollars, a leveraged ETF is not levered twice', () => {
+  const u = src('ux.js'), i = u.indexOf("  const CCY = new Set("), is = new Function(u.slice(i, u.indexOf('\n  function tagLeaf', i)) + '; return isCurrencyCode;')();
+  const cell = (txt, own) => ({ textContent: own, parentElement: { textContent: txt } });
+  assert.ok(is(cell('3.75 SAR', 'SAR'), 'SAR') && is(cell('USD/COP', 'COP'), 'COP') && !is(cell('COP ConocoPhillips', 'COP'), 'COP') && !is(cell('SAR Saratoga $25.10', 'SAR'), 'SAR') && !is(cell('AAPL 340', 'AAPL'), 'AAPL'));
+  const a = src('app.js'), j = a.indexOf('const NOT_A_PRODUCT'), re = new Function(a.slice(j, a.indexOf("'i');", j) + 5) + '; return NOT_A_PRODUCT;')();
+  ['It', 'In', 'Japan', 'Toyota Motor Corporation', 'All Other', 'North America'].forEach(x => assert.ok(re.test(x), x)); ['iPhone', 'Corolla', 'Azure', 'Costco', 'Model Y'].forEach(x => assert.ok(!re.test(x), x));
+  const h = src('headcount.js'), m = h.indexOf('  const SYM = {'), money = new Function(h.slice(m, h.indexOf('\n  const qlab', m)) + '; return money;')();
+  assert.strictEqual(money(751000, 'EUR'), '€751K'); assert.strictEqual(money(32.7e9, 'EUR'), '€32.7B'); assert.strictEqual(money(751000), '$751K'); assert.strictEqual(money(null, 'EUR'), '—');
+  const { T, M } = riskTab({ getStockbookRow: () => null, classifyAsset: () => 'equity' }), p = T._books.botPositions([{ status: 'open', ticker: 'NVDA', markTicker: 'NVDL', instrument: 'leveraged_etf', leverage: 2, direction: 'long', shares: 10, entryPrice: 80 }], 1e5, () => 80);
+  assert.strictEqual(p[0].t, 'NVDL'); near(p[0].w, .008, 1e-12);
+  // a name listed inside the window keeps its own moves before it: as jumpy over the year as over the days it traded
+  const N = 252, mk = cycle([.01, -.01, .01, -.01], N), own = cycle([.03, .03, -.03, -.03], N), y = mk.map((x, k) => (k < N - 100 ? NaN : 1.5 * x + own[k])), w = M.windowOf(y, mk, N);
+  near(M.vol(w.r).sd, M.vol(w.r.slice(N - 100)).sd, 0.01); assert.ok(M.vol(w.r).sd > 1.8 * 1.5 * M.vol(mk).sd, 'at beta alone it was 1.5 x the market\'s');
+  const c = src('credit.js'); assert.ok(c.includes('function episodeLine(doc)') && c.includes('id="cr-episode"'));
+});
+
+test('Z350 the Fed\'s range comes from the Fed\'s own calendar when FRED can\'t be read: 4.00-4.25 % after December, not April\'s 3.50-3.75 %', async () => {
+  const st = { history: [{ date: '2026-04-29', move: 'hold', bps: 0, rangeLow: 3.5, rangeHigh: 3.75 }], currentRange: { low: 3.5, high: 3.75, asOf: '2026-04-29' } }; let saved = 0;
+  const m = [['2026-04-29', 'hold', 0, 3.5], ['2026-06-17', 'hold', 0, 3.5], ['2026-09-16', 'hike', 25, 3.75], ['2026-12-09', 'hike', 25, 4]].map(([date, move, bp, lower]) => ({ date, outcome: { move, bp, lower, upper: lower + .25 } })).concat([{ date: '2027-01-27' }]);
+  const f = load(['_fedLatest', 'syncFedDecisionsFromFred'], { globals: { _fedSyncAt: 0, _fedSyncing: false, FOMC_SCHEDULE: [], loadFedState: () => st, saveFedState: () => { saved++; }, GH_RAW: 'x', fetch: async () => ({ ok: false }),
+    window: { Planning: { load: async () => {}, _S: { doc: { fed: { meetings: m } } } } } } });
+  assert.strictEqual(await f.syncFedDecisionsFromFred(true), true); assert.strictEqual(saved, 1);
+  assert.deepStrictEqual({ ...st.currentRange }, { low: 4, high: 4.25, asOf: '2026-12-09' }); assert.strictEqual(st.history.length, 4, 'the one on file stays, the one to come is not a decision');
+  assert.strictEqual(await f.syncFedDecisionsFromFred(true), false, 'nothing new the second time');
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

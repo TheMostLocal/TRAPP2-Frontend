@@ -128,5 +128,26 @@
              title: `Growth / inflation quad (market nowcast): Quad ${v.quad} · ${v.name} (${v.axes}). ${v.say ? v.say.charAt(0).toUpperCase() + v.say.slice(1) + '.' : ''} Open the regime detail for the engine's own read.` };
   }
 
-  Object.assign(g, { regimeImpliedQuad: impliedQuad, macroHouseView: houseView, macroAgreementHtml: cardHtml, macroBadgeParts: badgeParts });
+  // z350 (R4): on a first visit the header had no quad until the Macro page was opened, so it fell back to the engine's
+  // 'neutral'. The day's quad is one small file: read once a page load, kept for the next visit, and the badge redrawn.
+  let primed = null;
+  function primeQuad() {
+    if (primed) return primed;
+    primed = (async () => {
+      const st = (typeof state !== 'undefined' ? state : g.state) || {};   // eslint-disable-line no-undef
+      if (st.macro && st.macro.current && st.macro.current.quad) return st.macro.current.quad;
+      const base = typeof g.resolveMacroBase === 'function' ? g.resolveMacroBase() : null;
+      if (!base) return null;
+      const res = await fetch(base + 'quad.json', { cache: 'no-store' });
+      const doc = res.ok ? await res.json() : null, q = doc && doc.current && Number(doc.current.quad);
+      if (!(q >= 1 && q <= 4)) return null;
+      if (!g._quadDoc) g._quadDoc = doc;
+      try { localStorage.setItem('valuatio.lastQuad.v1', JSON.stringify({ quad: q, at: Date.now() })); } catch (e) {}
+      if (typeof g.renderRegimeBadge === 'function') g.renderRegimeBadge();
+      return q;
+    })().catch(() => { primed = null; return null; });       // a failed read is tried again at the next draw
+    return primed;
+  }
+
+  Object.assign(g, { primeQuad, regimeImpliedQuad: impliedQuad, macroHouseView: houseView, macroAgreementHtml: cardHtml, macroBadgeParts: badgeParts });
 })();

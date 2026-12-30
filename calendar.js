@@ -62,6 +62,8 @@
     const range = `${pct2(o.lower)}-${pct2(o.upper)} %`;
     return o.move === 'hold' ? `Held at ${range}` : `${o.move === 'cut' ? 'Cut' : 'Raised'} ${Math.abs(o.bp)} bp → ${range}`;
   }
+  // z350: the NYSE's names for a year whose list isn't on file (Dec 25, 2026 read 'Holiday')
+  const holidayName = d => { const m = +d.slice(5, 7), day = +d.slice(8); return m === 1 ? (day >= 15 ? 'Martin Luther King Jr. Day' : "New Year's Day") : { 2: "Washington's Birthday", 3: 'Good Friday', 4: 'Good Friday', 5: 'Memorial Day', 6: 'Juneteenth', 7: 'Independence Day', 9: 'Labor Day', 11: 'Thanksgiving Day', 12: 'Christmas Day' }[m] || 'Holiday'; };
   function macroOf(ym) {
     const P = window.Planning, doc = P ? P._S.doc : null, out = [];
     // without the file: the Fed's list app.js carries
@@ -69,11 +71,17 @@
     meetings.filter(m => m.date.slice(0, 7) === ym).forEach(m => out.push(m.decision === false
       ? { date: m.date, kind: 'fed', name: 'Fed strategy meeting', period: 'no rate decision', country: 'US', agency: 'Fed' }
       : { date: m.date, time: '14:00', kind: 'fed', name: 'Fed rate decision', period: (m.start ? `meeting of ${fmt(m.start, { month: 'short', day: 'numeric' })}-${+m.date.slice(8)}` : '') + (m.sep ? ' · with new forecasts' : ''), country: 'US', agency: 'Fed', result: fedResult(m.outcome) }));
+    // z350 (SR-187): the minutes come out three weeks after each decision (the Fed's own rule), a day or two sooner around a
+    // holiday - so the date is given as expected
+    meetings.filter(m => m.decision !== false).forEach(m => {
+      const d = iso(new Date(D(m.date).getTime() + 21 * 864e5));
+      if (d.slice(0, 7) === ym) out.push({ date: d, time: '14:00', kind: 'fed', minutes: true, name: 'Fed minutes', period: `expected: three weeks after the ${m.start ? fmt(m.start, { month: 'short', day: 'numeric' }) + '-' + (m.start.slice(0, 7) === m.date.slice(0, 7) ? '' : fmt(m.date, { month: 'short' }) + ' ') + +m.date.slice(8) : fmt(m.date, { month: 'short', day: 'numeric' })} meeting`, country: 'US', agency: 'Fed' });
+    });
     ((doc || {}).releases || []).filter(r => r.date.slice(0, 7) === ym).forEach(r => out.push(r));
     const h = P ? P.holidays(doc, ym.slice(0, 4)) : { days: [], early: [] };
     return { rows: out.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''))), releases: !!(doc && doc.releases),
              throughYear: doc && doc.releases && doc.releases.length ? doc.releases[doc.releases.length - 1].date.slice(0, 4) : null, fromYear: doc && doc.releases && doc.releases.length ? doc.releases[0].date.slice(0, 4) : null,
-             closed: Object.fromEntries(h.days.map(x => [x.date, x.name || 'Holiday'])), early: Object.fromEntries(h.early.map(x => [x.date, x.name || ''])) };
+             closed: Object.fromEntries(h.days.map(x => [x.date, x.name || holidayName(x.date)])), early: Object.fromEntries(h.early.map(x => [x.date, x.name || ''])) };
   }
   function members() {
     const I = (S.uni || {}).indices || {};
@@ -168,7 +176,7 @@
   }
   function summary(M) {
     const c = k => M.m.rows.filter(r => GROUP[r.kind] === k), dd = r => fmt(r.date, { month: 'short', day: 'numeric' }), out = [];
-    const fed = M.m.rows.filter(r => r.kind === 'fed' && r.time), cpi = c('inflation').filter(r => r.kind === 'cpi'), pce = c('inflation').filter(r => r.kind === 'pce'), jobs = c('jobs').filter(r => r.kind === 'jobs');
+    const fed = M.m.rows.filter(r => r.kind === 'fed' && r.time && !r.minutes), cpi = c('inflation').filter(r => r.kind === 'cpi'), pce = c('inflation').filter(r => r.kind === 'pce'), jobs = c('jobs').filter(r => r.kind === 'jobs');
     if (fed.length) out.push(`Fed decision ${fed.map(dd).join(', ')}`);
     else if (M.m.rows.length) out.push('no Fed decision');
     if (cpi.length) out.push(`CPI ${cpi.map(dd).join(', ')}`);

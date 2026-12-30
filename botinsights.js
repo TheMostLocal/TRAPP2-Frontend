@@ -31,6 +31,36 @@
     const sd = n > 1 ? Math.sqrt(xs.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (n - 1)) : null;
     return { mean, sd, t: sd ? mean / (sd / Math.sqrt(n)) : null };
   }
+  // z350: is this group different from the rest of the book? One two-sided p per group - the better of its two tests (the
+  // average return, Welch; the win rate, two proportions), doubled for having looked at both - and Benjamini-Hochberg over
+  // every group looked at. Forty groups judged one by one at t = 2 give two 'findings' out of nothing.
+  function normP(z) {                                            // two-sided
+    const x = Math.abs(z), t = 1 / (1 + 0.2316419 * x);
+    const q = 0.3989422804 * Math.exp(-x * x / 2) * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+    return Math.min(1, 2 * q);
+  }
+  const tP = (t, df) => normP(t * (1 - 1 / (4 * df)) / Math.sqrt(1 + t * t / (2 * df)));      // Student's t by its normal approximation
+  function versusRest(a, b) {                                    // a, b: {rets, wins, dec} -> {p, side}
+    const A = meanSd(a.rets), B = meanSd(b.rets), out = [];
+    if (A.sd != null && B.sd != null && A.sd + B.sd > 0) {
+      const va = A.sd * A.sd / a.rets.length, vb = B.sd * B.sd / b.rets.length, t = (A.mean - B.mean) / Math.sqrt(va + vb);
+      const df = (va + vb) ** 2 / (va * va / (a.rets.length - 1) + vb * vb / (b.rets.length - 1));
+      out.push([tP(t, Math.max(1, df)), t]);
+    }
+    if (a.dec && b.dec) {
+      const p1 = a.wins / a.dec, p2 = b.wins / b.dec, p = (a.wins + b.wins) / (a.dec + b.dec), se = Math.sqrt(p * (1 - p) * (1 / a.dec + 1 / b.dec));
+      if (se > 0) out.push([normP((p1 - p2) / se), p1 - p2]);
+    }
+    if (!out.length) return null;
+    const best = out.sort((x, y) => x[0] - y[0])[0];
+    return { p: Math.min(1, best[0] * out.length), side: best[1] >= 0 ? 'better' : 'worse' };
+  }
+  function bh(list, q) {                                         // marks .kept on the ones that hold at a false-discovery rate q
+    const s = [...list].sort((x, y) => x.p - y.p); let k = 0;
+    s.forEach((x, i) => { if (x.p <= q * (i + 1) / s.length) k = i + 1; });
+    s.forEach((x, i) => { x.kept = i < k; });
+    return list;
+  }
   function ranks(xs) {
     const idx = xs.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0]);
     const r = new Array(xs.length);
@@ -53,7 +83,8 @@
 
   // ---------------- the groups ----------------
   const pnlOf = t => Number(t.realizedPL != null ? t.realizedPL : t.pnl) || 0;
-  const retOf = t => { const r = Number(t.returnPct); return isFinite(r) ? r / 100 : 0; };   // the journal stores a percent (5.2 = 5.2 %)
+  const retOf = t => { const r = t.returnPct == null || t.returnPct === '' ? NaN : Number(t.returnPct); return isFinite(r) ? r / 100 : null; };   // the journal stores a percent (5.2 = 5.2 %); z350: none is none, not 0 %
+  const retsOf = list => list.map(retOf).filter(r => r != null);
   const holdBucket = d => (d == null ? 'unknown' : d <= 2 ? '0-2 days' : d <= 7 ? '3-7 days' : d <= 21 ? '8-21 days' : '22+ days');
   const DIMS = [
     ['sector', 'Sector', t => t.sector || 'Unknown'],
@@ -68,7 +99,7 @@
   function stats(list) {
     const pn = list.map(pnlOf), dec = list.filter(t => pnlOf(t) !== 0), wins = dec.filter(t => pnlOf(t) > 0).length;
     const [lo, hi] = wilson(wins, dec.length);
-    const r = meanSd(list.map(retOf));
+    const r = meanSd(retsOf(list));
     const total = pn.reduce((a, b) => a + b, 0);
     const winsSum = pn.filter(x => x > 0).reduce((a, b) => a + b, 0), lossSum = -pn.filter(x => x < 0).reduce((a, b) => a + b, 0);
     return { n: list.length, decisive: dec.length, wins, winRate: dec.length ? wins / dec.length : null, lo, hi,
@@ -89,7 +120,7 @@
     // conviction: tertiles, and whether it ranks the outcomes
     // the journal's conviction is signed (a short's is negative): its strength is the size of it, either way
     const cv = t => Math.abs(Number(t.conviction));
-    const conv = closed.filter(t => t.conviction != null && isFinite(cv(t)));
+    const conv = closed.filter(t => t.conviction != null && isFinite(cv(t)) && retOf(t) != null);
     const cs = conv.map(cv).sort((a, b) => a - b);
     const q1 = cs[Math.floor(cs.length / 3)], q2 = cs[Math.floor(2 * cs.length / 3)];
     DIMS[3][2] = t => (t.conviction == null || !isFinite(cv(t)) ? 'unknown' : cv(t) < q1 ? 'low' : cv(t) < q2 ? 'middle' : 'high');
@@ -104,16 +135,21 @@
     // only what was known when the trade was opened: the exit and the days held are results (a 'target' exit always won),
     // so they stay in the table and never become 'working' or a proposal
     const ENTRY = new Set(['sector', 'conviction', 'regime', 'env', 'direction', 'instrument']);
-    const cand = [];
-    for (const [dim, gr] of Object.entries(groups)) {
+    // z350: each against the REST of the book, and only what holds after looking at every group (10 % false discoveries)
+    const cand = [], looked = [];
+    const side3 = list => ({ rets: retsOf(list), wins: list.filter(t => pnlOf(t) > 0).length, dec: list.filter(t => pnlOf(t) !== 0).length });
+    for (const [dim, label, fn] of DIMS) {
       if (!ENTRY.has(dim)) continue;
-      for (const r of gr.rows) {
+      for (const r of groups[dim].rows) {
         if (r.decisive < MIN || r.n === closed.length) continue;
-        const better = (r.lo != null && all.winRate != null && r.lo > all.winRate) || (r.t != null && r.t >= 2 && r.avgRet > 0);
-        const worse = (r.hi != null && all.winRate != null && r.hi < all.winRate) || (r.t != null && r.t <= -2 && r.avgRet < 0);
-        const lean = !better && !worse && r.decisive >= JUDGE ? (r.perTrade > (all.perTrade || 0) ? 'better' : 'worse') : null;
-        if (better || worse || lean) cand.push(Object.assign({ dim, dimLabel: gr.label, evidence: better || worse ? 'evidence' : 'leaning', side: better ? 'better' : worse ? 'worse' : lean }, r));
+        const v = versusRest(side3(closed.filter(t => fn(t) === r.key)), side3(closed.filter(t => fn(t) !== r.key)));
+        looked.push(Object.assign({ dim, dimLabel: label, p: 1, side: null }, v || {}, { r }));
       }
+    }
+    bh(looked, 0.10);
+    for (const x of looked) {
+      const lean = !x.kept && x.r.decisive >= JUDGE ? (x.r.perTrade > (all.perTrade || 0) ? 'better' : 'worse') : null;
+      if (x.kept || lean) cand.push(Object.assign({ dim: x.dim, dimLabel: x.dimLabel, p: x.p, evidence: x.kept ? 'evidence' : 'leaning', side: x.kept ? x.side : lean }, x.r));
     }
     const working = cand.filter(c => c.side === 'better').sort((a, b) => (b.evidence === 'evidence') - (a.evidence === 'evidence') || b.totalPnl - a.totalPnl).slice(0, 4);
     const notWorking = cand.filter(c => c.side === 'worse').sort((a, b) => (b.evidence === 'evidence') - (a.evidence === 'evidence') || a.totalPnl - b.totalPnl).slice(0, 4);
@@ -122,10 +158,10 @@
     const money = x => (x == null ? '—' : (x < 0 ? '−$' : '$') + Math.abs(Math.round(x)).toLocaleString());
     const proposals = [];
     for (const c of notWorking.filter(c => c.evidence === 'evidence')) {
-      proposals.push({ kind: 'reduce', text: `Take fewer ${c.dimLabel.toLowerCase()} = ${c.key} entries, or size them down: ${pct(c.winRate)} won of ${c.decisive} (95 % range ${pct(c.lo)}-${pct(c.hi)}) against the book's ${pct(all.winRate)}; ${money(c.totalPnl)} in all, ${money(c.perTrade)} a trade.` });
+      proposals.push({ kind: 'reduce', text: `Take fewer ${c.dimLabel.toLowerCase()} = ${c.key} entries, or size them down: ${pct(c.winRate)} won of ${c.decisive} (95 % range ${pct(c.lo)}-${pct(c.hi)}) against the book's ${pct(all.winRate)}; ${money(c.totalPnl)} in all, ${money(c.perTrade)} a trade. It holds after looking at ${looked.length} groups.` });
     }
     for (const c of working.filter(c => c.evidence === 'evidence')) {
-      proposals.push({ kind: 'lean', text: `Lean into ${c.dimLabel.toLowerCase()} = ${c.key}: ${pct(c.winRate)} won of ${c.decisive} (95 % range ${pct(c.lo)}-${pct(c.hi)}) against ${pct(all.winRate)}; ${money(c.totalPnl)}, ${money(c.perTrade)} a trade.` });
+      proposals.push({ kind: 'lean', text: `Lean into ${c.dimLabel.toLowerCase()} = ${c.key}: ${pct(c.winRate)} won of ${c.decisive} (95 % range ${pct(c.lo)}-${pct(c.hi)}) against ${pct(all.winRate)}; ${money(c.totalPnl)}, ${money(c.perTrade)} a trade. It holds after looking at ${looked.length} groups.` });
     }
     if (rho != null && conv.length >= 30 && rho < 0 && -rho * Math.sqrt(conv.length - 1) >= 2) {
       proposals.push({ kind: 'sizing', text: `Stronger conviction has done worse (Spearman ${rho.toFixed(2)} over ${conv.length} trades, past chance) while the bot sizes up on it - recalibrate conviction before it sizes anything.` });
@@ -136,7 +172,7 @@
     if (stops && closed.length >= 20 && stops.n / closed.length > 0.4) {
       proposals.push({ kind: 'stops', text: `${pct(stops.n / closed.length)} of closed trades ended at the stop (${money(stops.totalPnl)}) - stops may sit inside the names' normal range; worth testing wider stops with smaller size.` });
     }
-    return { closed: closed.length, edge, groups, working, notWorking, conviction: { rho, n: conv.length, cuts: [q1, q2] }, proposals };
+    return { closed: closed.length, looked: looked.length, edge, groups, working, notWorking, conviction: { rho, n: conv.length, cuts: [q1, q2] }, proposals };
   }
 
   // ---------------- drawing ----------------
@@ -184,7 +220,7 @@
       </div>
       <div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin-top:4px">${esc(e.verdict)}</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px">
-        <div style="grid-column:1/-1;font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:4px">Judged only on what was known at entry (sector, conviction, regime, environment, direction, instrument) - the exit and the days held are results, so they appear in the table only.</div>
+        <div style="grid-column:1/-1;font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:4px">Judged only on what was known at entry (sector, conviction, regime, environment, direction, instrument) - the exit and the days held are results, so they appear in the table only. Each group is set against the rest of the book, and counts as evidence only when it holds after all ${R.looked} groups were looked at; the rest are marked "leaning".</div>
         <div><div style="${H}">Better than the book</div>${R.working.length ? `<ul style="margin:0;padding-left:18px;font-size:11px;line-height:1.5">${R.working.map(line).join('')}</ul>` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">Nothing ahead of the book on enough trades yet.</div>'}</div>
         <div><div style="${H}">Worse than the book</div>${R.notWorking.length ? `<ul style="margin:0;padding-left:18px;font-size:11px;line-height:1.5">${R.notWorking.map(line).join('')}</ul>` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">Nothing behind the book on enough trades yet.</div>'}</div>
       </div>

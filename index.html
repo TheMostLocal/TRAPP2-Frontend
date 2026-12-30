@@ -2364,6 +2364,16 @@
     }
   }
 
+  /* z350: News, Bets, Quant, Fed, Research and Review put their title on the window's edge (x = 0) over a body set in by 32 px
+     (12 on a tablet, 8 on a phone). The title now lines up with its page. */
+  .tab-panel[data-panel="news"] { padding: 0 32px; }
+  .tab-panel[data-panel="bets"] > .news-header,
+  .tab-panel[data-panel="quant"] > .news-header,
+  .tab-panel[data-panel="fed"] > .news-header,
+  .tab-panel[data-panel="research"] > .news-header,
+  .tab-panel[data-panel="review"] > .news-header { padding-left: 32px; padding-right: 32px; }
+  .tab-panel[data-panel="news"], .tab-panel[data-panel="bets"] > .news-header, .tab-panel[data-panel="quant"] > .news-header, .tab-panel[data-panel="fed"] > .news-header, .tab-panel[data-panel="research"] > .news-header, .tab-panel[data-panel="review"] > .news-header { padding-top: 14px; }
+
   /* ===== MACRO TAB ===== */
   .macro-toolbar {
     background: var(--bg-elev);
@@ -6413,6 +6423,7 @@
     /* 1. Tab body containers: the hardcoded 32px side padding eats ~64px on a
        390px screen. Cut it right down so content uses the full width. */
     .tab-body-pad { padding-left: 12px !important; padding-right: 12px !important; padding-bottom: 48px !important; }
+    .tab-panel[data-panel="news"], .tab-panel[data-panel="bets"] > .news-header, .tab-panel[data-panel="quant"] > .news-header, .tab-panel[data-panel="fed"] > .news-header, .tab-panel[data-panel="research"] > .news-header, .tab-panel[data-panel="review"] > .news-header { padding-left: 12px; padding-right: 12px; }   /* z350 */
 
     /* 2. The workspace (valuation/company/etc.) — tighten side padding. */
     .workspace { padding: 12px !important; }
@@ -6510,6 +6521,7 @@
      ============================================================ */
   @media (max-width: 400px) {
     .tab-body-pad { padding-left: 8px !important; padding-right: 8px !important; }
+    .tab-panel[data-panel="news"], .tab-panel[data-panel="bets"] > .news-header, .tab-panel[data-panel="quant"] > .news-header, .tab-panel[data-panel="fed"] > .news-header, .tab-panel[data-panel="research"] > .news-header, .tab-panel[data-panel="review"] > .news-header { padding-left: 8px; padding-right: 8px; }   /* z350 */
     .workspace { padding: 8px !important; }
     /* Everything single-column at this width — via .mobile-grid-collapse which
        JS already tags on auto-fit/auto-fill/repeat grids; at <=400px we force
@@ -8582,12 +8594,12 @@
 <script src="finmerge.js?v=20260615z221"></script>
 <!-- z314: the cash flow the DCF runs on - from the statements, dated and named, with the reason when there is none -->
 <script src="dcfcash.js?v=20260615z314"></script>
-<script src="app.js?v=20260615z349"></script>
+<script src="app.js?v=20260615z350"></script>
 <script>
   // z192: the app.js this page runs must be the build it was shipped with - else say so on screen (11-16 20:43 ET an
   // older app.js was committed over z191 and the app ran on it unnoticed). A stale cached copy shows the same bar.
   (function () {
-    var want = '20260615z349', got = window.APP_JS_BUILD;   // z223: = app.js APP_JS_BUILD = the ?v= above
+    var want = '20260615z350', got = window.APP_JS_BUILD;   // z223: = app.js APP_JS_BUILD = the ?v= above
     if (got === want) return;
     try { console.error('[valuatio] app.js build ' + (got || 'unknown (pre-z192)') + ' - this page expects ' + want); } catch (e) {}
     function show() {
@@ -8607,17 +8619,17 @@
 <!-- Patterns & Templates (TA tool + overview pattern read) - z87 WIP; z222: drawn on the TA chart; loads after tachart.js -->
 <script src="patterns.js?v=20260615z333"></script>
 <!-- UX: tickers clickable everywhere -> Valuation (z88) -->
-<script src="ux.js?v=20260615z88"></script>
+<script src="ux.js?v=20260615z350"></script>
 <!-- price-history charts (GoodGlobe index; bot + portfolio next) - z89 -->
 <script src="charts.js?v=20260615z310"></script>
 <!-- options finder (target price & date) + on-demand coverage - z90 -->
-<script src="options.js?v=20260615z240"></script>
+<script src="options.js?v=20260615z350"></script>
 <!-- Fed tab: QE/QT + FOMC + speeches + NY Fed monitor - z92 -->
 <script src="fedmon.js?v=20260615z315"></script>
 <!-- z315: the year ahead - the Fed's own forecast and the market holidays (Fed tab) -->
 <script src="planning.js?v=20260615z324"></script>
 <!-- z316: the month ahead - Fed, inflation, jobs, growth, holidays, earnings (Data & Research → Calendar) -->
-<script src="calendar.js?v=20260615z332"></script>
+<script src="calendar.js?v=20260615z350"></script>
 <!-- Regime certainty: is the regime call dialed in? - z93 -->
 <script src="regimecert.js?v=20260615z127"></script>
 <script src="warning.js?v=20260615z254"></script>
@@ -8628,16 +8640,16 @@
 <!-- bot: app ↔ runner action outbox - z100 -->
 <script src="botsync.js?v=20260615z122"></script>
 <script src="botmirror.js?v=20260615z296"></script>
-<script src="optionshub.js?v=20260615z343"></script>
-<script src="credit.js?v=20260615z309"></script>
-<script src="earnings.js?v=20260615z340"></script>
+<script src="optionshub.js?v=20260615z350"></script>
+<script src="credit.js?v=20260615z350"></script>
+<script src="earnings.js?v=20260615z350"></script>
 <script src="creditdesk.js?v=20260615z240"></script>
-<script src="headcount.js?v=20260615z331"></script>
+<script src="headcount.js?v=20260615z350"></script>
 <script src="marketextras.js?v=20260615z219"></script>
 <script src="secfilings.js?v=20260615z345"></script>
 <script src="funds.js?v=20260615z287"></script>   <!-- z287: ETF look-through from SEC Form N-PORT -->
 <script src="live.js?v=20260615z345"></script>
-<script src="quantdesk.js?v=20260615z345"></script>
+<script src="quantdesk.js?v=20260615z350"></script>
 <!-- z201: Today's Trends - runs, the sell-off read, what is moving the S&P 500 (TRAPP2-ANALYTICS data/trends) -->
 <script src="trends.js?v=20260615z319"></script>
 <!-- z202: market cap by the formula - price x the SEC's share count, checked against Yahoo (TRAPP2-ANALYTICS data/sec/shares.json) -->
@@ -8645,20 +8657,20 @@
 <!-- z203: market statistics from our own daily closes - 52-week closing range, averages, volume, volatility, beta vs the S&P 500 (TRAPP2-ANALYTICS data/derived/market.json) -->
 <script src="derived.js?v=20260615z349"></script>
 <!-- z204: fundamentals as filed with the SEC (TTM, balance sheet, multiples at the live price), checked against Yahoo (TRAPP2-ANALYTICS data/derived/fundamentals.json) -->
-<script src="asfiled.js?v=20260615z240"></script>
+<script src="asfiled.js?v=20260615z350"></script>
 <script src="shortint.js?v=20260615z325"></script>
 <script src="navgroups.js?v=20260615z349"></script>
-<script src="feedback.js?v=20260615z335"></script>
-<script src="newsread.js?v=20260615z336"></script>
-<script src="botinsights.js?v=20260615z337"></script>
-<script src="regimequad.js?v=20260615z343"></script>
-<script src="risk.js?v=20260615z349"></script>   <!-- z349: the Risk tab - every book on one risk scale, worked out from its real holdings -->
-<script src="bondmath.js?v=20260615z339"></script>   <!-- z339: what each Treasury on the curve pays and is worth, per $1,000 -->   <!-- z338: one read of the macro picture - the quad and the regime engine on the same axes -->   <!-- z337: Bot Training Insights - the edge, working / not, attribution, conviction, proposals for the bot -->   <!-- z336: the news store in the feed - Unread / All, times checked, targets word for word, topics, buzz -->   <!-- z335: the admin feedback loop (the owner only) -->
+<script src="feedback.js?v=20260615z350"></script>
+<script src="newsread.js?v=20260615z350"></script>
+<script src="botinsights.js?v=20260615z350"></script>
+<script src="regimequad.js?v=20260615z350"></script>
+<script src="risk.js?v=20260615z350"></script>   <!-- z349: the Risk tab - every book on one risk scale, worked out from its real holdings -->
+<script src="bondmath.js?v=20260615z350"></script>   <!-- z339: what each Treasury on the curve pays and is worth, per $1,000 -->   <!-- z338: one read of the macro picture - the quad and the regime engine on the same axes -->   <!-- z337: Bot Training Insights - the edge, working / not, attribution, conviction, proposals for the bot -->   <!-- z336: the news store in the feed - Unread / All, times checked, targets word for word, topics, buzz -->   <!-- z335: the admin feedback loop (the owner only) -->
 <!-- z216: Market Wrap - the paper / note button next to the bell: daily, weekly, monthly wraps + the data checks and the copyable frontend report (TRAPP2-ANALYTICS data/wrap/latest.json) -->
 <script src="wrapyear.js?v=20260615z317"></script>
 <script src="wrap.js?v=20260615z345"></script>
 <!-- z220: the data checks in Review - the Market Wrap's checks + the financial statements audit (data/review/open.json) -->
-<script src="datareview.js?v=20260615z276"></script>
+<script src="datareview.js?v=20260615z350"></script>
 <script src="symbols.js?v=20260615z268"></script>   <!-- z268: a symbol's history on its pages (data/symbols/registry.json) -->
 <script src="t21notice.js?v=20260615z270"></script>   <!-- z270: a notice when TRAPP2-1 (the macro book, the local runner) can't be read -->
 <!-- z217: UNITS - the pill top right: every valuation figure, the price chart and the statements in any asset of the books (gold, bitcoin, SPY, MSFT, a currency) · z227: the MASTER switch - every amount at ITS OWN day's price of the unit: the TA chart, statements, the bot, the portfolio, the account / GoodGlobe / bot equity charts -->

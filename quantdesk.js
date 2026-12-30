@@ -91,13 +91,32 @@
     }
     return out;
   }
+  // z350 (SR-189): the book value and 'Live realized' were summed over what the ledger had loaded - the newest 1,000 trades,
+  // or one symbol's - and the 14 live trades sit 19,000 shadow trades back. The live trades now come on their own.
+  async function loadLive() {
+    const a = await sb('/rest/v1/quant_trades?select=trade&trade->>mode=eq.live&order=closed_at.desc&limit=1000');
+    return Array.isArray(a) ? a.map(r => r.trade).filter(Boolean) : null;
+  }
+  // what each book has made: the live trades themselves, else the summary's running total, else what is loaded (said so)
+  function bookTotals(d) {
+    const cv = d.summ && Array.isArray(d.summ.curve) && d.summ.curve.length ? d.summ.curve[d.summ.curve.length - 1] : null;
+    const sum = a => a.reduce((s, t) => s + (+t.pnl || 0), 0);
+    const part = (mode, i) => {
+      if (mode === 'live' && d.liveTrades) return { n: d.liveTrades.length, pnl: sum(d.liveTrades) };
+      const S = d.summ && d.summ[mode];
+      if (cv && S && S.n != null) return { n: S.n, pnl: +cv[i], asOf: d.summ.asOf };
+      const a = d.trades.filter(t => t.mode === mode);
+      return { n: a.length, pnl: sum(a), loaded: true };
+    };
+    return { live: part('live', 1), shadow: part('shadow', 2) };
+  }
   async function loadAll() {
-    const [quadDoc, lab, summ, gate, bt, uni, st, sbTrades, runs] = await Promise.all([fetch(`${RAW()}/TRAPP2-1/main/data/macro/quad.json?_=${Math.floor(Date.now() / 600000)}`, { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).catch(() => null), gh('data/quant/lab/latest.json'), gh('data/quant/summary.json'), gh('data/quant/gate.json'), gh('data/quant/backtest/latest.json'),
-      gh('data/quant/universe.json'), sb('/rest/v1/quant_state?id=eq.live&select=doc,updated_at'), loadTrades(), actionsRuns()]);
+    const [quadDoc, lab, summ, gate, bt, uni, st, sbTrades, runs, liveTrades] = await Promise.all([fetch(`${RAW()}/TRAPP2-1/main/data/macro/quad.json?_=${Math.floor(Date.now() / 600000)}`, { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).catch(() => null), gh('data/quant/lab/latest.json'), gh('data/quant/summary.json'), gh('data/quant/gate.json'), gh('data/quant/backtest/latest.json'),
+      gh('data/quant/universe.json'), sb('/rest/v1/quant_state?id=eq.live&select=doc,updated_at'), loadTrades(), actionsRuns(), loadLive()]);
     let trades = (sbTrades || []).map(r => r.trade).filter(Boolean), src = trades.length ? 'Supabase (live)' : '';
     if (!trades.length) { trades = (await dayFiles(14)).sort((a, b) => String(b.exit_ts).localeCompare(String(a.exit_ts))); src = trades.length ? 'GitHub (committed every 15 min)' : ''; }
     const [total, totalLive] = trades.length && src.startsWith('Supabase') ? await Promise.all([sbCount(tradesPath()), sbCount(tradesPath() + '&trade->>mode=eq.live')]) : [null, null];
-    return { quadDoc, lab, summ, gate, bt, uni, live: st && st[0] && st[0].doc, liveAt: st && st[0] && st[0].updated_at, trades, src, runs, total, totalLive };
+    return { quadDoc, lab, summ, gate, bt, uni, live: st && st[0] && st[0].doc, liveAt: st && st[0] && st[0].updated_at, trades, src, runs, total, totalLive, liveTrades: src.startsWith('Supabase') ? liveTrades : null };
   }
 
   // ---- shared pieces, styled like Bot Bets ----
@@ -136,8 +155,12 @@
     </div>`;
   }
   function byStrategyLine(d) {
-    const by = {};
-    d.trades.forEach(t => { const k = kindOf(t, d), b = by[t.strategy] = by[t.strategy] || { n: 0, stock: 0, fund: 0 }; b.n++; b[k] = (b[k] || 0) + 1; });
+    // z350: every trade on record, from the summary; it counted the 1,000 the ledger had loaded
+    const by = {}, BS = d.summ && d.summ.byStrategy, BK = (d.summ && d.summ.byKind) || {};
+    if (BS && Object.keys(BS).length) for (const [st, v] of Object.entries(BS)) {
+      const n = ((v.live || {}).n || 0) + ((v.shadow || {}).n || 0);
+      if (n) by[st] = { n, stock: (BK[st] || {}).stock || 0, fund: (BK[st] || {}).fund || 0 };
+    } else d.trades.forEach(t => { const k = kindOf(t, d), b = by[t.strategy] = by[t.strategy] || { n: 0, stock: 0, fund: 0 }; b.n++; b[k] = (b[k] || 0) + 1; });
     const parts = Object.entries(by).sort((a, b) => b[1].n - a[1].n).map(([st, b]) => `${esc(st)} ${b.n.toLocaleString('en-US')} (${[b.stock ? `${b.stock.toLocaleString('en-US')} stocks` : '', b.fund ? `${b.fund.toLocaleString('en-US')} funds` : ''].filter(Boolean).join(', ')})`);
     return parts.length ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-dim);margin-top:8px">trades on record: ${parts.join(' · ')}</div>` : '';
   }
@@ -279,10 +302,10 @@
   function portfolioView(d) {
     const L = (d.summ && d.summ.live) || {}, S = (d.summ && d.summ.shadow) || {}, g = (d.gate && d.gate.strategies) || {};
     const bench = (d.summ && d.summ.benchmarkWinRate) || 0.5075, opn = (d.live && d.live.open) || [];
-    const realized = d.trades.filter(t => t.mode === 'live').reduce((s, t) => s + (+t.pnl || 0), 0);
+    const book = bookTotals(d).live, realized = book.pnl;
     const why = whyNothing(d);
     const tiles = `<div class="company-card" style="margin:0 0 14px"><div style="display:flex;flex-wrap:wrap;gap:14px 22px">
-      ${tile('BOOK VALUE', `$${(CAPITAL + realized).toLocaleString('en-US', { maximumFractionDigits: 0 })}`, `$100,000 paper · realized ${usd(realized)} over ${d.trades.filter(t => t.mode === 'live').length} live trades on record`)}
+      ${tile('BOOK VALUE', `$${(CAPITAL + realized).toLocaleString('en-US', { maximumFractionDigits: 0 })}`, `$100,000 paper · realized ${usd(realized)} over ${book.n} live trades${book.loaded ? ' among the ones loaded' : ' on record'}${book.asOf ? `, as of ${esc(etTime(book.asOf))} ET` : ''}`)}
       ${tile('TODAY', d.live ? usd(d.live.dayPnl) : '—', d.live ? `${d.live.closedToday} closed · ${opn.length} open` : 'no session data')}
       ${tile('LIVE RECORD', L.n ? `${L.n.toLocaleString('en-US')} trades` : '—', L.n ? `win ${pct(L.winRate)} · ${bps(L.expectancyBps)} · every other trade is shadow (simulated) until a strategy passes the gate` : 'live trades start when the gate passes')}
       ${tile('SHADOW RECORD', S.n ? `${S.n.toLocaleString('en-US')} trades` : '—', S.n ? `win ${pct(S.winRate)} · ${bps(S.expectancyBps)}` : 'simulated fills while unproven')}
@@ -299,7 +322,7 @@
       opn.map(p => `<tr><td>${esc(p.symbol)}</td><td>${esc(p.side)}</td><td style="text-align:right">${p.qty}</td><td>${esc(p.strategy)}</td><td>${p.mode === 'shadow' ? '<span style="color:var(--ink-faint)">shadow</span>' : 'live'}</td><td style="text-align:right">$${(+p.entry).toFixed(2)}</td><td style="text-align:right">${bps(p.moveBps)}</td></tr>`))
       : empty(d.live ? 'Flat - the book is always flat by 1555 ET.' : 'None - the engine isn\'t running right now.'));
     const latest = d.trades.slice(0, 8);
-    const act = card('Latest trades', latest.length ? tbl([['Closed (ET)'], ['Strategy'], ['Trade'], ['Net', 'right'], ['$', 'right']],
+    const act = card(_ui.ticker ? `Latest trades · ${esc(String(_ui.ticker).toUpperCase())} only (the ledger's filter)` : 'Latest trades', latest.length ? tbl([['Closed (ET)'], ['Strategy'], ['Trade'], ['Net', 'right'], ['$', 'right']],
       latest.map(t => `<tr><td>${esc(etTime(t.exit_ts))}</td><td>${esc(t.strategy)}${t.mode === 'shadow' ? ' <span style="color:var(--ink-faint)">(shadow)</span>' : ''}</td><td>${esc(t.side)} ${t.qty} ${esc(t.symbol)}</td><td style="text-align:right">${bps(t.net_bps)}</td><td style="text-align:right">${usd(t.pnl)}</td></tr>`), 460) + '<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin-top:6px">every trade → ▤ Ledger</div>'
       : empty('No quant trades yet - they appear here and in ▤ Ledger.'));
     const stats = card('Statistics · live and shadow, per strategy', d.summ ? `<div style="font-family:var(--mono);font-size:11px;margin:0 0 6px">${L.n ? `Live: ${L.n.toLocaleString('en-US')} trades · win ${pct(L.winRate)} · ${L.pBeatsBenchmark != null && L.pBeatsBenchmark < 0.05 ? `<span style="color:var(--pos)">beats ${pct2(bench)}</span>` : `not yet shown to beat ${pct2(bench)}`}${L.pBeatsBenchmark != null ? ` (p = ${L.pBeatsBenchmark})` : ''}` : 'No live trades yet.'}</div>
@@ -340,13 +363,12 @@
     const nStock = d.trades.filter(t => kindOf(t, d) === 'stock').length, nFund = d.trades.length - nStock;
     const key = _ui.sort, num = ['net_bps', 'pnl', 'hold_sec', 'qty'].includes(key);
     shown = shown.slice().sort((a, b) => (num ? ((+a[key] || 0) - (+b[key] || 0)) : String(a[key] || '').localeCompare(String(b[key] || ''))) * _ui.dir);
-    const liveT = d.trades.filter(t => t.mode === 'live'), shadowT = d.trades.filter(t => t.mode === 'shadow');
-    const sum = a => a.reduce((s, t) => s + (+t.pnl || 0), 0);
+    const book = bookTotals(d), scope = b => `${b.n.toLocaleString('en-US')} trades${b.loaded ? ' loaded' : b.asOf ? `, as of ${esc(etTime(b.asOf))} ET` : ''}`;
     const chip = (grp, val, label) => `<button class="quant-chip" data-grp="${grp}" data-val="${val}" style="font-family:var(--mono);font-size:10px;padding:4px 10px;margin:0 6px 6px 0;border:1px solid var(--rule);border-radius:12px;cursor:pointer;background:${_ui[grp] === val ? 'var(--amber)' : 'transparent'};color:${_ui[grp] === val ? '#000' : 'var(--ink-dim)'}">${label}</button>`;
     const acct = `<div class="company-card" style="margin:0 0 14px"><div style="display:flex;flex-wrap:wrap;gap:8px 22px;font-family:var(--mono);font-size:11px">
         <span style="color:var(--ink-faint)">Capital: <strong style="color:var(--ink)">$100,000</strong></span>
-        <span style="color:var(--ink-faint)">Live realized: <strong>${usd(sum(liveT))}</strong> (${liveT.length} trades)</span>
-        <span style="color:var(--ink-faint)">Shadow (simulated, not in the book): <strong>${usd(sum(shadowT))}</strong> (${shadowT.length} trades)</span>
+        <span style="color:var(--ink-faint)">Live realized: <strong>${usd(book.live.pnl)}</strong> (${scope(book.live)})</span>
+        <span style="color:var(--ink-faint)">Shadow (simulated, not in the book): <strong>${usd(book.shadow.pnl)}</strong> (${scope(book.shadow)})</span>
       </div></div>`;
     const syms = [...new Set(d.trades.map(t => t.symbol).filter(Boolean))].sort();
     const totalTxt = d.total != null ? `${d.total.toLocaleString('en-US')} in all${d.totalLive != null ? ` (${d.totalLive.toLocaleString('en-US')} live · ${(d.total - d.totalLive).toLocaleString('en-US')} shadow)` : ''} · ${d.trades.length.toLocaleString('en-US')} loaded` : `${d.trades.length.toLocaleString('en-US')} loaded`;
