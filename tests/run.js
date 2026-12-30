@@ -5644,7 +5644,7 @@ function reviewDevice({ gh = {}, queue = [], owner = true, resolved = {}, inputs
   sb.window = sb;
   vm.createContext(sb);
   const app = src('app.js');
-  const fns = ['_reviewSay', 'saveReviewQueue', 'loadReviewQueue', '_reviewQueueRaw', '_reviewQueueStore', 'loadReviewResolved', 'saveReviewResolved', 'renderReviewHub', 'reviewConfirm', 'reviewResolveTicker', 'reviewDismiss', 'reviewFieldEditApprove', 'reviewFieldEditReject', '_reviewApproveOne',
+  const fns = ['_reviewSay', 'saveReviewQueue', 'loadReviewQueue', '_reviewQueueRaw', '_reviewSkipped', '_reviewQueueStore', 'loadReviewResolved', 'saveReviewResolved', 'renderReviewHub', 'reviewConfirm', 'reviewResolveTicker', 'reviewDismiss', 'reviewFieldEditApprove', 'reviewFieldEditReject', '_reviewApproveOne',
     'reviewApproveSelected', 'reviewAutoApproveAll', '_findQueuedArticle', 'reviewNewsConfirm', 'reviewNewsFix', 'reviewNewsBad', '_findThesisForReview', '_dequeue', '_afterThesisFix', 'reviewThesisConfirm', 'reviewThesisFixTicker', 'reviewThesisFlip', 'reviewThesisDelete',
     'reviewGenericOption', 'recordFieldEdit', '_buildXtrappPayload', '_xtKeepHistory', 'pushXtrappToGitHub', '_ghCommit'].map(n => extract(n)).join('\n');
   vm.runInContext("const REVIEW_QUEUE_KEY = 'valuatio.reviewQueue.v1', REVIEW_RESOLVED_KEY = 'valuatio.reviewResolved.v1'; const _lsJson = () => null; let _newsMemCache = null; const loadEditLog = () => ({}), saveEditLog = () => {};\n" + fns, sb);
@@ -6815,7 +6815,7 @@ test('Z402 which word is the last name: two readings and "Can\'t tell", saved by
   assert.deepStrictEqual((r => [r.v, r.a, r.w, r.k])(d.log().find(x => x.id === id)), ['yes', 'last-chen', 'Last name Chen: Yu Chen', 'name']);
   d.ReviewLog.go('answered'); assert.ok(/Change to last name Yu/.test(d.html()) && /Change to can&#39;t tell/.test(d.html()));
   d.press('Change to last name Yu', id); assert.deepStrictEqual(Object.keys(res()).sort(), [id, id + '#last-yu']);
-  d.press('Change to can', id); assert.ok(res()[id + '#unsure'] && !res()[id + '#last-yu']); assert.ok(/Reviewed or skipped/.test(d.html()));
+  d.press('Change to can', id); assert.ok(res()[id + '#unsure'] && !res()[id + '#last-yu']); assert.ok(/• Reviewed</.test(d.html()) && !/Skipped/.test(d.html()), 'z403: a skip has its own name');
   d.press('Put back in Review', id); assert.ok(d.q().includes(id) && !Object.keys(res()).some(k => k.startsWith('name:ALXO')));
   // two devices: the newer code wins, and a bare id from an old tab reads as what it is
   const L = d.ReviewLog, at = i => `2026-12-30T20:0${i}:00.000Z`;
@@ -6841,6 +6841,49 @@ test('Z402 the categories, Needs fixing and the holder card know them; a visitor
   assert.ok(/10-Q says only &#39;Stedke&#39;, counted as Trevor J\. Stedke because no one else here has that last name/.test(see()) && /No filing settles which word is the last name/.test(see()), see());
   const ix = src('index.html'); for (const f of ['reviewlog', 'datareview', 'reviewundo', 'reviewfind', 'fixlist', 'secfilings', 'marketextras', 'businessweb']) assert.ok(new RegExp(`src="${f}\\.js\\?v=20260615z(40[2-9]|4[1-9]\\d)"`).test(ix), f);
   assert.ok(/doc\.names \|\| \{\}\)\.shown/.test(src('marketextras.js')) && /doc\.names \|\| \{\}\)\.shown/.test(src('businessweb.js')));
+});
+
+// ------------------------------------------------------------------------------------------------ Z403 ---
+// 'Skip' keeps an article away (12-30: 941 news cards waited, and each news load asked the skipped ones again).
+function newsDevice(o = {}) {                    // a device with the app's own queueArticleForReview, and the owner's Skip button
+  const d = findDevice(o); require('vm').runInContext(['articleKey', 'getArticleFix', '_reviewNewId', 'queueArticleForReview'].map(n => extract(n)).join('\n'), d);
+  d.news = (...n) => { d.tick(); n.forEach(i => d.queueArticleForReview({ url: `https://news/${i}?utm=x`, headline: `Story ${i} about Acme`, source: 'Wire' })); return d.heads(); };
+  d.heads = () => [...d.loadReviewQueue()].filter(x => x.type === 'news').map(x => x.headline.split(' ')[1]).sort().join();
+  d.skip = i => { d.tick(); const c = d.loadReviewQueue().find(x => (x.headline || '').startsWith(`Story ${i} `)); d.reviewDismiss(c.id); return c.id; };
+  return d;
+}
+test('Z403 a skipped article is not asked again by the next news loads; a new article about the same company is', () => {
+  const d = newsDevice(); assert.strictEqual(d.news(1, 2, 3), '1,2,3');
+  const id = d.skip(2); assert.strictEqual(d.heads(), '1,3');
+  assert.strictEqual(d.news(1, 2, 3), '1,3', 'the next load'); d.tick(200 * 864e5); d.store['valuatio.reviewResolved.v1'] = '{}'; assert.strictEqual(d.news(1, 2, 3), '1,3', 'nor long after, when the 120-day list has let its id go');
+  assert.strictEqual(d.news(4), '1,3,4', 'another article comes in');
+  const r = d.log().filter(x => x.a === 'skip'); assert.deepStrictEqual([r.length, r[0].id, r[0].w, d.log().length], [1, id, 'Skipped', 1]);
+  d.queueArticleForReview({ url: 'https://news/2?utm=x', headline: 'Story 2 about Acme' }, 'you'); assert.strictEqual(d.heads(), '1,2,3,4', 'sent to Review by hand: asked again');
+});
+
+test('Z403 a skip shows under Answered as Skipped, apart from what was reviewed; put back it is asked again, and a second skip holds', () => {
+  const d = newsDevice({ queue: [Z369.wrap] }); d.news(1, 2); const id = d.skip(1); d.tick(); d.DataReview.done(Z369.wrap.id); assert.ok(/title="Keeps this article out of Review\. You can put it back from Answered\.">Skip</.test(d.html()));
+  d.ReviewLog.go('answered'); const h = d.html(); assert.ok(/ReviewLog\.answer\('skip'\)">Skipped · 1</.test(h) && /ReviewLog\.answer\('seen'\)">Reviewed · 1</.test(h), h.slice(0, 3000));
+  d.ReviewLog.answer('skip'); assert.ok(d.html().includes('Story 1 about Acme') && !d.html().includes(Z369.wrap.label));
+  d.press('Put back in Review', id); assert.strictEqual(d.heads(), '1,2'); assert.strictEqual(d.news(1, 2), '1,2', 'once, not twice');
+  d.skip(1); assert.strictEqual(d.news(1, 2), '2'); assert.strictEqual(d.log().filter(x => x.a === 'skip').length, 2);
+});
+
+test('Z403 two devices: a card the other one made before it heard of the skip goes there too, without a new answer; the skip is not undone by it', () => {
+  const a = newsDevice(), b = newsDevice(); a.news(1, 2); a.skip(1); b.tick(60000); assert.strictEqual(b.news(1, 2), '1,2');
+  b.ReviewLog.mergeIn(JSON.parse(JSON.stringify(a.log()))); assert.strictEqual(b.heads(), '2'); const n = b.log().length;
+  b.skip(2); assert.strictEqual(b.heads(), ''); assert.strictEqual(b.log().length, n + 1, 'the hidden card left no row of its own'); assert.ok(!b.log().some(r => r.v === 'none'));
+  assert.strictEqual(b.news(1, 2), '');
+});
+
+test('Z403 a skip still holds when its record was shortened to save space; every other card is untouched; a visitor has no skips', () => {
+  const d = newsDevice(); d.news(1, 2); d.skip(1);
+  const big = Array.from({ length: 1500 }, (_, i) => ({ id: 'rev-news-' + (1799000000000 + i), at: new Date(Date.parse('2027-01-05T00:00:00Z') + i * 1000).toISOString(), k: 'news', q: 'q'.repeat(200), x: 'x'.repeat(100), v: 'seen', a: 'skip', w: 'Skipped', ref: { article: 'https://old/' + i } }));
+  d.ReviewLog.save(d.log().concat(big)); const r = d.log().find(x => x.q && x.q.startsWith('Story 1')); assert.ok(r.s === 1 && !r.ref && /^[0-9a-z]{8,12}$/.test(r.sk), JSON.stringify(r));
+  assert.strictEqual(d.news(1, 2), '2'); assert.ok([0, 700, 1499].every(i => d.ReviewLog.skipped('https://old/' + i)) && !d.ReviewLog.skipped('https://old/1500')); assert.strictEqual(new Set(d.log().map(x => x.sk).filter(Boolean)).size, d.log().filter(x => x.sk).length, 'no two share a code');
+  const lots = Array.from({ length: 941 }, (_, i) => ({ id: 'rev-news-' + (1798650000000 + i), type: 'news', headline: `Story ${i} about Acme`, articleKey: 'https://y/' + i })), e = newsDevice({ queue: lots }); e.skip(5);
+  assert.strictEqual(e.loadReviewQueue().length, 940); assert.strictEqual(e.stored ? e.stored().length : JSON.parse(e.store['valuatio.reviewQueue.v1']).length, 940);
+  e.isOwnerDevice = () => false; assert.strictEqual(e.ReviewLog.skipped('https://y/5'), false);
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

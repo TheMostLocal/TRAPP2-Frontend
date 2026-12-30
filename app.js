@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z402';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z403';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -30080,12 +30080,15 @@ if (typeof window !== 'undefined') window.removeCompanyNewsArticle = removeCompa
 
 // z388: one id per card - a news load queues many in one go, and two in the same millisecond shared an id: one answer took both away
 function _reviewNewId(kind, q) { let t = Date.now(); while (q.some(x => x && x.id === `rev-${kind}-${t}`)) t++; return `rev-${kind}-${t}`; }
-function queueArticleForReview(article) {
+// z403: an article you skipped stays away (reviewlog.js skipped()): every news load made a new card for it, because the skip was kept under the
+// old card's id. by = 'you': sent here by hand, so it's asked again.
+function queueArticleForReview(article, by) {
   if (typeof loadReviewQueue !== 'function') return;
   // Once a human has fixed this article (via Review → XTRAPP), never re-queue it.
   if (typeof getArticleFix === 'function' && getArticleFix(article)) return;
-  const q = loadReviewQueue();
   const key = articleKey(article);
+  if (by !== 'you' && window.ReviewLog && window.ReviewLog.skipped && window.ReviewLog.skipped(key)) return;
+  const q = loadReviewQueue();
   if (q.some(x => x.articleKey === key)) return;  // already queued
   q.unshift({
     id: _reviewNewId('news', q),
@@ -30098,6 +30101,7 @@ function queueArticleForReview(article) {
     allTickers: article.tickers || (article.ticker ? [article.ticker] : []),
     source: article.source || article.site || null,
     queuedAt: new Date().toISOString(),
+    ...(by === 'you' ? { asked: 1 } : null),
   });
   saveReviewQueue(q);
 }
@@ -32178,7 +32182,7 @@ window.sendArticleToReview = function(articleId) {
   const article = (state.news?.items || []).find(a => articleKey(a) === articleId);
   if (!article) return;
   if (typeof queueArticleForReview === 'function') {
-    queueArticleForReview(article);
+    queueArticleForReview(article, 'you');
     if (typeof flashStatus === 'function') flashStatus('Sent to Review hub — confirm or fix the ticker there', 'success');
   }
 };
@@ -36702,10 +36706,12 @@ function _xtrappSoon(why) {                                        // decisions 
   try { if (typeof _xtSetDirty === 'function') _xtSetDirty(true); } catch {}
   try { clearTimeout(window.__xtSoon); window.__xtSoon = setTimeout(() => { if (typeof _xtrappAutoPush === 'function') _xtrappAutoPush(why); }, 3000); } catch {}
 }
+// z403: a card for an article you have skipped, made by a device that hadn't heard of the skip yet. One you put back or sent here yourself is asked.
+function _reviewSkipped(x) { return !!(x && x.type === 'news' && !x.back && !x.asked && window.ReviewLog && window.ReviewLog.skipped && window.ReviewLog.skipped(x.articleKey)); }
 // z402: an answered card that is asked again (again: { at }) waits until it has a newer answer; its old one counts until then
 function loadReviewQueue() {
   const res = loadReviewResolved();
-  return _reviewQueueRaw().filter(x => x && (!res[x.id] || (x.again && Date.parse(res[x.id]) <= Date.parse(x.again.at) + 5000)));
+  return _reviewQueueRaw().filter(x => x && (!res[x.id] || (x.again && Date.parse(res[x.id]) <= Date.parse(x.again.at) + 5000)) && !_reviewSkipped(x));
 }
 // z369: the answer in words for Review's history (reviewlog.js), said just before the item leaves the queue:
 // v = 'yes' accepted | 'no' declined | 'chg' changed | 'seen' reviewed or skipped, a = its code, w = in plain words
@@ -36715,7 +36721,7 @@ function saveReviewQueue(q) {
     // z137: whatever left the queue was decided - tombstone it (every resolve path ends here)
     const keep = new Set((q || []).map(x => x.id)), left = _reviewQueueRaw().filter(x => x && !keep.has(x.id)), gone = left.map(x => x.id);
     if (gone.length) {
-      const m = loadReviewResolved(), at = new Date().toISOString(), now = left.filter(x => !m[x.id] || (x.again && Date.parse(m[x.id]) <= Date.parse(x.again.at) + 5000));
+      const m = loadReviewResolved(), at = new Date().toISOString(), now = left.filter(x => (!m[x.id] || (x.again && Date.parse(m[x.id]) <= Date.parse(x.again.at) + 5000)) && !_reviewSkipped(x));
       for (const id of gone) if (!m[id]) m[id] = at;
       for (const x of now) m[x.id] = at;
       saveReviewResolved(m);
@@ -36827,7 +36833,7 @@ function renderReviewHub() {
         <input id="newsfix-${q.id}" placeholder="quick ticker fix" style="background:var(--bg-card);border:1px solid var(--rule);color:var(--ink);font-family:var(--mono);font-size:10px;padding:4px 6px;border-radius:3px;width:130px;text-transform:uppercase">
         <button class="btn btn-ghost" style="font-size:10px" onclick="reviewNewsFix('${q.id}')">↳ ticker only</button>
         <button class="btn" style="font-size:10px;background:var(--neg)" onclick="reviewNewsBad('${q.id}')">✕ Bad article</button>
-        <button class="btn btn-ghost" style="font-size:10px" onclick="reviewDismiss('${q.id}')">Skip</button>
+        <button class="btn btn-ghost" style="font-size:10px" onclick="reviewDismiss('${q.id}')" title="Keeps this article out of Review. You can put it back from Answered.">Skip</button>
       </div>
     </div>`;
 
@@ -36971,7 +36977,7 @@ function reviewResolveTicker(id, ticker) {
 function reviewDismiss(id, how) {                  // z369: 'ok' | 'keep' | 'said' (the caller named the answer) | nothing = Skip
   if (how === 'ok') _reviewSay(id, 'yes', 'ok', 'OK, confirmed');
   else if (how === 'keep') _reviewSay(id, 'seen', 'keep', 'Kept as it is, not verified');
-  else if (how !== 'said') _reviewSay(id, 'seen', 'skip', 'Skipped');
+  else if (how !== 'said') _reviewSay(id, 'seen', 'skip', 'Skipped');            // z403: under Answered as Skipped; a news article stays away from then on
   saveReviewQueue(loadReviewQueue().filter(x => x.id !== id));
   renderReviewHub();
 }
