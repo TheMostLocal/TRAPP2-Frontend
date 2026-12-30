@@ -134,8 +134,9 @@
     if (!d || !Array.isArray(d.trades)) throw new Error('journal has no trades');
     return d;
   }
-  // z291: the Trading Floor (build #10, §1o) - TRAPP2-BOT data/floor/floor.json, written with the journal: the nine with
-  // their books (VAL = the runner's journal; the eight wait on their mandates) and the floor overall (the books added up)
+  // z291: the Trading Floor (build #10, §1o) - TRAPP2-BOT data/floor/floor.json, written with the journal: the traders with
+  // their books (VAL = the runner's journal) and the floor overall (the books added up). z360: a trader with a book of its
+  // own (data/floor/books/<ID>.json) brings what it is worth as `money`; each one says its own status.
   async function fetchFloor() {
     try {
       const r = await fetch(`${RAW()}/TRAPP2-BOT/main/data/floor/floor.json?_v=${Math.floor(Date.now() / 300000)}`, { cache: 'no-store' });
@@ -143,7 +144,7 @@
       const d = await r.json();
       if (!d || !Array.isArray(d.members)) return null;
       return { asOf: d.asOf || null, floor: d.floor || null, bankroll: d.bankroll,
-               members: d.members.map(m => ({ id: m.id, role: m.role || '', trading: !!m.trading, status: m.status || '', score: m.score || null })) };
+               members: d.members.map(m => ({ id: m.id, role: m.role || '', trading: !!m.trading, status: m.status || '', score: m.score || null, money: m.money || null })) };
     } catch (e) { return null; }
   }
   // z295: THE DECISION LOG (build #10, §1o chip 4) - TRAPP2-BOT data/floor/decisions.json: one record per trade as the bot
@@ -188,30 +189,34 @@
       return rows;
     } catch (e) { return null; }
   }
-  const WHO_COL = { VAL: 'var(--amber)', VERA: '#e06c75', floor: '#7faaca' };
+  // z360: the floor's other traders speak for themselves once they are switched on (VINCE, VIRGIL) - a chip each that day
+  const WHO_COL = { VAL: 'var(--amber)', VERA: '#e06c75', floor: '#7faaca', VINCE: '#98c379', VIRGIL: '#c49ae0' };
+  const WHO_OK = w => /^(?:floor|[A-Z][A-Z0-9]{1,11})$/.test(String(w || ''));
   function minutesHtml(day, rows, who) {
     const t = s => { const d = new Date(s); return isFinite(d) && s ? d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) : ''; };
     const n = { VAL: 0, VERA: 0, floor: 0 };
-    for (const r of rows || []) if (r.who in n) n[r.who]++;
+    const others = {};
+    for (const r of rows || []) { if (r.who in n) n[r.who]++; else if (WHO_OK(r.who)) others[r.who] = (others[r.who] || 0) + 1; }
     const chip = (w, lab) => `<button class="btn btn-ghost" data-minutes-who="${w}" style="padding:2px 8px;font-size:10px${(who || '') === w ? ';border-color:var(--amber);color:var(--amber)' : ''}">${lab}</button>`;
     const head = '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px">'
       + `<button class="btn btn-ghost" data-minutes-day="${addD(day, -1)}" style="padding:2px 8px;font-size:10px" title="the day before">◀</button>`
       + `<strong style="font-family:var(--mono);font-size:12px">${esc(day)}</strong>`
       + `<button class="btn btn-ghost" data-minutes-day="${addD(day, 1)}" style="padding:2px 8px;font-size:10px" title="the day after">▶</button>`
-      + chip('', `all ${rows ? rows.length : 0}`) + chip('VAL', `VAL ${n.VAL}`) + chip('VERA', `VERA ${n.VERA}`) + chip('floor', `the floor ${n.floor}`) + '</div>';
+      + chip('', `all ${rows ? rows.length : 0}`) + chip('VAL', `VAL ${n.VAL}`) + chip('VERA', `VERA ${n.VERA}`) + chip('floor', `the floor ${n.floor}`)
+      + Object.keys(others).sort().map(w => chip(w, `${w} ${others[w]}`)).join('') + '</div>';
     if (!rows) return head + `<div style="color:var(--ink-faint);font-family:var(--mono);font-size:11px">No minutes for ${esc(day)} - the bot writes them with its journal, each pass on weekdays 7:30 AM-5:30 PM ET (from z296 on).</div>`;
     const list = rows.filter(r => !who || r.who === who);
-    const body = list.map(r => '<div style="display:flex;gap:8px;padding:3px 0;border-bottom:1px dotted var(--rule);font-family:var(--mono);font-size:10.5px;line-height:1.5">'
+    const body = list.map(r => '<div style="display:flex;flex-wrap:wrap;gap:0 8px;padding:3px 0;border-bottom:1px dotted var(--rule);font-family:var(--mono);font-size:10.5px;line-height:1.5">'
       + `<span style="color:var(--ink-faint);min-width:58px">${esc(t(r.t))}</span>`
       + `<span style="color:${WHO_COL[r.who] || 'var(--ink)'};font-weight:700;min-width:40px">${esc(r.who === 'floor' ? 'FLOOR' : r.who)}</span>`
       + `<span style="color:var(--ink-faint);min-width:64px">${esc(r.kind)}</span>`
-      + `<span style="color:var(--ink-dim);flex:1;word-break:break-word">${esc(r.text)}${r.ref ? ` <span style="color:var(--ink-faint)" title="the trade's id in the journal and the decision log">[${esc(r.ref)}]</span>` : ''}</span></div>`).join('');
-    return head + '<div style="color:var(--ink-faint);font-family:var(--mono);font-size:10px;margin-bottom:6px">The bot\'s own log lines, sorted by who said them: VAL (the scan, what she took or passed on and why, each review), VERA (the risk book\'s limits and vetoes), the floor (the market it read). A line is said again only when its words change. Times ET.</div>'
+      + `<span style="color:var(--ink-dim);flex:1 1 320px;min-width:0;word-break:break-word">${esc(r.text)}${r.ref ? ` <span style="color:var(--ink-faint)" title="the trade's id in the journal and the decision log">[${esc(r.ref)}]</span>` : ''}</span></div>`).join('');
+    return head + '<div style="color:var(--ink-faint);font-family:var(--mono);font-size:10px;margin-bottom:6px">The bot\'s own log lines, sorted by who said them: VAL (the scan, what she took or passed on and why, each review), VERA (the risk book\'s limits and vetoes), the floor (the market it read), and each other trader for itself while it is switched on. A line is said again only when its words change. Times ET.</div>'
       + (body || `<div style="color:var(--ink-faint);font-family:var(--mono);font-size:11px">Nothing from ${esc(who === 'floor' ? 'the floor' : who)} that day.</div>`);
   }
   async function showMinutes(day, who) {
     day = /^\d{4}-\d\d-\d\d$/.test(String(day || '')) ? day : session().date;
-    who = WHO_COL[who] ? who : '';
+    who = WHO_OK(who) ? who : '';
     let host = document.getElementById('bot-minutes-modal');
     if (!host) {
       host = document.createElement('div');
@@ -411,17 +416,21 @@
           + ' <span style="color:var(--ink-faint)">· context only: nothing in the bot decides on it</span></span>';
       }
     } catch (e) {}
-    // z291: TRADING FLOOR - the nine with their books, and the floor overall (the 10th: every book added up)
+    // z291: TRADING FLOOR - the traders with their books, and the floor overall (every book added up)
+    // z360: a trader with its own book shows what it is worth; the ones switched off say why, in the file's own words
     let floorLn = '';
     try {
       const F = info && info.floor;
       if (F && Array.isArray(F.members) && F.members.length) {
         const sg = v => `${(+v || 0) >= 0 ? '+' : '−'}${$(Math.abs(+v || 0)).replace(/^[−-]/, '')}`;
         const book = sc => sc ? `${sc.trades} trades · ${sc.open} open${sc.winRate == null ? '' : ` · ${Math.round(sc.winRate * 100)}% won`} · realized <span style="color:${(+sc.realizedPnl || 0) >= 0 ? 'var(--pos)' : 'var(--neg)'}">${sg(sc.realizedPnl)}</span>` : 'no trades yet';
-        const on = F.members.filter(m => m.trading), off = F.members.filter(m => !m.trading);
+        const on = F.members.filter(m => m.trading), off = {};
+        for (const m of F.members) if (!m.trading) { const why = m.status || 'switched off'; (off[why] = off[why] || []).push(m); }
+        const own = m => !(m.money && m.money.value != null) ? '' : ` ${$(m.money.value)} <span style="color:${(+m.money.returnPct || 0) >= 0 ? 'var(--pos)' : 'var(--neg)'}">(${(+m.money.returnPct || 0) >= 0 ? '+' : '−'}${Math.abs(+m.money.returnPct || 0).toFixed(1)}%)</span>`
+          + (m.money.opensNothing ? ` <span style="color:var(--neg)" title="${esc(m.money.opensNothing)}">adds nothing now</span>` : '');
         floorLn = `<span style="flex-basis:100%;color:var(--ink-dim)" data-floor="1"><span style="color:var(--amber);font-weight:700">TRADING FLOOR</span> `
-          + on.map(m => `<strong>${esc(m.id)}</strong> <span style="color:var(--ink-faint)">${esc(m.role)}</span> ${book(m.score)}`).join(' · ')
-          + (off.length ? ` · <span style="color:var(--ink-faint)" title="${esc(off.map(m => `${m.id} (${m.role})`).join(', '))}">${off.map(m => esc(m.id)).join(' · ')}: not trading - mandates not set (ROSTER.md)</span>` : '')
+          + on.map(m => `<strong>${esc(m.id)}</strong> <span style="color:var(--ink-faint)">${esc(m.role)}</span>${own(m)} ${own(m) ? '· ' : ''}${book(m.score)}`).join(' · ')
+          + Object.keys(off).map(why => ` · <span style="color:var(--ink-faint)" title="${esc(off[why].map(m => `${m.id} (${m.role})`).join(', '))}">${off[why].map(m => esc(m.id) + own(m)).join(' · ')}: ${esc(why)}</span>`).join('')
           + (F.floor ? ` · <strong>THE FLOOR</strong> <span style="color:var(--ink-faint)">(every book added up)</span> ${book(F.floor)}` : '')
           + '</span>';
       }
