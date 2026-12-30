@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z358';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z359';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -1155,6 +1155,15 @@ async function fetchSignalsConsensus() {
     console.warn('[signals] consensus fetch failed:', e.message);
     return null;
   }
+}
+
+// z359 (SR-224): a source's currency code as the app writes it. Polygon answers 'usd' in small letters. Taken as it
+// stood it was a foreign currency with no rate, so every US stock opened in Valuation was flagged unconverted for the
+// rest of the session: its live quotes were skipped, the portfolio marked it at cost, and Units said it had no dollar
+// price. Only a code in small letters throughout is lifted - GBp, ZAc, ILa and USd are sub-units and stay as they are.
+function isoCcy(code) {
+  const c = String(code == null ? '' : code).trim();
+  return /^[a-z]{3}$/.test(c) ? c.toUpperCase() : (c || null);
 }
 
 function _fxRateToUSD(currency) {
@@ -5707,7 +5716,7 @@ function normalizeStock(envelope) {
     sector: pick(sheetSector, polygon?.sector, fcs?.sector, ov.Sector) || '—',
     industry: pick(fcs?.industry, ov.Industry, polygon?.industry) || '—',
     country,
-    currency: pick(polygon?.currency, fcs?.currency, ov.Currency) || 'USD',
+    currency: isoCcy(pick(polygon?.currency, fcs?.currency, ov.Currency)) || 'USD',   // z359
     dataSource,
     priceSource,                                   // z308 (SR-92)
     priceSaved: priceSource === "Books' last saved price",
@@ -9569,7 +9578,7 @@ async function fetchPolygonOverview(ticker) {
       exchange: data.primary_exchange || null,
       ipoDate: data.list_date || null,
       lastUpdated: data.last_updated_utc || null,
-      currency: data.currency_name || null,
+      currency: isoCcy(data.currency_name),            // z359: 'usd' -> 'USD'
       country: data.locale || null,
     };
   } catch (e) {

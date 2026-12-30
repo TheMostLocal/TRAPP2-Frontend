@@ -3070,7 +3070,7 @@ test('Z319 SR-92 with the default source setting the books\' price is labelled a
       getSheetUrls: () => Object.keys(sources), getSourcePref: () => pref, withOfficialFxRows: d => d, console: { log() {}, warn() {} },
       fetchAnyDataSource: async u => JSON.parse(JSON.stringify(sources[u])) } });
     const row = findSheetRow(await fetchSheetData(), 'COST');
-    const { normalizeStock } = load(['normalizeStock', 'sheetNum', 'sheetStr', '_bookFraction', '_earliestIso'], { pre: 'const avNum = v => (v == null || !isFinite(+v)) ? null : +v; const DEFAULTS = { defaultBeta: 1 };', globals: { getHistoryForTicker: () => null } });
+    const { normalizeStock } = load(['isoCcy', 'normalizeStock', 'sheetNum', 'sheetStr', '_bookFraction', '_earliestIso'], { pre: 'const avNum = v => (v == null || !isFinite(+v)) ? null : +v; const DEFAULTS = { defaultBeta: 1 };', globals: { getHistoryForTicker: () => null } });
     return normalizeStock({ ticker: 'COST', sheetRow: row, sourcePref: pref, ...quotes });
   };
   const BOOK = 'https://raw.githubusercontent.com/TheMostLocal/TRAPP2/main/data/master.csv', SHEET = 'https://docs.google.com/spreadsheets/d/e/x/pub?output=csv';
@@ -5152,6 +5152,40 @@ test('Z358 counting on Today\'s Trends reads ordinary wordings and counts as the
   const x = T._answer({ sym: 'X', name: 'X', dir: 'down', n: 2, since: d.dates[0] }, T._parse('the biggest drop'), s).text.replace(/<[^>]+>/g, '');
   const worst = Math.min(...d.closes.slice(1).map((c, i) => c / d.closes[i] - 1));
   assert.ok(x.includes(`the biggest one-day fall`) && x.includes(`${(worst * 100).toFixed(2)}%`), x);
+});
+
+// ------------------------------------------------------------------------------------------------ z359 ---
+test('Z359 SR-224 a US stock you open stays a dollar stock: Polygon writes \'usd\', and that is USD (AAPL and MSFT, live 12-30)', async () => {
+  const { isoCcy } = load(['isoCcy']);
+  assert.deepStrictEqual(['usd', 'eur', ' cad ', 'USD', 'HKD'].map(isoCcy), ['USD', 'EUR', 'CAD', 'USD', 'HKD']);
+  assert.deepStrictEqual(['GBp', 'GBX', 'ZAc', 'ILA', 'ILa', 'USd', 'USX'].map(isoCcy), ['GBp', 'GBX', 'ZAc', 'ILA', 'ILa', 'USd', 'USX'], 'pence, cents and agorot are units of their own');
+  assert.ok(isoCcy(null) === null && isoCcy('') === null && isoCcy(undefined) === null);
+  // Polygon's own answer, as the app reads it
+  const { fetchPolygonOverview } = load(['isoCcy', 'fetchPolygonOverview'], { pre: "const getPolygonKey = () => 'k'; const _sicTitle = x => x;",
+    globals: { fetch: async () => ({ ok: true, json: async () => ({ status: 'OK', results: { ticker: 'AAPL', name: 'Apple Inc.', currency_name: 'usd', locale: 'us' } }) }), console } });
+  assert.strictEqual((await fetchPolygonOverview('AAPL')).currency, 'USD');
+  assert.ok(src('app.js').includes("currency: isoCcy(pick(polygon?.currency, fcs?.currency, ov.Currency)) || 'USD'"), 'and once more where the sources meet');
+  // what 'usd' did to the book's row: no rate for it, so the holding was marked at cost and its live quotes were skipped
+  const esc = /const EXCHANGE_SUFFIX_CURRENCY = \{[\s\S]*?\n\};/.exec(src('app.js'))[0];
+  const kit = load(['_isCnIndexCode', 'rowUnitKind', '_tickerLocalCurrency', '_restoreLocalRow', 'normalizeRowToUSD', 'ensureRowNormalized', '_portUsdMark'], { pre: esc + '\nconst _fxRateToUSD = c => (c === "USD" ? 1 : null);' });
+  const mark = c => kit._portUsdMark({ ticker: 'AAPL', price: 343.4, marketCap: 4.99e12, currency: c });
+  assert.strictEqual(mark('usd').source, 'cost', 'the fault');
+  const ok = mark(isoCcy('usd'));
+  assert.ok(ok.source === 'market' && ok.price === 343.4 && ok.localCurrency === 'USD', JSON.stringify(ok));
+});
+
+test('Z359 the as-filed tooltips name a sum\'s method only when its two lines share one (\'Sep 26, 2026: .\')', () => {
+  const document = { addEventListener() {}, getElementById: () => null, createElement: () => ({ style: {} }) }, window = {};
+  new Function('window', 'document', src('asfiled.js'))(window, document);
+  const A = window.AsFiled, tip = (h, label) => (h.match(new RegExp(`title="([^"]*)"[^>]*>\\s*<div[^>]*>${label}</div>`)) || [])[1] || '';
+  const rec = how => ({ tickers: { X: { end: '2026-09-26', how, t: { eps: 8.98, ebitda: 171.486e9, fcf: 136.056e9 }, use: {} } } });
+  const s = { ticker: 'X', currency: 'USD', price: 343.4 };
+  A._S.doc = rec({ eps: 'FY', oi: 'FY', da: 'FY', ocf: 'FY', capex: 'FY' });
+  let h = A.blockHtml(s);
+  assert.ok(/Twelve months to Sep 26, 2026: the fiscal year\./.test(tip(h, 'EBITDA')) && /Twelve months to Sep 26, 2026: the fiscal year\./.test(tip(h, 'Free cash flow')), tip(h, 'EBITDA'));
+  A._S.doc = rec({ eps: 'FY', oi: 'FY', da: '4Q', ocf: 'FY' });
+  h = A.blockHtml(s);
+  assert.ok(/Twelve months to Sep 26, 2026\.$/.test(tip(h, 'EBITDA')) && /Twelve months to Sep 26, 2026\.$/.test(tip(h, 'Free cash flow')) && !/: \./.test(h), tip(h, 'EBITDA'));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
