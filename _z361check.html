@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><title>z361 layout check (temporary, not part of the site)</title>
+<style>body{margin:0;background:#333;color:#eee;font:12px monospace}iframe{border:0;display:block;background:#000}pre{white-space:pre-wrap;margin:8px}</style>
+<iframe id="f" aria-hidden="true"></iframe><pre id="out">working</pre>
+<script>
+const q = new URLSearchParams(location.search), W = +q.get('w') || 390, HT = +q.get('h') || 900, tab = q.get('tab') || 'risk', f = document.getElementById('f'), out = document.getElementById('out');
+f.width = W; f.height = HT; f.src = 'index.html';
+const wait = ms => new Promise(r => setTimeout(r, ms)), until = async (ok, ms) => { const e = Date.now() + ms; while (Date.now() < e) { let v; try { v = ok(); } catch (x) {} if (v) return v; await wait(300); } return null; };
+const lines = el => { const cs = el.ownerDocument.defaultView.getComputedStyle(el), lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.3; return Math.round((el.clientHeight || el.getBoundingClientRect().height) / lh); };
+f.onload = async () => {
+  const w = f.contentWindow, d = w.document, say = []; await wait(2500);
+  if (q.get('theme')) d.documentElement.dataset.theme = q.get('theme');
+  w.switchTab(tab);
+  const ok = await until(() => d.querySelector(tab === 'risk' ? '.rk-facts' : '[data-oh-row]'), 60000);
+  if (tab === 'risk' && q.get('n')) { d.querySelector(`[data-n="${q.get('n')}"]`).click(); await wait(500); }
+  if (tab === 'risk') await until(() => !/reading its record/.test(d.getElementById('rk-rows').textContent), 60000);
+  if (tab === 'options' && q.get('sort')) { d.querySelector('[data-oh-sort="move"]').click(); await wait(800); }
+  await wait(600);
+  say.push(`${tab} at ${W} px, page ${ok ? 'drawn' : 'NOT DRAWN'}, wider than the screen by ${d.documentElement.scrollWidth - w.innerWidth} px (body ${d.body.scrollWidth - w.innerWidth})`);
+  if (tab === 'risk') {
+    const box = d.querySelector('.rk').getBoundingClientRect(), over = [...d.querySelectorAll('#rk-book *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.right > box.right + 1 && !e.closest('svg'); });
+    say.push('past the right edge: ' + (over.slice(0, 5).map(e => e.tagName + ' ' + e.className + ' ' + e.textContent.slice(0, 40)).join(' | ') || 'none'));
+    for (const e of d.querySelectorAll('.rk-facts>div')) { const [a, b, c] = e.children; say.push(`fact: ${a.textContent} / ${b.textContent} (${lines(b)} line) / ${c.textContent} (${lines(c)} lines), ${Math.round(e.clientWidth)} px`); }
+    for (const e of d.querySelectorAll('.rk-lim')) { const [a, b] = e.firstElementChild.children, x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); say.push(`limit: ${a.textContent} (${lines(a)}) | ${b.textContent} (${lines(b)}) ${Math.abs(x.top - y.top) < 6 ? 'side by side, gap ' + Math.round(y.left - x.right) : 'stacked'}`); }
+    for (const e of d.querySelectorAll('#rk-book h2')) say.push(`heading (${lines(e)}): ${e.textContent}`);
+    say.push('key: ' + d.querySelector('.rk-key').textContent + ' (' + Math.round(d.querySelector('.rk-key').clientHeight) + ' px high)');
+  } else {
+    const t = [...d.querySelectorAll('table.sb-table')].pop(), c = t.parentElement, i = [...t.querySelectorAll('thead th')].findIndex(x => x.dataset.ohSort === 'move');
+    say.push(`table ${t.scrollWidth} px in a box of ${c.clientWidth} px, scrolls inside its box: ${c.scrollWidth > c.clientWidth}`);
+    const n = d.getElementById('oh-sortnote'); say.push('note: ' + (n ? `${n.textContent} (${Math.round(n.clientHeight)} px high, ${n.scrollWidth - n.clientWidth} px over)` : 'none'));
+    for (const r of [...t.querySelectorAll('tr[data-oh-row]')].slice(0, 12)) say.push([...r.children].slice(0, 4).map(x => x.textContent.trim()).join(' | ') + ` | cell ${r.children[i].clientWidth} x ${r.children[i].clientHeight} px | hover: ${(r.children[i].firstElementChild || {}).title || ''}`);
+  }
+  const s = q.get('sel') && d.querySelectorAll(q.get('sel'))[+q.get('i') || 0]; if (s) { s.scrollIntoView({ block: 'start' }); w.scrollBy(0, -(+q.get('up') || 20)); }
+  if (tab === 'options' && q.get('left')) [...d.querySelectorAll('table.sb-table')].pop().parentElement.scrollLeft = +q.get('left');
+  await wait(400); out.textContent = say.join('\n') + '\nDONE';
+};
+</script>
