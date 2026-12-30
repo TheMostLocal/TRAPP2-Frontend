@@ -18,39 +18,47 @@
 //      more        details you gave beside the answer, each optional: {role, status: 'current' | 'former', from, to, source: an https
 //                  link, note} - the holder card's role (its own build) says them with the answer: say(id, { v, a, w, more })
 //      left        fields of the same card still open after this answer (the card stayed in Review)
+//      c           the card itself, short (keep()), so that it can go back to Review: 30 days, the newest 300,000 characters
+//      of          on an undo ('a: undo', v 'back'): the time of the answer that was taken back; items [{ id, of }] for a bulk press;
+//                  p: 1 = it answered part of a card (left), so only those fields came back
 //      old         1 = decided before z369: rebuilt from the id and the time, nothing else was saved
 //      s           1 = shortened on this device to save space (XTRAPP keeps the whole record) }
 //  The store: localStorage valuatio.reviewHistory.v1, an array; it rides in XTRAPP (private) as reviewHistory. Nothing cuts it
 //  by age. Two devices' lists are joined, never replaced: on load (fetchXtrappData), and before a push replaces the file
 //  (app.js _xtKeepHistory). reviewResolved itself is unchanged - TRAPP2-ANALYTICS people_review.py reads its exact ids.
 //
-//  FOR THE UNDO (entry 168, Opus's): the list only grows, so an undo is a new record - ReviewLog.add({ id, k, t, q, v, a: 'undo',
-//  w: 'Undone' }) after taking the id (and id#same / #different / #yes / #no) out of reviewResolved. Set ReviewLog.rowAction to
-//  a function (record) -> HTML and its buttons show on each row; until then a row has none.
+//  z384 - THE UNDO (owner 12-30: "allow a reverse or edit function ... please allow me to reverse or throw back in to review
+//  whatever works best"; reviewundo.js has the buttons and what each answer changed). The list only grows: taking an answer
+//  back is one more record, a 'undo', and an answer counts only if it is newer than the item's newest undo. live() applies
+//  that to reviewResolved, so neither another device nor an older XTRAPP file can bring an answer back; settle() puts the
+//  answers this list knows into a reviewResolved that lacks them. An item shows once, as it stands: its newest answer, with
+//  the ones before it under it; one that was put back has its own chip and is no longer counted as answered.
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.ReviewLog) return;
 
-  const VER = 'z369', KEY = 'valuatio.reviewHistory.v1';
+  const VER = 'z384', KEY = 'valuatio.reviewHistory.v1';
   const ROOM = 300000;                          // characters on a device before the oldest records are shortened (to about 200 each; localStorage is shared with the whole app)
   const WHOLE = 100;                            // the newest records are never shortened
   const PAGE = 30;
+  const CARD = { days: 30, room: 300000, max: 3000 };   // z384: how long, how much and how big a card is kept
   const KIND = { person: 'One person or two', holder: 'Holder: management or not', missing: 'Missing figure', manual: "Your value vs the SEC's",
     disagree: 'SEC vs Yahoo', symbols: 'Ticker lists', xchk: 'Google Sheet check', ledger: 'Bot ledger', wrap: 'Market Wrap check', fin: 'Financials check',
     fieldEdit: 'Field edit', leadershipEdit: 'Leadership edit', news: 'News ticker', newsFix: 'News fix', newsRemoved: 'Removed article', newsReport: 'Reported article',
-    thesis: 'Thesis', sentiment: 'Post: bull or bear', ticker: 'Post: which ticker', grade: 'Reported ticker', newticker: 'New ticker from the news' };
+    thesis: 'Thesis', sentiment: 'Post: bull or bear', ticker: 'Post: which ticker', grade: 'Reported ticker', newticker: 'New ticker from the news', company: 'Company event' };
   const ANS = {                                 // one group per answer, in the order of the filter
     yes: { label: 'Accepted', mark: '✓', color: 'var(--pos)' },
     no: { label: 'Declined', mark: '✕', color: 'var(--neg)' },
     chg: { label: 'Changed', mark: '✎', color: 'var(--amber)' },
+    back: { label: 'Put back', mark: '↩', color: 'var(--ink-dim)' },                      // z384
     seen: { label: 'Reviewed or skipped', mark: '•', color: 'var(--ink-dim)' },
     lost: { label: 'Answer not saved', mark: '?', color: 'var(--ink-faint)' },
     none: { label: 'Left without an answer', mark: '–', color: 'var(--ink-faint)' },
   };
   const SAID_NEW = { yes: 'Accepted', no: 'Not for the app' };                          // z376: newticker:<T>#yes / #no
   const SAID = { same: ['yes', 'Same person'], different: ['no', 'Different people'], yes: ['yes', 'Management'], no: ['no', 'Outside holder'] };
-  const st = { view: 'open', ans: 'all', kind: 'all', q: '', limit: PAGE, err: '' };
+  const st = { view: 'open', ans: 'all', kind: 'all', q: '', limit: PAGE, err: '', now: {} };   // now: what you just took back or changed, by row (nowKey): { say, at: the place it keeps on screen }
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clip = (s, n) => { const t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
@@ -62,6 +70,7 @@
   };
   const ok = r => !!(r && typeof r === 'object' && typeof r.id === 'string' && r.id && isFinite(Date.parse(r.at)));
   const keyOf = r => r.id + '@' + r.at;
+  const nowKey = r => keyOf(r) + (r.g === 'back' ? '#back' : '');
   const many = r => (Array.isArray(r.items) ? r.items.length : r.n || 1);   // a press over 400 cards is 400 answers
   const byTime = (a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -81,9 +90,15 @@
   function shorten(list, room) {                // the oldest first: the card's details go, what it was, the company, the answer and the date stay
     const out = list.slice().sort(byTime);
     let size = JSON.stringify(out).length;
+    for (let i = 0; i < out.length - WHOLE && size > room; i++) {     // z384: the kept cards first (XTRAPP has them)
+      if (!cardSize(out[i])) continue;
+      const n = bare(out[i]);
+      size += JSON.stringify(n).length - JSON.stringify(out[i]).length;
+      out[i] = n;
+    }
     for (let i = 0; i < out.length - WHOLE && size > room; i++) {
       const r = out[i];
-      if (r.s || r.old) continue;
+      if (r.s || r.old || r.a === 'undo') continue;
       const n = Object.assign({}, r, { s: 1 }, r.q ? { q: clip(r.q, 90) } : {});
       delete n.x;
       if (n.ref && !n.ref.fix && !n.ref.fields && !n.ref.thesis) delete n.ref;   // names are in the id; a link is long
@@ -92,7 +107,7 @@
       out[i] = n;
     }
     for (let i = 0; i < out.length - WHOLE / 10 && size > room; i++) {   // still too long: the lists of the oldest bulk presses, down to their count
-      if (!out[i].items) continue;
+      if (!out[i].items || out[i].a === 'undo') continue;
       const n = Object.assign({}, out[i], { n: out[i].items.length, s: 1 });
       delete n.items;
       size += JSON.stringify(n).length - JSON.stringify(out[i]).length;
@@ -130,14 +145,121 @@
       m.set(k, m.has(k) ? better(m.get(k), r) : r);
     }
     const full = {};
-    for (const r of m.values()) if (!r.old) for (const x of r.items || [r]) (full[x.id] = full[x.id] || []).push(Date.parse(r.at));
+    for (const r of m.values()) if (!r.old && r.a !== 'undo') for (const x of r.items || [r]) (full[x.id] = full[x.id] || []).push(Date.parse(r.at));
     // a date-only row whose real record has arrived from the other device goes (a long bulk press takes minutes)
-    return [...m.values()].filter(r => !(r.old && (full[r.id] || []).some(t => Math.abs(t - Date.parse(r.at)) < 600000))).sort(byTime);
+    return trim([...m.values()].filter(r => !(r.old && (full[r.id] || []).some(t => Math.abs(t - Date.parse(r.at)) < 600000))).sort(byTime));
+  }
+  // z384: the cards. Kept while they are young and fit; the same rule on every device, so two lists agree on what is left.
+  const cardSize = r => (r.c ? JSON.stringify(r.c).length : 0) + (r.items || []).reduce((n, x) => n + (x.c ? JSON.stringify(x.c).length : 0), 0);
+  const off = r => { const o = Object.assign({}, r); delete o.c; return o; };
+  const bare = r => (r.items ? Object.assign(off(r), { items: r.items.map(x => (x.c ? off(x) : x)) }) : off(r));
+  function trim(list) {
+    const from = new Date(Date.now() - CARD.days * 864e5).toISOString();
+    let room = CARD.room;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const size = cardSize(list[i]);
+      if (size && (list[i].at < from || (room -= size) < 0)) list[i] = bare(list[i]);
+    }
+    return list;
+  }
+  const FEED = new Set(['person', 'holder', 'missing', 'manual', 'disagree', 'symbols', 'xchk', 'ledger', 'wrap', 'fin', 'newticker', 'company']);   // the data-check cards
+  const SKIP = new Set(['id', 'feed', 'feedAt', 'queuedAt', 'back', '_dedupe']);
+  const SAME = { t: r => r.t, q: r => r.q, x: r => r.x, n: r => (r.ref || {}).names, u: r => (r.ref || {}).article };
+  function keep(it, r) {                        // the card without what the record already says: c['='] names those parts
+    const c = {}, same = {};
+    if (it.type !== (FEED.has(r.k) ? 'dataCheck' : r.k)) c.type = it.type;
+    if (it.type === 'dataCheck' && it.kind !== r.k) c.kind = it.kind;
+    for (const [k, v] of Object.entries(it)) {
+      if (v == null || v === '' || k === 'type' || k === 'kind' || SKIP.has(k) || (Array.isArray(v) && !v.length)) continue;
+      const m = Object.keys(SAME).find(s => { const w = SAME[s](r); return w != null && JSON.stringify(w) === JSON.stringify(v); });
+      if (m) same[k] = m;
+      else if (k === 'stories' && Array.isArray(v)) c[k] = v.slice(0, 1);
+      else if (k === 'thesis' && v && typeof v === 'object') { c[k] = Object.assign({}, v); delete c[k].snapshots; }
+      else c[k] = v;
+    }
+    if (Object.keys(same).length) c['='] = same;
+    return JSON.stringify(c).length <= CARD.max ? c : null;
+  }
+  function card(r, k) {                         // the card back from the record (k: the kind, for one item of a bulk press), or null
+    if (!r || !r.c) return null;
+    const it = Object.assign({ id: r.id, type: FEED.has(k || r.k) ? 'dataCheck' : k || r.k }, FEED.has(k || r.k) ? { kind: k || r.k } : null, r.c);
+    for (const [f, m] of Object.entries(it['='] || {})) if (SAME[m]) it[f] = SAME[m](r);
+    delete it['='];
+    if (it.type === 'dataCheck' && !it.kind) it.kind = k || r.k;     // a kind this file doesn't know yet
+    if (it.type !== 'dataCheck' && it.key && it.options) it._dedupe = `${it.type}:${it.key}`;
+    return it;
+  }
+
+  // z384: what stands. Every item's newest answer and newest undo, from the whole list, worked out once per change of it.
+  const ASK = /^((?:person|holder|newticker):.+)#(same|different|yes|no)$/;
+  let ix = { of: null };
+  const each = r => r.items || (r.n ? [] : [r]);                      // n: a press whose list this device has let go
+  function index() {                            // open: the newest undo of an item · undone: the same, of a whole card · part: of some of its fields, by answer
+    const l = held || (load(), seen.list);
+    if (ix.of === l) return ix;
+    const x = { of: l, last: new Map(), open: new Map(), undone: new Map(), part: new Map(), past: new Map(), rows: null };
+    const up = (m, k, v) => { if (!(m.get(k) >= v)) m.set(k, v); };
+    for (const r of l) for (const i of each(r)) {
+      if (r.a !== 'undo') { if (!r.left && r.v !== 'none') up(x.last, i.id, r.at); continue; }
+      up(x.open, i.id, r.at);
+      if (i.p) up(x.part, i.id + '@' + i.of, r.at); else up(x.undone, i.id, r.at);
+    }
+    ix = x;
+    for (const r of l) if (r.a !== 'undo' && !r.left && r.v !== 'none') for (const i of each(r)) if (x.last.get(i.id) > r.at) x.past.set(i.id, (x.past.get(i.id) || []).concat({ at: r.at, w: i.w || r.w || '', back: putBack(i.id, r) }));
+    return ix;
+  }
+  const putBack = (id, r) => { const t = r.left ? index().part.get(id + '@' + r.at) : index().undone.get(id); return t > r.at ? t : ''; };   // when this answer was taken back, or ''
+  function rows() {                             // the list as it is shown, newest first: an item once, a bulk press without what has moved on
+    const x = index();
+    if (x.rows) return x.rows;
+    const out = [], over = (id, r) => !r.left && r.v !== 'none' && x.last.get(id) > r.at;
+    for (const r of x.of.slice().sort(byTime).reverse()) {
+      if (r.a === 'undo') continue;
+      if (!r.items) { if (!over(r.id, r)) out.push(putBack(r.id, r) ? Object.assign({}, r, { g: 'back' }) : r); continue; }
+      const here = r.items.filter(i => !over(i.id, r)), stay = here.filter(i => !putBack(i.id, r)), back = here.filter(i => putBack(i.id, r));
+      if (stay.length) out.push(stay.length === r.items.length ? r : Object.assign({}, r, { items: stay, of: r.items.length }));
+      if (back.length) out.push(Object.assign({}, r, { items: back, of: r.items.length, g: 'back' }));
+    }
+    return (x.rows = out);
+  }
+  function live(map) {                          // reviewResolved as it stands: without what was put back, and of two answers to one question the newer
+    const u = index().open, out = {}, best = new Map();
+    for (const [k, at] of Object.entries(map || {})) {
+      const m = k.includes('#') ? ASK.exec(k) : null, id = m ? m[1] : k;
+      if (u.has(id) && !(at > u.get(id))) continue;
+      if (m) { const b = best.get(id); if (b && b.at >= at) continue; if (b) delete out[b.k]; best.set(id, { k, at }); }
+      out[k] = at;
+    }
+    return out;
+  }
+  function settle(map, list) {                  // reviewResolved with every decision this list knows, the newest of each item last
+    const out = Object.assign({}, map), from = new Date(Date.now() - 120 * 864e5).toISOString();
+    const clear = (id, at) => { for (const a of ['same', 'different', 'yes', 'no']) if (out[`${id}#${a}`] <= at) delete out[`${id}#${a}`]; };
+    for (const r of (Array.isArray(list) ? list : []).filter(ok).sort(byTime)) {
+      if (r.left || r.at < from) continue;
+      for (const i of each(r)) {
+        if (r.a === 'undo') { if (out[i.id] <= r.at) delete out[i.id]; clear(i.id, r.at); continue; }
+        if (!(out[i.id] >= r.at)) out[i.id] = r.at;
+        if (r.a && ASK.test(`${i.id}#${r.a}`) && !(['same', 'different', 'yes', 'no'].some(a => out[`${i.id}#${a}`] > r.at))) { clear(i.id, r.at); out[`${i.id}#${r.a}`] = r.at; }
+      }
+    }
+    return out;
+  }
+  function undo(list) {                         // [{ r, i }] = a record and the item of it to take back -> the new record
+    const now = new Date(Math.max(Date.now(), ...list.map(h => Date.parse(index().last.get(h.i.id) || h.r.at) + 1))).toISOString(), a = list[0];
+    const rec = { at: now, k: a.r.k, v: 'back', a: 'undo', w: 'Put back in Review' };
+    const one = h => Object.assign({ id: h.i.id, of: h.r.at }, h.r.left ? { p: 1 } : null);
+    return add(list.length === 1 && !a.r.items ? Object.assign(one(a), { t: a.i.t }, rec) : Object.assign({ id: `undo:${a.i.id}`, how: 'bulk', items: list.map(one) }, rec));
   }
   function mergeIn(remote) {                    // XTRAPP's list, on load -> did this device learn anything?
     const mine = load(), all = merge(mine, remote);
     const news = JSON.stringify(all) !== JSON.stringify(mine);
-    if (news) save(all);
+    if (news) {
+      save(all);
+      try {                                     // z384: another device's newer answer, or its undo, decides here too
+        if (typeof loadReviewResolved === 'function' && typeof saveReviewResolved === 'function') saveReviewResolved(settle(loadReviewResolved(), all));
+      } catch (e) {}
+    }
     if (absorb() || news) refresh();
     return news;
   }
@@ -176,7 +298,8 @@
   // ---------------------------------------------------------------- the decisions ----
   // say() names the answer, then the item leaves the queue (saveReviewQueue -> took()) in the same breath. An item that leaves
   // with nothing said is written down as just that: no answer is ever guessed.
-  const said = new Map();
+  const said = new Map(), prior = new Map();
+  const was = (id, data) => { prior.set(String(id), data); Promise.resolve().then(() => prior.clear()); };   // z384: what a button is about to delete
   let press = null;                             // the records of one bulk press, saved together when it ends
   function bulk(on) {
     if (on) { if (!press) { press = []; Promise.resolve().then(() => bulk(false)); } return; }   // ends with the press, even if it broke off
@@ -191,9 +314,10 @@
       if (l.length === 1) return Object.assign({}, l[0], { how: 'bulk' });
       const head = w => String(w || '').split(/[:.] /)[0], w = l.every(r => r.w === l[0].w) ? l[0].w : ALL[l[0].a] || (l.every(r => head(r.w) === head(l[0].w)) ? head(l[0].w) : 'Several answers');
       return { id: `bulk:${l[0].k}:${l[0].id}`, at: l[0].at, k: l[0].k, v: l[0].v, a: l[0].a, w, how: 'bulk', items: l.map(r => {
-        const x = { id: r.id }, ref = r.ref && (r.ref.fix || r.ref.fields || r.ref.thesis) ? r.ref : null;
+        const x = { id: r.id }, ref = r.ref && (r.ref.fix || r.ref.fields || r.ref.thesis || r.ref.was || (r.c && (r.ref.article || r.ref.names))) ? r.ref : null;
         if (r.t) x.t = r.t;
         if (r.q) x.q = clip(r.q, 90);
+        if (r.c) { const c = keep(card(r), Object.assign({ k: r.k, ref }, x)); if (c) x.c = c; }          // z384
         if (r.w !== w && (ref || ALL[r.a] === w || w === 'Several answers')) x.w = clip(r.w, 140);
         if (ref) x.ref = ref;
         return x;
@@ -213,12 +337,13 @@
     return Object.keys(o).length ? o : null;
   }
   function record(it, s, at) {
-    const d = describe(it);
-    const ref = Object.assign({}, d.ref, s && s.ref);
+    const d = describe(it), old = prior.get(String(it.id));
+    const ref = Object.assign({}, d.ref, s && s.ref, old && JSON.stringify(old).length <= CARD.max ? { was: old } : null);
     const r = { id: String(it.id), at, k: kindOf(it), t: it.ticker || it.matchedTicker || it.primaryTicker || '', q: clip(d.q, 220), x: clip(d.x, 240), v: (s && s.v) || 'none', a: (s && s.a) || '',
       w: clip((s && s.w) || 'Left Review without an answer', 300), left: (s && s.left) || null, ref: Object.keys(ref).length ? ref : null, more: extras(s && s.more) };
     if (r.k === 'missing' && s && s.ref) r.x = '';   // the answer names the same fields
     for (const k of Object.keys(r)) if (r[k] == null || r[k] === '') delete r[k];
+    if (r.v !== 'none') { const c = keep(it, r); if (c) r.c = c; }   // z384
     return r;
   }
   function took(items, at) {                    // items that just left the queue for good
@@ -239,6 +364,7 @@
     let m;
     if ((m = /^person:([^:]+):([^+]+)\+(.+)$/.exec(id))) return { k: 'person', t: m[1], q: `${m[1]}: one person or two? ${words(m[2])} and ${words(m[3])} (the names as the item's id spells them)` };
     if ((m = /^holder:([^:]+):(.+)$/.exec(id))) return { k: 'holder', t: m[1], q: `${m[1]}: is ${words(m[2])} management? (the name as the item's id spells it)` };
+    if ((m = /^company:([^:]+):/.exec(id))) return { k: 'company', t: m[1] };
     if ((m = /^newticker:(.+)$/.exec(id))) return { k: 'newticker', t: m[1], q: `${m[1]}: add it to the app? The news named it, and no book had it` };
     if ((m = /^fin:([^:]+):([^:]+)/.exec(id))) return { k: KIND[m[2]] ? m[2] : 'fin', t: m[1] };
     if ((m = /^xchk:([^:]+):([^:]+)/.exec(id))) return { k: 'xchk', t: m[1], q: `${m[1]}: ${{ eps: 'EPS', revenue: 'revenue', shares: 'shares' }[m[2]] || m[2]} against your Google Sheet` };
@@ -272,9 +398,10 @@
 
   // ---------------------------------------------------------------- the view (the owner's device only) ----
   const owner = () => { try { return typeof isOwnerDevice === 'function' && isOwnerDevice() === true; } catch (e) { return false; } };
-  const groupOf = r => (ANS[r.v] ? r.v : 'lost');
+  const groupOf = r => r.g || (ANS[r.v] ? r.v : 'lost');
   const when = iso => new Date(iso).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
-  const count = () => load().reduce((c, r) => c + (groupOf(r) !== 'none' ? many(r) : 0), 0);
+  const counts = r => !['none', 'back'].includes(groupOf(r));          // z384: what was put back is not answered
+  const count = () => rows().reduce((c, r) => c + (counts(r) ? many(r) : 0), 0);
   const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`;
 
   function tabs(open) {                         // on top of the hub, for the owner; a visitor gets nothing
@@ -284,38 +411,45 @@
   }
   function found() {                            // newest first, after the search and the kind; then by answer
     const words = st.q.toLowerCase().split(/\s+/).filter(Boolean), out = [];
-    for (const r of load().reverse()) {
+    for (const r of rows()) {
       if (st.kind !== 'all' && (r.k || 'other') !== st.kind) continue;
       if (!words.length) { out.push(r); continue; }
-      const own = `${r.t || ''} ${kindLabel(r.k)} ${r.q || ''} ${r.x || ''} ${r.w || ''} ${Object.values(r.more || {}).join(' ')} ${ANS[groupOf(r)].label} ${when(r.at)}`.toLowerCase();
+      const own = `${r.t || ''} ${kindLabel(r.k)} ${r.q || ''} ${r.x || ''} ${r.w || ''} ${Object.values(r.more || {}).join(' ')} ${ANS[groupOf(r)].label} ${when(r.at)} ${(index().past.get(r.id) || []).map(p => p.w).join(' ')}`.toLowerCase();
       if (words.every(w => own.includes(w))) out.push(r);
       else if (r.items) {                       // in a bulk press: only the cards that fit
         const hit = r.items.filter(x => { const t = `${own} ${x.t || ''} ${x.q || ''} ${x.w || ''}`.toLowerCase(); return words.every(w => t.includes(w)); });
-        if (hit.length) out.push(Object.assign({}, r, { items: hit, of: r.items.length }));
+        if (hit.length) out.push(Object.assign({}, r, { items: hit, of: r.of || r.items.length, hit: 1 }));
       }
     }
-    return out;
+    const place = r => (st.now[nowKey(r)] || {}).at || r.at;
+    return Object.keys(st.now).length ? out.map((r, i) => [r, i]).sort(([a, i], [b, j]) => (place(a) < place(b) ? 1 : place(a) > place(b) ? -1 : i - j)).map(x => x[0]) : out;
   }
   function pressed(r) {                         // the cards of one bulk press, folded until asked for (open while searching)
     if (!r.items) return r.n ? `<div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px">${n(r.n, 'item')} in one press</div>` : '';
-    const line = x => `<div style="padding:4px 0;border-top:1px dashed var(--rule);overflow-wrap:anywhere" data-rvl="${esc(x.id)}">${x.t ? `<b style="color:var(--ink-dim)">${esc(x.t)}</b> ` : ''}${esc(x.q || '')}${x.w ? ` <span style="color:var(--ink-dim)">· ${esc(x.w)}</span>` : ''}</div>`;
-    return `<details${r.of ? ' open' : ''} style="margin-bottom:4px"><summary style="font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--ink);cursor:pointer">${r.of ? `${n(r.items.length, 'item')} found of ${r.of.toLocaleString('en-US')} in one press` : `${n(r.items.length, 'item')} in one press`}</summary>
+    const line = x => `<div style="padding:4px 0;border-top:1px dashed var(--rule);overflow-wrap:anywhere" data-rvl="${esc(x.id)}">${x.t ? `<b style="color:var(--ink-dim)">${esc(x.t)}</b> ` : ''}${esc(x.q || '')}${x.w ? ` <span style="color:var(--ink-dim)">· ${esc(x.w)}</span>` : ''}${act(api.itemAction, r, x, '3px')}</div>`;
+    return `<details${r.hit ? ' open' : ''} style="margin-bottom:4px"><summary style="font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--ink);cursor:pointer">${r.of ? `${n(r.items.length, 'item')}${r.hit ? ' found' : ''} of ${r.of.toLocaleString('en-US')} in one press` : `${n(r.items.length, 'item')} in one press`}</summary>
       <div style="font-family:var(--mono);font-size:10px;line-height:1.5;color:var(--ink-faint);margin-top:6px;max-height:320px;overflow-y:auto">${r.items.slice(0, 200).map(line).join('')}${r.items.length > 200 ? `<div style="padding:6px 0">The first 200 of ${r.items.length.toLocaleString('en-US')}. Search a company or a word to find the others.</div>` : ''}</div></details>`;
   }
-  function row(r, later) {
+  function act(fn, r, x, top) {                 // the undo's buttons (reviewundo.js), or nothing
+    const h = typeof fn === 'function' ? (x ? fn(r, x) : fn(r)) || '' : '';
+    return h ? `<div class="rvl-act" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:${top}">${h}</div>` : '';
+  }
+  function row(r) {
     const g = groupOf(r), A = ANS[g], faint = 'font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-faint);overflow-wrap:anywhere';
-    const act = typeof api.rowAction === 'function' ? api.rowAction(r) || '' : '';
+    const back = g === 'back' ? putBack(r.items ? r.items[0].id : r.id, r) : '', before = r.items || r.left ? [] : index().past.get(r.id) || [], now = st.now[nowKey(r)];
     return `<div class="company-card rvl-row" data-rvl="${esc(r.id)}" data-at="${esc(r.at)}" data-answer="${esc(r.a || '')}" style="border-left:3px solid ${A.color};margin:0 0 10px">
       <div style="display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-family:var(--mono);font-size:9px;letter-spacing:.05em;text-transform:uppercase;margin-bottom:5px">
         <span style="color:${A.color};font-weight:700">${A.mark} ${A.label}</span><span style="color:var(--ink-dim)">${esc(kindLabel(r.k))}${r.t ? ' · ' + esc(r.t) : ''}</span>
         <span style="color:var(--ink-faint);margin-left:auto;text-transform:none;letter-spacing:0;white-space:nowrap">${esc(when(r.at))}</span></div>
       ${r.how === 'bulk' ? pressed(r) : ''}${r.q ? `<div style="font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(r.q)}</div>` : ''}
       ${r.x ? `<div style="${faint};margin-bottom:5px">${esc(r.x)}</div>` : ''}
-      ${r.w ? `<div style="font-family:var(--mono);font-size:11px;line-height:1.5;color:var(--ink-dim);overflow-wrap:anywhere">${g === 'none' ? '' : 'Your answer: '}<b style="color:var(--ink)">${esc(r.w)}</b>${r.how === 'bulk' ? ' <span style="color:var(--ink-faint)">· in bulk</span>' : ''}${r.left ? ` <span style="color:var(--ink-faint)">· ${n(r.left, 'field')} stayed open</span>` : ''}</div>` : ''}
+      ${r.w ? `<div style="font-family:var(--mono);font-size:11px;line-height:1.5;color:var(--ink-dim);overflow-wrap:anywhere">${g === 'none' ? '' : g === 'back' ? 'Your answer was: ' : 'Your answer: '}<b style="color:var(--ink)">${esc(r.w)}</b>${r.how === 'bulk' ? ' <span style="color:var(--ink-faint)">· in bulk</span>' : ''}${r.left ? ` <span style="color:var(--ink-faint)">· ${n(r.left, 'field')} stayed open</span>` : ''}</div>` : ''}
       ${details(r.more) ? `<div class="rvl-more" style="font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--ink-dim);overflow-wrap:anywhere">${details(r.more)}</div>` : ''}
       ${r.old ? `<div style="${faint}">${r.w ? "The rest of the card wasn't" : `The ${r.q ? 'full ' : ''}question and your answer weren't`} saved at the time.</div>` : r.s ? `<div style="${faint}">Shortened on this device to save space. XTRAPP keeps the whole record.</div>` : ''}
-      ${later ? `<div style="${faint}">You answered this again on ${esc(when(later))}.</div>` : ''}
-      ${act ? `<div class="rvl-act" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${act}</div>` : ''}
+      ${back ? `<div style="${faint}">You put ${r.items ? 'these' : 'this'} back in Review on ${esc(when(back))}.</div>` : ''}
+      ${before.length ? `<div style="${faint}">Before that: ${before.slice(-3).reverse().map(p => `${esc(p.w || 'answer not saved')}, ${esc(when(p.at))}${p.back ? ' (put back)' : ''}`).join(' · ')}</div>` : ''}
+      ${now ? `<div class="rvl-now" style="font-family:var(--mono);font-size:11px;line-height:1.55;color:var(--amber);margin-top:4px;overflow-wrap:anywhere">${esc(now.say)}</div>` : ''}
+      ${act(api.rowAction, r, null, '8px')}
     </div>`;
   }
   function details(m) {                         // 'Role: Chairman (current), since 1997 · note · source forbes.com'
@@ -328,21 +462,19 @@
   }
   function chips(list) {
     const c = { all: 0 };
-    for (const r of list) { const g = groupOf(r); c[g] = (c[g] || 0) + many(r); if (g !== 'none') c.all += many(r); }
+    for (const r of list) { const g = groupOf(r); c[g] = (c[g] || 0) + many(r); if (counts(r)) c.all += many(r); }
     const b = (k, label) => `<button class="seg-btn ${st.ans === k ? 'active' : ''}" style="font-size:9.5px" aria-pressed="${st.ans === k}" onclick="ReviewLog.answer('${k}')">${label} · ${(c[k] || 0).toLocaleString('en-US')}</button>`;
     return b('all', 'All') + Object.keys(ANS).filter(k => ['yes', 'no', 'chg'].includes(k) || c[k] || st.ans === k).map(k => b(k, ANS[k].label)).join('');
   }
   function body(list) {
-    const shown = list.filter(r => (st.ans === 'all' ? groupOf(r) !== 'none' : groupOf(r) === st.ans)), page = shown.slice(0, st.limit);
-    const last = {};
-    for (const r of load()) if (!r.left && groupOf(r) !== 'none' && !(last[r.id] > r.at)) last[r.id] = r.at;
+    const shown = list.filter(r => (st.ans === 'all' ? counts(r) : groupOf(r) === st.ans) || st.now[nowKey(r)]), page = shown.slice(0, st.limit);
     if (!shown.length) return `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">${count() ? 'Nothing answered fits this search and filter.' : 'Nothing answered yet. What you accept, decline or change in Review shows here.'}</div></div>`;
-    return page.map(r => row(r, !r.left && last[r.id] > r.at ? last[r.id] : null)).join('')
+    return page.map(r => row(r)).join('')
       + (shown.length > page.length ? `<div style="text-align:center"><button class="btn btn-ghost" style="font-size:10px" onclick="ReviewLog.more()">Show ${Math.min(PAGE, shown.length - page.length)} more of ${(shown.length - page.length).toLocaleString('en-US')}</button></div>` : '');
   }
   function kinds() {
     const c = {};
-    for (const r of load()) if (groupOf(r) !== 'none') { const k = r.k || 'other'; c[k] = (c[k] || 0) + many(r); }
+    for (const r of rows()) if (groupOf(r) !== 'none') { const k = r.k || 'other'; c[k] = (c[k] || 0) + many(r); }
     if (st.kind !== 'all' && !c[st.kind]) c[st.kind] = 0;
     return `<option value="all">Every kind</option>` + Object.keys(c).sort((a, b) => kindLabel(a).localeCompare(kindLabel(b))).map(k => `<option value="${esc(k)}"${st.kind === k ? ' selected' : ''}>${esc(kindLabel(k))} · ${c[k]}</option>`).join('');
   }
@@ -359,7 +491,7 @@
       const box = 'background:var(--bg-card);border:1px solid var(--rule);color:var(--ink);font-family:var(--mono);font-size:11px;padding:7px 9px;border-radius:3px;box-sizing:border-box;min-width:0';
       el.innerHTML = tabs(openCount()) + `<div id="rvl-view">
         <div class="regime-section-title" style="padding-left:0;padding-right:0">ANSWERED REVIEW ITEMS</div>
-        <div class="gt-section-sub">Every review item you accepted, declined or changed, newest first. Accepted means what the card showed stands, and changed means you put something else in. Only you can open this list, and it follows you to your other devices through XTRAPP.</div>
+        <div class="gt-section-sub">Every review item you accepted, declined or changed, newest first. Accepted means what the card showed stands, and changed means you put something else in. You can change an answer or put the item back in Review. Only you can open this list, and it follows you to your other devices through XTRAPP.</div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px">
           <input id="rvl-search" type="search" value="${esc(st.q)}" placeholder="Search a company, a name, an answer" aria-label="Search answered items" style="${box};flex:1 1 220px" oninput="ReviewLog.search(this.value)">
           <select id="rvl-kind" aria-label="Kind of item" style="${box};flex:0 1 220px" onchange="ReviewLog.kind(this.value)">${kinds()}</select></div>
@@ -377,14 +509,15 @@
     try { const el = document.getElementById('review-body'); if (el && el.offsetParent !== null && st.view === 'answered') show(el); } catch (e) {}
   }
   function go(v) {
-    st.view = v === 'answered' && owner() ? 'answered' : 'open';
+    st.view = v === 'answered' && owner() ? 'answered' : 'open'; st.now = {};
     if (st.view === 'answered') absorb();
     if (typeof renderReviewHub === 'function') renderReviewHub();
   }
 
-  const api = window.ReviewLog = { VER, KEY, load, save, merge, mergeIn, add, say, bulk, took, part, absorb, describe, fromId, tabs, show, go, state: st, rowAction: null,
-    answer: k => { st.ans = k; st.limit = PAGE; refresh(); },
-    kind: k => { st.kind = k; st.limit = PAGE; refresh(); },
-    search: q => { st.q = String(q || ''); st.limit = PAGE; refresh(); },
+  const api = window.ReviewLog = { VER, KEY, load, save, merge, mergeIn, add, say, bulk, took, part, absorb, describe, fromId, tabs, show, go, state: st, rowAction: null, itemAction: null,
+    live, settle, undo, was, card, rows, index, FEED, owner, refresh,                             // z384: for reviewundo.js
+    answer: k => { st.ans = k; st.now = {}; st.limit = PAGE; refresh(); },
+    kind: k => { st.kind = k; st.now = {}; st.limit = PAGE; refresh(); },
+    search: q => { st.q = String(q || ''); st.now = {}; st.limit = PAGE; refresh(); },
     more: () => { st.limit += PAGE; refresh(); } };
 })();
