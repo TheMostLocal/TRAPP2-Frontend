@@ -4897,6 +4897,29 @@ test('Z351 borrowing cost by rating, revenue abroad as filed, the sector\'s real
   assert.ok(!/stock\.pe \* 0\.9|evToEbitda \* 0\.9/.test(src('app.js')));
 });
 
+// ------------------------------------------------------------------------------------------------ z356 ---
+test('Z356 SR-130 a figure the newest filings no longer carry is shown as the last one filed, never as today\'s (Deere\'s operating income to Oct 27, 2024)', () => {
+  const document = { addEventListener() {}, getElementById: () => null, createElement: () => ({ style: {} }) };
+  const window = {};
+  new Function('window', 'document', fs.readFileSync(path.join(ROOT, 'asfiled.js'), 'utf8'))(window, document);
+  const A = window.AsFiled;
+  assert.strictEqual(A.build, 'z356');
+  // TRAPP2-ANALYTICS data/derived/fundamentals.json, DE, 12-30 (trimmed)
+  const DE = { end: '2026-11-01', bd: '2026-11-01', filed: ['10-K', '2026-12-17'],
+    how: { rev: 'FY', ni: 'FY', oi: 'FY', eps: 'FY' }, t: { rev: 47704000000, ni: 4860000000, oi: 9039000000, eps: 17.95, fcf: 4834000000 },
+    te: { oi: '2024-10-27', gp: '2020-11-01' }, use: { eps: 'sec', rev: 'sec', ni: 'sec' } };
+  A._S.doc = { tickers: { DE } };
+  const html = A.blockHtml({ ticker: 'DE', currency: 'USD', price: 520 });
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(/Operating income — none in the filings since Oct 27, 2024 · last filed \$9\.04B/.test(text), text.slice(0, 600));
+  assert.ok(!/Operating income \$9\.04B/.test(text), 'not as the current figure');
+  assert.ok(/Revenue \$47\.70B/.test(text) && /Net income \$4\.86B/.test(text), 'the current figures stay');
+  // a figure one quarter behind (a 10-Q that lacks one line) still shows, with its date
+  A._S.doc = { tickers: { X: { end: '2026-09-30', t: { rev: 1e9, oi: 2e8 }, te: { oi: '2026-06-30' }, how: {}, use: {} } } };
+  const t2 = A.blockHtml({ ticker: 'X', currency: 'USD', price: 10 }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(/Operating income \$200\.00M/.test(t2) && /to Jun 30, 2026/.test(t2), t2.slice(0, 400));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;
