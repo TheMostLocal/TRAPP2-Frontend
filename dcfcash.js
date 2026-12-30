@@ -30,7 +30,7 @@
   'use strict';
   if (typeof window !== 'undefined' && window.DcfCash) return;
 
-  const VER = 'z314';
+  const VER = 'z351';
   const TOL = 0.10;                                   // two sources further apart than this are "in dispute" (z204's rule)
   const MAX_Q = 230, MAX_FY = 480;                    // days a quarter-built / fiscal-year figure may be old
   // Finance arms: a consolidated lender whose borrowing is a large part of the company's debt. Name -> the arm.
@@ -125,6 +125,28 @@
     return null;
   }
 
+  // z350 (R11): what the DCF discounts. Under US GAAP operating cash flow is AFTER interest paid, and the DCF discounts at the
+  // WACC (lenders' return included) and then takes the whole debt off - the lenders were counted twice, and every company
+  // with debt read too low. The cash flow to everyone who funds it = this one + its interest after tax. The interest is the
+  // income statement's: of the same twelve months, else of the last fiscal year. An IFRS filer may book interest paid under
+  // financing, so its operating cash flow can already be before interest: nothing is added for one.
+  // -> the candidates, best first: [{ v, basis }]
+  function interestOf(doc, c) {
+    if (!doc || !c || /ifrs/i.test(String(doc.taxonomy || ''))) return [];
+    const out = [], val = r => { const x = num((r || {}).interestExpense); return x == null ? null : x; };
+    if (c.kind === 'ttm') {
+      const q = (doc.incomeQuarterly || []).filter(r => r && r.date).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+      const i = q.findIndex(r => Math.abs(dayNo(r.date) - dayNo(c.end)) <= 20), four = i < 0 ? [] : q.slice(i, i + 4);
+      const span = four.length === 4 ? dayNo(four[0].date) - dayNo(four[3].date) : 0;
+      if (span >= 250 && span <= 300 && four.every(r => val(r) != null)) out.push({ v: four.reduce((a, r) => a + val(r), 0), basis: 'the same twelve months' });
+    }
+    const y = (doc.income || []).find(r => r && r.date && val(r) != null && dayNo(c.end) - dayNo(r.date) >= -20 && dayNo(c.end) - dayNo(r.date) <= MAX_FY);
+    if (y) out.push({ v: val(y), basis: `the fiscal year to ${dlabel(y.date)}` });
+    return out.filter(x => x.v > 0);
+  }
+  // the one to use beside this much debt: a figure above 15 % of the debt is a misreading or another year's debt, not its cost
+  const interestFor = (p, debt) => (p && p.ok && !p.user && !p.savedAt && debt > 0 ? (p.interest || []).find(x => x.v <= 0.15 * debt) || null : null);
+
   // pick(): the figure, or why there is none. rate(ccy) -> USD per unit, or null. now: 'YYYY-MM-DD'.
   function pick({ ticker, industry, entry, doc, rate, now, fund }) {
     const tk = T(ticker), today = dayNo(now || new Date().toISOString());
@@ -134,7 +156,8 @@
       const k = c.ccy === 'USD' ? 1 : (typeof rate === 'function' ? num(rate(c.ccy)) : null);
       if (!(k > 0)) { out.code = 'fx'; out.why = `reports in ${c.ccy} and no exchange rate is loaded`; }
       else {
-        Object.assign(out, { ok: true, v: c.v * k, ocf: c.ocf != null ? c.ocf * k : null, capex: c.capex != null ? c.capex * k : null, end: c.end, kind: c.kind, src: c.src, ccy: c.ccy, rate: k });
+        Object.assign(out, { ok: true, v: c.v * k, ocf: c.ocf != null ? c.ocf * k : null, capex: c.capex != null ? c.capex * k : null, end: c.end, kind: c.kind, src: c.src, ccy: c.ccy, rate: k,
+          interest: interestOf(doc, c).map(x => ({ v: x.v * k, basis: x.basis })) });   // z350
         if (c.other && gap(c.v, c.other.v) > TOL) out.other = { v: c.other.v * k, ocf: c.other.ocf * k, capex: c.other.capex * k, src: 'Yahoo\'s copy of the same statements' };
       }
     } else { out.code = 'none'; out.why = 'no current statement on file gives its capital spending, so there is no free cash flow to value'; }
@@ -176,7 +199,7 @@
     return out;
   }
 
-  const api = { VER, TOL, ARMS, CCY, isLender, fcfOf, otherOf, ttmOf, perimeter, candidates, ownMargin, pick, verdict, brief, own, gate, period, label, lines, dlabel };
+  const api = { VER, TOL, ARMS, CCY, isLender, fcfOf, otherOf, ttmOf, perimeter, candidates, ownMargin, interestOf, interestFor, pick, verdict, brief, own, gate, period, label, lines, dlabel };
   if (typeof window !== 'undefined') window.DcfCash = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();
