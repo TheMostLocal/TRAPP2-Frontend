@@ -13,7 +13,7 @@
    z208: a chain TRAPP2-OPTIONS fetched with no live quotes (summary noQuotes - Yahoo's overnight answers: bid = ask = 0
    and placeholder IVs) shows no IV, move, rank, skew or slope (amber quotes cell, hover says why); it sorts last.
    z361 (SR-229): an expected move runs to the listed expiry closest to 30 days out - 16 days for most names, 30 for some,
-   198 for one - so its days stand beside it, and the column sorts on each move put on 30 days, not on unlike numbers.
+   79 for a few - so its days stand beside it, and the column sorts on each move put on 30 days, not on unlike numbers.
    ========================================================================== */
 (function () {
   'use strict';

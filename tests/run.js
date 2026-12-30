@@ -5229,7 +5229,7 @@ test('Z361 SR-228 a sector\'s two shares say what each is a share of: the money 
 
 test('Z361 SR-229 the options board: each expected move with its own days, sorted on 30 days for every row', async () => {
   const vm = require('vm'), IV = (iv, d) => +(iv * Math.sqrt(d / 365) * 100).toFixed(2), chain = (iv, d, x) => Object.assign({ spot: 100, asOf: '2026-12-30T17:00:00Z', session: '2026-12-30', atmIv30: iv, dte30: d, expectedMove30Pct: IV(iv, d) }, x);
-  // LONG prints the biggest move and is the calmest of the first three; the real file on Dec 30 ran from 16 to 198 days
+  // LONG prints the biggest move and is the calmest of the first three; the real rows on Dec 30 ran from 16 to 79 days
   const tickers = { LONG: chain(.30, 198), MID: chain(.40, 30), SHORT: chain(.45, 16), DEAD: chain(.90, 30, { noQuotes: true }), NEAR: { spot: 50, asOf: '2026-12-30T17:00:00Z', session: '2026-12-30', atmIv: .5, nearestExpiry: '2027-01-08', expectedMovePct: IV(.5, 9) }, BARE: { spot: 9, asOf: '2026-12-30T17:00:00Z', session: '2026-12-30', expectedMovePct: 99 } };
   const page = async tk => {
     const sb = { console, Math, Number, String, Array, Object, Set, JSON, isFinite, Date, Promise, setTimeout, clearTimeout, localStorage: { getItem: () => null }, document: undefined,
