@@ -14897,13 +14897,20 @@ state.priceChart = {
 async function loadPriceChart(ticker) {
   const section = document.getElementById('price-chart-section');
   if (!section) return;
+  // z358 (SR-85's last part, seen live 12-30: NESN.SW, no data, kept 2222.SR's chart): another ticker's chart goes at once,
+  // and a history that lands after the next switch is not drawn
+  state.priceChart.want = ticker;
+  const shown = document.getElementById('price-vchart');
+  if (shown && String(state.priceChart.ticker || '').toUpperCase() !== String(ticker || '').toUpperCase()) shown.style.display = 'none';
   // Show a loading state
   section.style.display = 'block';
   const stats = document.getElementById('price-chart-stats');
   if (stats) stats.innerHTML = '<div style="grid-column:1/-1;padding:20px;text-align:center;color:var(--ink-dim);font-family:var(--mono);font-size:11px">Loading chart…</div>';
 
   const history = await getPriceHistory(ticker);
+  if (state.priceChart.want !== ticker) return;                         // z358
   if (!history || history.length < 2) {
+    if (shown) shown.style.display = 'none';
     state.priceChart.ticker = null;
     state.priceChart.history = null;
     if (stats) {
@@ -15015,6 +15022,7 @@ function _renderPriceChartShared() {
   if (daily.length < 2) return false;
   let mount = document.getElementById('price-vchart');
   if (!mount) { mount = document.createElement('div'); mount.id = 'price-vchart'; mount.style.cssText = 'padding:4px 2px'; wrap.appendChild(mount); }
+  mount.style.display = '';                                              // z358: hidden while the ticker changes
   ['price-chart-canvas', 'price-chart-tooltip', 'price-range-control'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
   let fmt = _priceChartFormat(tk, inv), axisFmt = _priceChartFormat(tk, inv, true);
   const row = (typeof getStockbookRow === 'function') ? getStockbookRow(tk) : null;
@@ -24442,8 +24450,10 @@ async function checkMarketCapDiscrepancy(stock) {
 async function renderMarketCapCheck(stock) {
   const el = document.getElementById('s-mcap');
   if (!el) return;
+  // z358 (SR-85): the note of the ticker before goes first - a ticker with nothing to compare kept its '✓ Confirmed across 2 sources'
+  if (el.parentElement) el.parentElement.querySelectorAll('.mcap-check').forEach(n => n.remove());
   const result = await checkMarketCapDiscrepancy(stock);
-  if (!result) return;
+  if (!result || (state.stock && stock && state.stock.ticker !== stock.ticker)) return;
 
   const container = el.parentElement;
   if (!container) return;

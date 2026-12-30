@@ -5096,6 +5096,36 @@ test('Z358 earnings: EPS says its currency, members not read yet are said, no es
   assert.ok(/EPS est\. CNY 5\.10/.test(c.C.view()) && /revenue est\. CNY 45\.0B/.test(c.C.view()));
 });
 
+test('Z358 a switch of ticker takes the last one\'s chart and market-cap note away (NESN.SW kept 2222.SR\'s, live 12-30)', async () => {
+  const els = {}, el = id => (els[id] = els[id] || { id, style: { cssText: '' }, innerHTML: '', notes: [], querySelector: () => el('wrap'), appendChild(x) { this.notes.push(x); }, clientWidth: 100, clientHeight: 50,
+    getContext: () => ({ scale() {}, clearRect() {} }), querySelectorAll() { const me = this; return me.notes.map(n => ({ remove() { me.notes = me.notes.filter(z => z !== n); } })); } });
+  const document = { getElementById: id => (id === 'price-vchart' && !els[id] ? null : el(id)), createElement: () => ({ style: {}, className: '' }) };
+  let hist = { '2222.SR': [{ date: '2026-12-28', price: 23 }, { date: '2026-12-29', price: 24 }], 'NESN.SW': null }, gate = {}, drawn = [];
+  const state = { priceChart: {}, stock: { ticker: 'NESN.SW' } };
+  const F = load(['loadPriceChart', 'renderMarketCapCheck'], { globals: { document, state, fmt$: v => String(v),
+    getPriceHistory: async t => { if (gate[t]) await gate[t]; return hist[t]; }, normalizeHistorySeries: h => h,
+    renderPriceChart: () => { drawn.push(state.priceChart.ticker); el('price-vchart').style.display = ''; },
+    checkMarketCapDiscrepancy: async s => (s.ticker === 'NESN.SW' ? null : { status: 'confirmed', sources: [{ name: 'a', value: 1 }, { name: 'b', value: 1 }] }) } });
+  el('price-vchart');
+  await F.loadPriceChart('2222.SR');
+  assert.ok(state.priceChart.ticker === '2222.SR' && els['price-vchart'].style.display === '');
+  await F.loadPriceChart('NESN.SW');
+  assert.ok(els['price-vchart'].style.display === 'none' && state.priceChart.history === null && /No price history available for NESN\.SW/.test(el('price-chart-stats').innerHTML));
+  // the slower of two switches lands last: not drawn
+  let open; gate['2222.SR'] = new Promise(r => { open = r; }); hist.AAPL = hist['2222.SR'];
+  const slow = F.loadPriceChart('2222.SR'); await F.loadPriceChart('AAPL'); open(); await slow;
+  assert.deepStrictEqual(drawn, ['2222.SR', 'AAPL']); assert.strictEqual(state.priceChart.ticker, 'AAPL');
+  // the market-cap note
+  el('s-mcap').parentElement = el('mcap-cell'); el('mcap-cell').notes = [{ old: true }];
+  await F.renderMarketCapCheck({ ticker: 'NESN.SW' });
+  assert.strictEqual(el('mcap-cell').notes.length, 0, 'nothing to compare: the old note is gone');
+  await F.renderMarketCapCheck({ ticker: '2222.SR' });                                  // the page moved on to NESN.SW meanwhile
+  assert.strictEqual(el('mcap-cell').notes.length, 0);
+  state.stock = { ticker: '2222.SR' };
+  await F.renderMarketCapCheck(state.stock);
+  assert.ok(el('mcap-cell').notes.length === 1 && /Confirmed across 2 sources/.test(el('mcap-cell').notes[0].innerHTML));
+});
+
 test('Z358 counting on Today\'s Trends reads ordinary wordings and counts as the pipeline does (one fixture, both sides)', () => {
   const vm = require('vm'), sb = { window: {}, console };
   vm.createContext(sb); vm.runInContext(src('trendsask.js'), sb);
