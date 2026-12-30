@@ -29,7 +29,7 @@
   const rColor = n => (n == null ? 'var(--ink-faint)' : n <= 7 ? 'var(--pos)' : n <= 10 ? 'var(--amber)' : n <= 16 ? '#e0803a' : 'var(--neg)');
   const SC = ['AAA', 'AA+', 'AA', 'AA-', 'A+', 'A', 'A-', 'BBB+', 'BBB', 'BBB-', 'BB+', 'BB', 'BB-', 'B+', 'B', 'B-', 'CCC+', 'CCC', 'CCC-', 'CC', 'C', 'D'];
   const letter = x => (x == null ? 'NR' : SC[Math.max(0, Math.min(21, Math.round(x) - 1))]);
-  const badge = (r, big) => `<span style="display:inline-block;min-width:${big ? 44 : 34}px;text-align:center;padding:${big ? '3px 8px' : '1px 5px'};border:1px solid ${rColor(r && r.n)};color:${rColor(r && r.n)};font-family:var(--mono);font-weight:700;font-size:${big ? 17 : 11}px;border-radius:3px">${esc((r && r.r) || 'NR')}</span>`;
+  const badge = (r, big) => `<span class="tk-nolink" style="display:inline-block;min-width:${big ? 44 : 34}px;text-align:center;padding:${big ? '3px 8px' : '1px 5px'};border:1px solid ${rColor(r && r.n)};color:${rColor(r && r.n)};font-family:var(--mono);font-weight:700;font-size:${big ? 17 : 11}px;border-radius:3px">${esc((r && r.r) || 'NR')}</span>`;
   const OUT = { negative: ['negative', 'var(--neg)'], positive: ['positive', 'var(--pos)'], 'watch-neg': ['watch ↓', 'var(--neg)'], 'watch-pos': ['watch ↑', 'var(--pos)'] };
   const outlook = o => { const v = OUT[o]; return v ? `<span style="color:${v[1]}">${v[0]}</span>` : 'stable'; };
   const KIND = { co: 'company', etf: 'fund', etp: 'leveraged / inverse', idx: 'index', fut: 'future', fx: 'FX', opt: 'option', nr: '—' };

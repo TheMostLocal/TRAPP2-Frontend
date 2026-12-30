@@ -43,6 +43,16 @@
     const near = String((el.parentElement && el.parentElement.textContent) || el.textContent || '').slice(0, 160);
     return new RegExp(`[\\d.,]\\s*${t}\\b|\\b[A-Z]{3}\\s*/\\s*${t}\\b|\\b${t}\\s*/\\s*[A-Z]{3}\\b|\\bper\\s+${t}\\b|\\b${t}\\s+per\\b|${t}=X`).test(near);
   }
+  // z400 (SR-252): a rating is a grade, not a company: 'AA' is not Alcoa, 'BB' not BlackBerry, 'CC' not Chemours. The Credit
+  // pages mark theirs tk-nolink; anywhere else the word 'rating' beside the grade says so (the WACC box: 'Synthetic Rating AA').
+  // 'OI' at the head of an options table is open interest (O-I Glass), 'RSI' the indicator (Rush Street), 'OR' the word (OR Royalties)
+  const GRADE = new Set(['AAA', 'AA', 'BBB', 'BB', 'CCC', 'CC']);
+  function isLabelWord(el, t) {
+    if (GRADE.has(t)) return !el.closest('td') && /\brating/i.test(String((el.parentElement && el.parentElement.textContent) || '').slice(0, 160));
+    if (t === 'OI') return !!el.closest('th');
+    if (t === 'RSI') return !/rush street/i.test(String((el.parentElement && el.parentElement.textContent) || '').slice(0, 160)) && !el.closest('td');
+    return t === 'OR' && !el.closest('td');
+  }
   function tagLeaf(el, set) {
     if (el.nodeType !== 1 || el.classList.contains('tk-link')) return;
     if (el.children.length) {
@@ -53,7 +63,7 @@
         const raw = n.textContent.trim();
         if (!raw || raw.length > 14 || !SHAPE.test(raw)) continue;
         const t = raw.replace(/^\$/, '');
-        if (!set.has(t) || STOP.has(t) || t.length === 1 || isCurrencyCode(el, t)) continue;
+        if (!set.has(t) || STOP.has(t) || t.length === 1 || isCurrencyCode(el, t) || isLabelWord(el, t)) continue;
         const s = document.createElement('span');
         s.className = 'tk-link'; s.dataset.tk = t; s.tabIndex = 0; s.setAttribute('role', 'link'); s.title = `Value ${t}`;
         s.textContent = n.textContent;
@@ -65,7 +75,7 @@
     if (raw.length < 1 || raw.length > 14 || !SHAPE.test(raw)) return;
     const t = raw.replace(/^\$/, '');
     if (!set.has(t) || STOP.has(t) || t.length === 1) return;   // single letters = grades/labels (A, B, C, F, X)
-    if (el.closest(SKIP) || isCurrencyCode(el, t)) return;
+    if (el.closest(SKIP) || isCurrencyCode(el, t) || isLabelWord(el, t)) return;
     el.classList.add('tk-link');
     el.dataset.tk = t;
     if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
@@ -75,6 +85,26 @@
 
   // "(TSLA)" and "$TSLA" inside running news / description text
   const INLINE_SCOPES = '.news-item-summary,.news-item-body,.news-summary,.news-item-text,#s-description,.summary-description';
+  // z400: '(AP)' in 'NEW YORK (AP)' is a news agency, not Ampco-Pittsburgh; 'average brokerage recommendation (ABR)' is not Arbor
+  // Realty, 'artificial intelligence (AI)' not C3.ai. A symbol in brackets links when the words before it name the company: one of
+  // its name's words, or one that spells the symbol ('Google (GOOG)', 'SpaceX (SPCX)'). '$TSLA' always links.
+  const DULL = new Set(['the', 'inc', 'corp', 'corporation', 'company', 'co', 'group', 'holdings', 'holding', 'ltd', 'limited', 'plc', 'of', 'and', 'class', 'trust', 'fund', 'etf', 'n', 'v', 's', 'a']);
+  const wordsOf = x => (String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]+/g) || []);
+  let nameMemo = { rows: null, map: new Map() };
+  function nameOf(t) {
+    let rows = null;
+    try { rows = (typeof state !== 'undefined' && state.stockbook && state.stockbook.rows) || null; } catch (e) {}
+    if (rows !== nameMemo.rows) nameMemo = { rows, map: new Map((rows || []).map(r => [String(r.ticker || '').toUpperCase(), r.name || ''])) };
+    return nameMemo.map.get(t) || '';
+  }
+  const spells = (w, t) => { if (t.length < 3 || w[0] !== t[0].toLowerCase()) return false; let i = 0; for (const ch of w) if (ch === t[i].toLowerCase() && ++i === t.length) return true; return false; };
+  function namedBefore(txt, at, t, name) {
+    if (!name) return true;                                      // no name on file to check it with: as before
+    const before = wordsOf(txt.slice(Math.max(0, at - 90), at)).slice(-8), nm = wordsOf(name).filter(w => !DULL.has(w));
+    if (!before.length) return false;
+    if (nm.some(n => before.some(w => w === n || (n.length >= 4 && w.length >= 4 && (w.startsWith(n) || n.startsWith(w) || w.endsWith(n) || n.endsWith(w)))))) return true;
+    return !CCY.has(t) && before.some(w => w === t.toLowerCase() || spells(w, t.replace(/[^A-Z]/g, '')));
+  }
   const INLINE_RE = /\(([A-Z][A-Z0-9.]{0,6})\)|\$([A-Z][A-Z0-9.]{0,6})\b/g;
   function linkifyInline(root, set) {
     const scopes = root.matches && root.matches(INLINE_SCOPES) ? [root] : [...(root.querySelectorAll ? root.querySelectorAll(INLINE_SCOPES) : [])];
@@ -91,7 +121,7 @@
         INLINE_RE.lastIndex = 0;
         while ((m = INLINE_RE.exec(txt))) {
           const t = m[1] || m[2];
-          if (!set.has(t)) continue;
+          if (!set.has(t) || (m[1] && !namedBefore(txt, m.index, t, nameOf(t)))) continue;
           const tokStart = m.index + m[0].indexOf(t);
           frag.appendChild(document.createTextNode(txt.slice(last, tokStart)));
           const s = document.createElement('span');
@@ -114,6 +144,39 @@
     const els = root.querySelectorAll ? root.querySelectorAll('span,td,th,div,li,strong,b,em,small,p,h4,h5') : [];
     for (const el of els) tagLeaf(el, set);
     linkifyInline(root, set);
+  }
+
+  // ---------- news cards: a company's health and value are for companies ----------
+  // z400 (SR-255): the dollar index read 'CO. NEUTRAL 63' with a 'Value DX-Y.NYB' button, gold 'CO. NEUTRAL 51'. An index, a future,
+  // a currency, a coin or a fund has no company health, so the grade is left out, and the button opens the chart instead of
+  // promising a value. Wrapped here because app.js reads both by name when it draws
+  function assetOf(x) {
+    const row = x && typeof x === 'object' ? x : null, t = String((row ? row.ticker : x) || '').toUpperCase();
+    try {
+      const r = row || (typeof state !== 'undefined' && state.stockbook && (state.stockbook.rows || []).find(q => String(q.ticker || '').toUpperCase() === t)) || null;
+      if (r && typeof classifyAssetRow === 'function') return classifyAssetRow(r);
+      if (typeof classifyAsset === 'function') return classifyAsset(t);
+    } catch (e) {}
+    return 'equity';
+  }
+  const isCompany = x => ['equity', 'private'].includes(assetOf(x));
+  const healthOf = window.computeCompanyHealth;
+  if (typeof healthOf === 'function' && !healthOf._z400) {
+    const w = function (s) { return s && !isCompany(s) ? null : healthOf.apply(this, arguments); };
+    w._z400 = true; window.computeCompanyHealth = w;
+  }
+  function fixCards(root) {
+    for (const b of (root && root.querySelectorAll ? root.querySelectorAll('button.news-item-cta') : [])) {
+      const m = /^\s*Value (\S+) →\s*$/.exec(b.textContent || '');
+      if (!m || isCompany(m[1])) continue;
+      b.textContent = `Open ${m[1]} →`;
+      b.title = `${m[1]} is not a company, so there is nothing to value: this opens its chart`;
+    }
+  }
+  const drawFeed = window.renderNewsFeed;
+  if (typeof drawFeed === 'function' && !drawFeed._z400) {
+    const w = function () { const out = drawFeed.apply(this, arguments); try { fixCards(document.getElementById('news-feed')); } catch (e) {} return out; };
+    w._z400 = true; Object.keys(drawFeed).forEach(k => { w[k] = drawFeed[k]; }); window.renderNewsFeed = w;
   }
 
   // Batched re-scan of whatever the app (re)renders.

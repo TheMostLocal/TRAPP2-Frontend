@@ -366,6 +366,83 @@ test('F12 Find a Contract - the headline odds use the date\'s ATM IV (the Option
   assert.ok(src.includes('(IV ${(r.ivd.iv * 100).toFixed(1)}%, ${esc(r.ivd.how)}, ${r.ivd.days} days)'), 'the IV is printed beside the odds');
 });
 
+// ------------------------------------------------------------------------------------------------ z400 ---
+// ux.js in a page of plain objects: enough of the DOM for what it reads
+function uxPage(globals) {
+  const vm = require('vm');
+  const doc = { readyState: 'loading', addEventListener() {}, getElementById: () => null, querySelector: () => null, body: {} };
+  const sb = Object.assign({ console, document: doc, setTimeout, setInterval: () => 0, clearInterval() {}, MutationObserver: class { observe() {} }, NodeFilter: { SHOW_TEXT: 4 } }, globals);
+  sb.window = sb;
+  vm.createContext(sb); vm.runInContext(src('ux.js'), sb);
+  return sb;
+}
+test('Z400 SR-252 a rating grade is not a company: AA, BB and CC stay text on the Credit pages and in a rating box', () => {
+  const u = src('ux.js'), i = u.indexOf('  const GRADE = new Set('), is = new Function(u.slice(i, u.indexOf('\n  function tagLeaf', i)) + '; return isLabelWord;')();
+  const at = (own, near, inside) => ({ textContent: own, parentElement: { textContent: near }, closest: q => (q === inside ? {} : null) });
+  assert.ok(is(at('AA', 'Synthetic RatingAA'), 'AA') && is(at('BB', 'Credit rating BB'), 'BB') && !is(at('AA', 'AA Alcoa Corporation $41.20'), 'AA') && !is(at('BB', 'BB BlackBerry Rating: hold', 'td'), 'BB'));
+  assert.ok(is(at('OI', 'P(past BE)OI', 'th'), 'OI') && !is(at('OI', 'OI O-I Glass, Inc. $14.02', 'td'), 'OI') && is(at('RSI', '⊢RSI'), 'RSI') && !is(at('RSI', 'RSI Rush Street Interactive', 'td'), 'RSI') && is(at('OR', 'OR just type a ticker'), 'OR') && !is(at('MSFT', 'x'), 'MSFT'));
+  // every rating the Credit pages print sits in a cell ux.js leaves alone, and tagLeaf and the split cell both ask
+  assert.ok(/'\.tk-nolink,/.test(u) && (u.match(/\|\| isLabelWord\(el, t\)\) /g) || []).length === 2);
+  const c = src('credit.js'), rows = c.slice(c.indexOf('function boardRows('), c.indexOf('function finraHtml('));
+  assert.strictEqual((rows.match(/<td class="tk-nolink">\$\{esc\(name\)\}/g) || []).length, 3); assert.ok(!/<td>\$\{esc\(name\)\}/.test(rows));
+  assert.ok(/const badge = \(r, big\) => `<span class="tk-nolink"/.test(src('creditdesk.js')));
+});
+test('Z400 a symbol in brackets links only behind its own company\'s name: NEW YORK (AP) is not Ampco-Pittsburgh', () => {
+  const u = src('ux.js'), i = u.indexOf('  const DULL = new Set('), ccy = u.slice(u.indexOf('  const CCY = new Set('), u.indexOf('\n', u.indexOf('  const CCY = new Set(')));
+  const named = new Function(ccy + '\n' + u.slice(i, u.indexOf('\n  const INLINE_RE', i)) + '; return namedBefore;')();
+  const N = { AP: 'Ampco-Pittsburgh Corporation', ABR: 'Arbor Realty Trust, Inc.', AI: 'C3.ai, Inc.', WTI: 'W&T Offshore, Inc.', EGP: 'EastGroup Properties, Inc.', GOOG: 'Alphabet Inc.', SPCX: 'Space Exploration Technologies Corp.', NVDA: 'NVIDIA Corporation',
+    C: 'Citigroup Inc.', GM: 'General Motors Company', STM: 'STMicroelectronics N.V.', UNP: 'Union Pacific Corporation', 'BRK.B': 'Berkshire Hathaway Inc.', NONE: '' };
+  const q = (txt, t) => named(txt, txt.indexOf('(' + t + ')'), t, N[t]);
+  [['NEW YORK (AP) - Stocks rose', 'AP'], ['MILAN (AP) Luxury', 'AP'], ['Based on the average brokerage recommendation (ABR), analysts', 'ABR'], ['the promise of artificial intelligence (AI) has', 'AI'], ['West Texas Intermediate (WTI) fell', 'WTI'], ['the Egyptian Pound (EGP) lost', 'EGP']].forEach(([x, t]) => assert.ok(!q(x, t), x));
+  [['shares of Ampco-Pittsburgh (AP) rose', 'AP'], ['Arbor Realty Trust (ABR) cut', 'ABR'], ['C3.ai (AI) fell', 'AI'], ['Google (GOOG) said', 'GOOG'], ['Elon Musk’s SpaceX (SPCX) rose', 'SPCX'], ['Key TakeawaysNvidia (NVDA) beat', 'NVDA'], ['Citi (C) raised', 'C'], ['General Motors (GM) said', 'GM'],
+    ['led by ST Microelectronics (STM)', 'STM'], ['Union Pacific (UNP) Stock', 'UNP'], ['Berkshire Hathaway (BRK.B) bought', 'BRK.B'], ['No name on file (NONE) here', 'NONE']].forEach(([x, t]) => assert.ok(q(x, t), x));
+});
+test('Z400 SR-255 news cards: no company grade and no Value button for the dollar index or gold', () => {
+  let drawn = 0;
+  const btn = t => ({ textContent: t, title: '' }), bs = ['Value DX-Y.NYB →', 'Value GC=F →', 'Value SPY →', 'Value CVNA →', 'Value NEWCO →', '✓ Read'].map(btn);
+  const rows = [{ ticker: 'DX-Y.NYB' }, { ticker: 'GC=F' }, { ticker: 'SPY', isEtf: true }, { ticker: 'CVNA' }];
+  const line = n => { const a = src('app.js'), i = a.indexOf('const ' + n + ' = '); return a.slice(i, a.indexOf('\n', i)); };
+  const cls = load(['classifyAssetRow', 'classifyAsset', '_classifyFn', '_isCnIndexCode'], { pre: line('KNOWN_ETF_PATTERN') + '\n' + line('US_INDEX_PATTERN'), globals: { getOverride: () => null } });
+  const sb = uxPage({ state: { stockbook: { rows } }, classifyAssetRow: cls.classifyAssetRow, classifyAsset: cls.classifyAsset, computeCompanyHealth: s => (s ? { composite: 61, t: s.ticker } : null), renderNewsFeed: () => { drawn++; return 'done'; } });
+  sb.document.getElementById = id => (id === 'news-feed' ? { querySelectorAll: q => (q === 'button.news-item-cta' ? bs : []) } : null);
+  assert.ok(sb.computeCompanyHealth(rows[0]) === null && sb.computeCompanyHealth(rows[1]) === null && sb.computeCompanyHealth(rows[2]) === null && sb.computeCompanyHealth(rows[3]).composite === 61 && sb.computeCompanyHealth(null) === null);
+  assert.strictEqual(sb.renderNewsFeed(), 'done'); assert.strictEqual(drawn, 1);
+  assert.deepStrictEqual(bs.map(b => b.textContent), ['Open DX-Y.NYB →', 'Open GC=F →', 'Open SPY →', 'Value CVNA →', 'Value NEWCO →', '✓ Read']);
+  assert.ok(/not a company/.test(bs[1].title) && bs[3].title === '');
+  assert.ok(src('app.js').includes('>Value ${article.ticker} →</button>'), 'the button ux.js rewords');
+});
+test('Z400 SR-256 the credit ETF table says it shows a close, and of which day', async () => {
+  const vm = require('vm'), els = {}, mk = () => ({ innerHTML: '', isConnected: true, querySelectorAll: () => [], querySelector: q => (els[q] = els[q] || mk()), addEventListener() {} });
+  const px = { HYG: [['2026-12-28', 76.29], ['2026-12-29', 76.28]], LQD: [['2026-12-28', 102.92], ['2026-12-29', 102.78]], EMB: [['2026-12-24', 89.96]] };
+  const sb = { console, document: { getElementById: () => null }, fetch: async () => ({ ok: false, status: 404 }), VChart: { fetchDaily: async t => { if (!px[t]) throw new Error('none'); return px[t].map(([d, c]) => ({ d, c })); } } };
+  sb.window = sb; vm.createContext(sb); vm.runInContext(src('credit.js'), sb);
+  await sb.CreditTab.render(mk());
+  const t = els['#cr-etfs'].innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(/ETF Close, Dec 29 1M 3M 1Y/.test(t) && /HYG High-yield \(iShares\) \$76\.28 /.test(t) && !/\bLast\b/.test(t) && !t.includes('JNK'), t);
+  assert.ok(/EMB EM sovereign \$ \$89\.96 Dec 24/.test(t) && /the ticker tape shows the latest price/.test(t), 'a row that is behind says its own day: ' + t);
+  px.HYG = px.LQD = px.EMB = null; els['#cr-etfs'] = undefined; await sb.CreditTab.render(mk());
+  assert.ok(/No ETF history/.test(els['#cr-etfs'].innerHTML));
+});
+test('Z400 SR-253 earnings: no estimate on file, no surprise (BB Jun 24, 2025 read 669.2%) · SR-237 the headcount panel names its 12 months', async () => {
+  const vm = require('vm'), sec = { innerHTML: '', dataset: {}, isConnected: true, style: {}, querySelectorAll: () => [] };
+  const docs = { 'tickers/BB.json': { updatedAt: '2026-12-25T14:02:27Z', history: [{ date: '2025-04-02', epsEstimate: null, epsActual: 0.03, surprisePct: 506.06 }, { date: '2025-06-24', epsEstimate: null, epsActual: 0.02, surprisePct: 669.23 },
+    { date: '2025-09-25', epsEstimate: 0.01, epsActual: 0.04, surprisePct: 185.71 }, { date: '2025-12-18', epsEstimate: 0, epsActual: 0.05 }, { date: '2026-12-17', epsEstimate: 0.05, epsActual: 0.09, surprisePct: 92.84 }] },
+    'headcount/BB.json': { points: [{ date: '2026-02-28', employees: 1749, source: 'profile' }], metrics: { latest: { date: '2026-02-28', employees: 1749 }, cadence: 'annual', currency: 'USD', peak: {},
+      revenuePerEmployee: [{ date: '2026-02-28', revenue: 549100000, employees: 1749, rpe: 313951 }], rpeNow: { revenue: 635900032, employees: 1749, rpe: 363579 } } } };
+  const page = (f, id) => { const sb = { console, encodeURIComponent, document: { getElementById: x => (x === id ? sec : { insertAdjacentElement() {} }), createElement: () => sec },
+    fetch: async u => { const k = Object.keys(docs).find(x => u.split('?')[0].endsWith(x)); return k ? { ok: true, json: async () => docs[k] } : { ok: false, status: 404 }; } }; sb.window = sb; vm.createContext(sb); vm.runInContext(src(f), sb); return sb; };
+  const txt = () => sec.innerHTML.replace(/<title>[^<]*<\/title>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  await page('earnings.js', 'ern-ticker-section').EarningsTab.renderTicker('BB');
+  let t = txt();
+  assert.ok(!/506|669/.test(t) && /Jun 24 — \$0\.02 — /.test(t) && /Apr 2 — \$0\.03 — /.test(t) && /Dec 18 \$0\.00 \$0\.05 — BEAT/.test(t) && /\$0\.01 \$0\.04 300\.0% BEAT/.test(t), t);
+  assert.strictEqual((sec.innerHTML.match(/No estimate on file for this report/g) || []).length, 2);
+  await page('headcount.js', 'hc-ticker-section').Headcount.renderTicker('BB');
+  t = txt();
+  assert.ok(/12 months' revenue at the headcount date \(2026-02-28\), \$549\.10M ÷ 1,749 employees/.test(t) && !/trailing/i.test(t), t);
+  delete docs['headcount/BB.json'].metrics.revenuePerEmployee; await page('headcount.js', 'hc-ticker-section').Headcount.renderTicker('BB');
+  assert.ok(/trailing-12-month revenue on the quote page, \$635\.90M ÷ 1,749 employees/.test(txt()), txt());
+});
+
 // ------------------------------------------------------------------------------------------------ z355 ---
 test('Z355 SR-104 one junk spread on the Credit page: the header takes the box\'s newer reading, the box says when the header is ahead', () => {
   const vm = require('vm');
@@ -431,7 +508,7 @@ test('Z247 + Z248 Credit in context - the Credit page reads credit_context.json,
   assert.ok(C._contextHtml(null).includes("arrives with TRAPP2-ANALYTICS' next Today's Trends run"), 'no file yet: says what it waits for');
   const bare = { series: { hy: doc.series.hy }, now: { asOf: '2026-12-18', episodeOn: [] } };
   assert.ok(C._contextHtml(bare).includes('No credit-stress episode on'), 'a partial file still renders');
-  assert.ok(/credit\.js\?v=20260615z(248|3\d\d)"/.test(src('index.html')));   // z309 (Claude Duet): z248 or later
+  assert.ok(/credit\.js\?v=20260615z(248|[34]\d\d)"/.test(src('index.html')));   // z309 (Claude Duet): z248 or later
 });
 
 test('Z245 What comes next - the card reads the pipeline\'s own files (contract fixtures from transitions.py on the real regime read)', () => {
@@ -1193,7 +1270,7 @@ test('Z316 a source is down: the page names it and shows the rest', async () => 
 test('Z316 the page is reachable, and the Earnings pages say whose date it is', () => {
   const h = src('index.html'), n = src('navgroups.js'), e = src('earnings.js');
   assert.ok(h.includes('data-panel="calendar"') && h.includes('id="calendar-mount"') && n.includes("['calendar', 'Calendar']") && n.includes("tab === 'calendar'"));
-  assert.ok(h.indexOf('calendar.js?v=') > h.indexOf('planning.js?v=') && /navgroups\.js\?v=20260615z3(1[6-9]|[2-9]\d)/.test(h) && /earnings\.js\?v=20260615z3(1[6-9]|[2-9]\d)/.test(h))   // z340 / z349: the modules moved on (≥ z316);
+  assert.ok(h.indexOf('calendar.js?v=') > h.indexOf('planning.js?v=') && /navgroups\.js\?v=20260615z3(1[6-9]|[2-9]\d)/.test(h) && /earnings\.js\?v=20260615z(3(1[6-9]|[2-9]\d)|4\d\d)/.test(h))   // z340 / z349: the modules moved on (≥ z316);
   assert.ok(e.includes('setBy(nx.status)') && e.includes("u.st === 'c' ? 'confirmed' : 'estimated'"));
 });
 
@@ -4559,7 +4636,7 @@ test('Z332 the calendar: a phone grid, the Fed decision\'s result, report number
   const c = src('calendar.js');
   assert.ok(c.includes("['ALL', 'Every company']") && c.includes('function fedResult(o)') && c.includes('function numbers(r)'));
   assert.ok(c.includes('.cal-mini{display:block') && c.includes('.cal-full{display:none}') && c.includes('.cal-rep{display:none}'));
-  assert.ok(/calendar\.js\?v=20260615z3[3-9]\d/.test(src('index.html')) && /quantdesk\.js\?v=20260615z3[3-9]\d/.test(src('index.html')) && /headcount\.js\?v=20260615z3[3-9]\d/.test(src('index.html')));
+  assert.ok(/calendar\.js\?v=20260615z3[3-9]\d/.test(src('index.html')) && /quantdesk\.js\?v=20260615z3[3-9]\d/.test(src('index.html')) && /headcount\.js\?v=20260615z(3[3-9]|4\d)\d/.test(src('index.html')));
   assert.ok(/const VALUATIO_BUILD = '20260615z3[3-9]\d'/.test(src('app.js')));
 });
 
@@ -4881,7 +4958,7 @@ test('Z340 earnings: every company with earnings on file - the season reports wi
   assert.strictEqual(JSON.stringify(A.up.map(u => [u.ticker, u.date])), '[["AAA","2027-01-20"],["BBB","2027-02-05"]]');
   const e = src('earnings.js');
   assert.ok(e.includes('data-ern-ix="ALL"') && e.includes("moreBtn('res', res.length, resAll.length)") && e.includes("moreBtn('up', up.length, upAll.length)") && e.includes('Rev. surprise'));
-  assert.ok(/earnings\.js\?v=20260615z3[4-9]\d/.test(src('index.html')));
+  assert.ok(/earnings\.js\?v=20260615z(3[4-9]|4\d)\d/.test(src('index.html')));
 });
 
 // ------------------------------------------------------------------------------------------------ z341 ---
@@ -5531,7 +5608,7 @@ test('Z363 earnings: the surprise is measured on the estimate the row shows - WF
   await E.renderTicker('WFC'); t = txt(sec.innerHTML);
   assert.ok(/\$1\.8724 \$1\.87 -0\.1% MISS/.test(t) && !/0\.8%/.test(t) && /16\.3% BEAT/.test(t), t);
   assert.ok(/2026-10-13: -0\.1%/.test(sec.innerHTML), 'the bar too');
-  assert.ok(/earnings\.js\?v=20260615z36[3-9]/.test(src('index.html')));
+  assert.ok(/earnings\.js\?v=20260615z(36[3-9]|4\d\d)/.test(src('index.html')));
 });
 
 test('Z359 the as-filed tooltips name a sum\'s method only when its two lines share one (\'Sep 26, 2026: .\')', () => {
