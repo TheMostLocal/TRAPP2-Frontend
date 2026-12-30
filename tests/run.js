@@ -5918,6 +5918,9 @@ test('Z376 a new ticker\'s card: the company, its size, how many stories, their 
   assert.ok(!h.includes('javascript:') && h.includes('Named in 1 story.') && h.includes('check that it means this one'));
   assert.ok(N.card(Z.ivvx).includes('NYSE Arca · ETF · $5.0B') && N.card(Z.ivvx).includes('Yahoo links it to 3 separate stories, not named in the text'));
   assert.strictEqual(N.card(Object.assign({}, Z.adsk, { ticker: "A');alert(1)//" })), '');
+  const v = reviewDevice({ queue: [Z.adsk, Z.ctas], owner: false }); v.DataReview.filter('news'); v.NewTickers.answer(Z.adsk.id, 'yes');
+  h = v.DataReview.section([Z.adsk, Z.ctas]);
+  assert.ok(h.includes('<b>ADSK</b>') && !h.includes('Accept') && !h.includes('Decline') && v.loadReviewQueue().length === 2, 'a visitor reads the cards and decides nothing');
   // the hub: its own chip, beside the other questions, never a bare 'reviewed'
   const D = d.DataReview, all = [Z.adsk, Z.ctas, Z.ivvx, Z369.person];
   h = D.section(all);

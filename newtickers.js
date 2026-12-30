@@ -11,6 +11,7 @@
 //    answerAll()  the same for every card the News filter shows, after a confirm
 //    toAdd()    what you accepted that no book has yet: the lines to paste and the file they go in. A ticker leaves the list
 //               when it is a line in that file. No job edits a tickers.txt, and neither does this page.
+//  Only the owner's device gets the buttons and the list (isOwnerDevice, app.js); a visitor sees the cards.
 // ============================================================
 (function () {
   'use strict';
@@ -56,7 +57,7 @@
       <div style="${mono};font-size:12px;color:var(--ink);margin-bottom:3px;overflow-wrap:anywhere"><b>${esc(t)}</b> ${esc(q.name && q.name !== t ? q.name : '')}</div>
       <div style="${mono};font-size:10px;line-height:1.55;color:var(--ink-faint);margin-bottom:5px">${why}. No book has it.${/check that it means this one/.test(q.detail || '') ? ' The story doesn\'t write the company\'s name, so check that it means this one.' : ''}</div>
       ${stories.map(storyLine).join('')}
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${btn('✓ Accept', `NewTickers.answer('${id}','yes')`, 'pos')}${btn('✕ Decline', `NewTickers.answer('${id}','no')`, 'ghost')}</div>
+      ${owner() ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${btn('✓ Accept', `NewTickers.answer('${id}','yes')`, 'pos')}${btn('✕ Decline', `NewTickers.answer('${id}','no')`, 'ghost')}</div>` : ''}
     </div>`;
   }
 
@@ -73,13 +74,13 @@
   }
   function answer(id, ans) {
     const q = queue().find(x => x.id === id);
-    if (!q || (ans !== 'yes' && ans !== 'no')) return;
+    if (!q || !owner() || (ans !== 'yes' && ans !== 'no')) return;
     write([q], ans);
     flash(ans === 'yes' ? `${symOf(q)} accepted. Its line for ${q.book || st.book} is on top of the data checks` : `${symOf(q)} declined. You won't be asked about it again`);
   }
   async function answerAll(ans) {
     const list = queue();
-    if (!list.length || (ans !== 'yes' && ans !== 'no')) return;
+    if (!list.length || !owner() || (ans !== 'yes' && ans !== 'no')) return;
     const what = n(list.length, 'new ticker', 'new tickers');
     const ok = typeof appConfirm === 'function' ? await appConfirm(ans === 'yes'
       ? `Accept all ${what}? You get one list of lines to paste into ${st.book}'s tickers.txt; nothing is added until you do.`
@@ -88,7 +89,7 @@
     write(list, ans);
     flash(`${what} ${ans === 'yes' ? 'accepted' : 'declined'}`);
   }
-  const bulkButtons = () => { const k = queue().length; return k > 1 ? btn(`✓ Accept all ${k}`, "NewTickers.answerAll('yes')", 'ghost') + btn(`✕ Decline all ${k}`, "NewTickers.answerAll('no')", 'ghost') : ''; };
+  const bulkButtons = () => { const k = queue().length; return k > 1 && owner() ? btn(`✓ Accept all ${k}`, "NewTickers.answerAll('yes')", 'ghost') + btn(`✕ Decline all ${k}`, "NewTickers.answerAll('no')", 'ghost') : ''; };
 
   // ---------------------------------------------------------------- accepted, still to add ----
   const listOf = txt => new Set(String(txt || '').split(/\r?\n/).map(l => l.split('#')[0].trim().toUpperCase()).filter(Boolean));
