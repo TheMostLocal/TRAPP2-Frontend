@@ -41,12 +41,17 @@
 //  reviewfind.js brings back what was saved without its question. lacks() says what an answered item is short of (the question,
 //  your answer, a way back); one that is short of anything is a fault: it has its own chip here, a line on top of Review, and
 //  faults() lists it for any admin page: [{ id, at, k, kind, t, q, lacks: [...], why }]; showFaults() opens them here.
+//
+//  z403 - A SKIPPED ARTICLE STAYS AWAY. A news card's id is the moment it was queued, so 'decided' said nothing about the article: each
+//  news load made a new card for one you had skipped. skipped(article's key) reads the history: true while the newest word on that
+//  article's skip is the skip, false once it was put back. Another article about the same company has its own key and comes in.
+//  sk: the article's key as a short code, on a record that was shortened (the link itself is long; XTRAPP keeps it).
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.ReviewLog) return;
 
-  const VER = 'z402', KEY = 'valuatio.reviewHistory.v1';
+  const VER = 'z403', KEY = 'valuatio.reviewHistory.v1';
   const ROOM = 300000;                          // characters on a device before the oldest records are shortened (to about 200 each; localStorage is shared with the whole app)
   const WHOLE = 100;                            // the newest records are never shortened
   const PAGE = 30;
@@ -61,7 +66,8 @@
     chg: { label: 'Changed', mark: '✎', color: 'var(--amber)' },
     vague: { label: 'Not specific enough', mark: '≈', color: 'var(--amber)' },            // z402: a last name alone
     back: { label: 'Put back', mark: '↩', color: 'var(--ink-dim)' },                      // z384
-    seen: { label: 'Reviewed or skipped', mark: '•', color: 'var(--ink-dim)' },
+    seen: { label: 'Reviewed', mark: '•', color: 'var(--ink-dim)' },
+    skip: { label: 'Skipped', mark: '»', color: 'var(--ink-dim)' },                       // z403: a = 'skip', apart from what you marked reviewed
     lost: { label: 'Answer not saved', mark: '?', color: 'var(--ink-faint)' },
     none: { label: 'Left without an answer', mark: '–', color: 'var(--ink-faint)' },
   };
@@ -85,6 +91,13 @@
   };
   const ok = r => !!(r && typeof r === 'object' && typeof r.id === 'string' && r.id && isFinite(Date.parse(r.at)));
   const keyOf = r => r.id + '@' + r.at;
+  const mark = s => {                           // z403: a text as 11 letters or so (53 bits), the same on every device
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+  };
+  const isSkip = r => r.a === 'skip' && r.v === 'seen';
   const nowKey = r => keyOf(r) + (r.g === 'back' ? '#back' : '');
   const many = r => (Array.isArray(r.items) ? r.items.length : r.n || 1);   // a press over 400 cards is 400 answers
   const byTime = (a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -116,6 +129,7 @@
       if (r.s || r.old || r.a === 'undo') continue;
       const n = Object.assign({}, r, { s: 1 }, r.q ? { q: clip(r.q, 90) } : {});
       delete n.x;
+      if (isSkip(r) && r.ref && r.ref.article) n.sk = mark(String(r.ref.article));      // z403: it still keeps its article away
       if (n.ref && !n.ref.fix && !n.ref.fields && !n.ref.thesis) delete n.ref;   // names are in the id; a link is long
       if (n.items) n.items = n.items.map(x => { const y = { id: x.id }; if (x.t) y.t = x.t; if (x.q) y.q = clip(x.q, 40); return y; });
       size += JSON.stringify(n).length - JSON.stringify(r).length;
@@ -212,7 +226,7 @@
   function index() {                            // open: the newest undo of an item · undone: the same, of a whole card · part: of some of its fields, by answer
     const l = held || (load(), seen.list);
     if (ix.of === l) return ix;
-    const x = { of: l, last: new Map(), open: new Map(), undone: new Map(), part: new Map(), past: new Map(), rows: null };
+    const x = { of: l, last: new Map(), open: new Map(), undone: new Map(), part: new Map(), past: new Map(), rows: null, skip: new Set(), sk: new Set() };
     const up = (m, k, v) => { if (!(m.get(k) >= v)) m.set(k, v); };
     for (const r of l) for (const i of each(r)) {
       if (r.a !== 'undo') { if (!r.left && r.v !== 'none') up(x.last, i.id, r.at); continue; }
@@ -221,9 +235,15 @@
     }
     ix = x;
     for (const r of l) if (r.a !== 'undo' && !r.left && r.v !== 'none') for (const i of each(r)) if (x.last.get(i.id) > r.at) x.past.set(i.id, (x.past.get(i.id) || []).concat({ at: r.at, w: answered(i.id, i.w || r.w), back: putBack(i.id, r) }));
+    for (const r of l) if (isSkip(r) && !r.items && !putBack(r.id, r)) { if (r.ref && r.ref.article) x.skip.add(String(r.ref.article)); else if (r.sk) x.sk.add(r.sk); }   // z403
     return ix;
   }
   const putBack = (id, r) => { const t = r.left ? index().part.get(id + '@' + r.at) : index().undone.get(id); return t > r.at ? t : ''; };   // when this answer was taken back, or ''
+  function skipped(key) {                       // z403: did you skip this article, and is that still your word on it?
+    if (!key || !owner()) return false;
+    const x = index();
+    return x.skip.has(String(key)) || (x.sk.size > 0 && x.sk.has(mark(String(key))));
+  }
   function rows() {                             // the list as it is shown, newest first: an item once, a bulk press without what has moved on
     const x = index();
     if (x.rows) return x.rows;
@@ -425,7 +445,7 @@
 
   // ---------------------------------------------------------------- the view (the owner's device only) ----
   const owner = () => { try { return typeof isOwnerDevice === 'function' && isOwnerDevice() === true; } catch (e) { return false; } };
-  const groupOf = r => r.g || (ANS[r.v] ? r.v : 'lost');
+  const groupOf = r => r.g || (isSkip(r) ? 'skip' : ANS[r.v] ? r.v : 'lost');
   const when = iso => new Date(iso).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
   const counts = r => !['none', 'back'].includes(groupOf(r));          // z384: what was put back is not answered
   const count = () => rows().reduce((c, r) => c + (counts(r) ? many(r) : 0), 0);
@@ -577,7 +597,7 @@
   }
 
   const api = window.ReviewLog = { VER, KEY, load, save, merge, mergeIn, add, say, bulk, took, part, absorb, describe, fromId, tabs, show, go, state: st, rowAction: null, itemAction: null,
-    live, settle, undo, was, card, rows, index, FEED, owner, refresh, askRole, asked,                             // z384: for reviewundo.js
+    live, settle, undo, was, card, rows, index, skipped, FEED, owner, refresh, askRole, asked,                             // z384: for reviewundo.js
     replace, record, fieldName, figure, lacks, faults, showFaults, top, found: null, wayBack: null,                                // z388: found = reviewfind.js, wayBack = reviewundo.js
     answer: k => { st.ans = k; st.now = {}; st.limit = PAGE; refresh(); },
     kind: k => { st.kind = k; st.now = {}; st.limit = PAGE; refresh(); },
