@@ -250,9 +250,9 @@
     const lab = (t, inner, basis) => `<label style="display:block;flex:1 1 ${basis}px;min-width:0;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)">${t}<span style="display:block;margin-top:3px">${inner}</span></label>`;
     const inp = (k, ph, extra) => `<input id="${dom}-${k}" value="${esc(d[k])}" placeholder="${esc(ph)}" autocomplete="off" ${extra || ''} style="${FIELD}" oninput="DataReview.role('${id}','${k}',this.value)">`;
     const seg = (k, v, t) => `<button type="button" class="seg-btn ${d[k] === v ? 'active' : ''}" aria-pressed="${d[k] === v}" style="font-size:10.5px;padding:7px 11px" onclick="DataReview.role('${id}','${k}','${d[k] === v ? '' : v}')">${t}</button>`;
-    const group = (t, inner) => `<div style="flex:0 1 auto;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)" role="group" aria-label="${esc(t)}">${t}<div class="seg-control" style="margin-top:3px">${inner}</div></div>`;
+    const group = (t, inner) => `<div style="flex:0 1 auto;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)" role="group" aria-label="${esc(t)}"><div>${t}</div><div class="seg-control" style="margin-top:3px">${inner}</div></div>`;
     const ask = !!roleOf(d) && ROLES[roleOf(d)] == null && d.status !== 'former' && !ended(publicDay(d.to));
-    return `<div class="drv-role" style="border-top:1px dashed var(--rule);margin-top:10px;padding-top:10px">
+    return `<div class="drv-role" style="border-top:1px dashed var(--rule);margin-top:10px;padding-top:10px;max-width:760px">
       <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start">
         ${lab('Role', `<select id="${dom}-role" style="${FIELD}" onchange="DataReview.role('${id}','role',this.value)"><option value="">Pick a role</option>${Object.keys(ROLES).map(r => `<option${d.role === r ? ' selected' : ''}>${r}</option>`).join('')}<option value="own"${d.role === 'own' ? ' selected' : ''}>In your own words</option></select>`, 190)}
         ${d.role === 'own' ? lab('Your words', inp('own', 'e.g. Vice chairman', 'maxlength="60"'), 190) : ''}
@@ -272,12 +272,13 @@
   function roleSays(q) {                        // under the fields: what is missing or wrong, else what saving does and what becomes public
     const d = draft(q.id), c = counted(d);
     if (d.err) return `<span style="color:var(--red, var(--neg))">${esc(d.err)}</span>`;
-    if (!roleOf(d)) return 'Pick a role, or answer with Yes or No above.';
+    if (!roleOf(d)) return d.role === 'own' ? 'Write the role. Cancel brings back Yes and No.' : 'Pick a role, or answer with Yes or No above.';
     const why = c === false && (d.status === 'former' || ended(publicDay(d.to))) ? 'A former role is not counted as management. ' : c === false && ROLES[roleOf(d)] === false ? `${esc(roleOf(d))} is not an office, so it is not counted as management. ` : '';
     return `<b style="color:var(--ink)">${c == null ? 'Say whether it counts as management.' : why ? esc(why) + `${esc(q.ticker || 'The company')}'s management score stays as it is.` : esc(effect(q, c))}</b><br>${esc(publicLine(d))}`;
   }
   function holderCard(q, s) {
-    // z276: an individual's 13D / 13G stake no officer / director on file matches - asked, not guessed (Yes counts it as ownership held)
+    // z276: an individual's 13D / 13G stake no officer / director on file matches - asked, not guessed (Yes counts it as ownership held).
+    // Once a role is picked, its own Save is the one answer on the card: a plain Yes beside it would drop what was typed.
     const id = idq(q.id), T = q.ticker || 'the company', p = num(q.pct) != null && q.pct <= 100 ? q.pct : null, mine = owner(), open = mine && st.roles[q.id] && st.roles[q.id].open;
     const stake = p == null ? 'stake not known' : q.basis === 'filing' ? `${p.toFixed(1)}% of ${T}, as the filing states it` : `${p.toFixed(1)}% of ${T}${num(q.filed) != null && q.filed > p * 1.25 ? ` (the filing says ${q.filed.toFixed(1)}%, of one class of shares)` : ''}`;
     const link = q.cik && q.acc ? `https://www.sec.gov/Archives/edgar/data/${encodeURIComponent(q.cik)}/${encodeURIComponent(String(q.acc).replace(/-/g, ''))}/${encodeURIComponent(q.acc)}-index.htm` : '';
@@ -290,7 +291,7 @@
         ${line('Same surname on file', who(q.same))}
         ${line('Other people with a stake', (q.others || []).map(o => `${esc(o[0])}${num(o[1]) ? ` ${esc(o[1].toFixed(1))}%` : ''}`).join(' · '))}</div>` : '';
     const say = `<div style="font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-faint);margin-bottom:6px;overflow-wrap:anywhere">No officer or director on file has this name. Yes: ${esc(effect(q, true).replace(/^./, c => c.toLowerCase()))} No: never counted. You're asked once.</div>`;
-    const actions = !mine ? '' : `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${btn('Yes - management', `DataReview.holder('${id}','yes')`, 'pos')}${btn('No - outside holder', `DataReview.holder('${id}','no')`, 'ghost')}${open ? '' : btn('+ Add a role', `DataReview.openRole('${id}',true)`, 'ghost')}</div>`;
+    const actions = !mine || (open && draft(q.id).role) ? '' : `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${btn('Yes - management', `DataReview.holder('${id}','yes')`, 'pos')}${btn('No - outside holder', `DataReview.holder('${id}','no')`, 'ghost')}${open ? '' : btn('+ Add a role', `DataReview.openRole('${id}',true)`, 'ghost')}</div>`;
     return `<div class="company-card drv-card" style="border-left:3px solid ${s.color};margin:0 0 10px" data-rev="${esc(q.id)}">
       ${header(q)}
       <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(T)}: is ${esc(q.name)} management?</div>

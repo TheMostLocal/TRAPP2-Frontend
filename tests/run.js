@@ -5810,6 +5810,7 @@ test('Z370 a role goes with the answer: saved with its dates, source and note; p
   set(h, { role: 'Chairman', from: '1997', source: 'https://www.forbes.com/profile/x/?sh=1', note: 'on leave since 2024' });
   const c = h.D.card(TV_CARD);
   assert.ok(c.includes('value="1997"') && c.includes('Save as management') && c.includes('That adds 6 points'), 'what was typed stays when the hub redraws');
+  assert.ok(!c.includes('Yes - management') && c.includes('Cancel'), 'a plain Yes beside a picked role would drop what was typed');
   assert.ok(c.includes('Public in the leadership list, as entered by Collin: Chairman, from 1997, the link to forbes.com. Only you see your note.'), c);
   h.D.saveRole(id);
   assert.ok(h.resolved()[id + '#yes'] && h.resolved()[id] && !h.queue().length, 'answered');
