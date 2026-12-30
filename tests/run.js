@@ -5115,6 +5115,7 @@ test('Z358 a switch of ticker takes the last one\'s chart and market-cap note aw
   let open; gate['2222.SR'] = new Promise(r => { open = r; }); hist.AAPL = hist['2222.SR'];
   const slow = F.loadPriceChart('2222.SR'); await F.loadPriceChart('AAPL'); open(); await slow;
   assert.deepStrictEqual(drawn, ['2222.SR', 'AAPL']); assert.strictEqual(state.priceChart.ticker, 'AAPL');
+  const om = src('app.js'); assert.ok(om.slice(om.indexOf('function openManualMode('), om.indexOf('function suggestTicker(')).includes('loadPriceChart(ticker)'), 'a ticker with no data asks for its own chart too');
   // the market-cap note
   el('s-mcap').parentElement = el('mcap-cell'); el('mcap-cell').notes = [{ old: true }];
   await F.renderMarketCapCheck({ ticker: 'NESN.SW' });

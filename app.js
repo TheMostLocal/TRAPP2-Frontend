@@ -8592,6 +8592,7 @@ function openManualMode(ticker) {
   recalculate();
   document.getElementById('intro').style.display = 'none';
   document.getElementById('workspace').classList.add('visible');
+  loadPriceChart(ticker).catch(() => {});                       // z358: its own history if there is one, else 'none' - not the last ticker's chart
   // z309 (Claude Duet, 12-26 - Collin's pick 'Mistyped ticker check'; SR-101: "APPL", "NVIDA" opened blank valuations
   // with Save on): Save waits for a price typed in, and a ticker the books don't have gets a 'did you mean' line.
   document.getElementById('save-btn').disabled = true;
