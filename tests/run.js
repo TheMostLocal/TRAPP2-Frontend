@@ -7206,6 +7206,18 @@ test('Z403 a skip still holds when its record was shortened to save space; every
   e.isOwnerDevice = () => false; assert.strictEqual(e.ReviewLog.skipped('https://y/5'), false);
 });
 
+test('Z390 the Financials merge - a Yahoo sheet whose liabilities are its assets fills nothing (POSCO), a real one still does', () => {
+  const fm = require(path.join(ROOT, 'finmerge.js'));
+  const row = (tl, eq) => ({ balanceQuarterly: [{ date: '2026-09-30', totalAssets: 106093, totalLiabilities: tl, totalStockholdersEquity: eq }], currency: 'KRW', financialCurrency: 'KRW' });
+  const bad = fm.merge(row(106093, 56158), null, {}).balanceQuarterly[0];
+  assert.ok(bad.totalLiabilities == null && bad.totalAssets === 106093 && bad.totalStockholdersEquity === 56158 && !('totalLiabilities' in bad._src), JSON.stringify(bad));
+  assert.strictEqual(fm.merge(row(45549, 57465), null, {}).balanceQuarterly[0].totalLiabilities, 45549);
+  assert.strictEqual(fm.merge(row(106093, 0), null, {}).balanceQuarterly[0].totalLiabilities, 106093);   // all debt, no equity: possible
+  const sec = { currency: 'USD', balanceQuarterly: [{ date: '2026-09-30', totalAssets: 17983, totalLiabilities: 12575 }] };
+  const usd = Object.assign(row(17983, 5387), { currency: 'USD', financialCurrency: 'USD' }); usd.balanceQuarterly[0].totalAssets = 17983;
+  assert.ok(!(fm.merge(usd, sec, {}).balanceQuarterly[0]._chk || {}).totalLiabilities, 'nor is the filing compared with it (First American)');
+});
+
 test('Z390 a history TRAPP2-1 does not list is not asked for there; no list yet, asked as before', async () => {
   const pre = "const GH_RAW = 'R'; const FX_OFFICIAL_HIST = 'R/TRAPP2-ANALYTICS/main/data/fx/history/'; const _histBookGet = () => null; const window = {};";
   const t21 = 'R/TRAPP2-1/main/data/history/', many = Array.from({ length: 60 }, (_, i) => 'T' + i);
