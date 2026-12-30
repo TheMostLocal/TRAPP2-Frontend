@@ -10,6 +10,8 @@
 //    the question   XTRAPP's own history in Git: every push carried the open cards (reviewQueue). The newest push from before the
 //                   answer has the card. The data checks' cards don't ride there: TRAPP2-ANALYTICS data/review/open.json has a
 //                   history of its own (rest.json beside it), and the newest feed from before the answer has them.
+//                   'One person or two' and the holders also stand in the SEC data's own lists (data/sec/same_person, data/sec/holders), whose
+//                   history is read when the feed's doesn't have a card, and at last the list of the answers there (decisions.json): the names.
 //    the answer     what the same press wrote: an article's ticker fix (its time is within milliseconds of the answer's), a value
 //                   (finFixes setAt), a thesis' 'reviewed' or deletion, an override, a tracked post, a deletion's tombstone.
 //  Each row found becomes a whole record (reviewlog.js record()), so it can be put back or changed like any other; `got` says where
@@ -25,8 +27,9 @@
   if (typeof window === 'undefined' || window.ReviewFind || !window.ReviewLog) return;
   const L = window.ReviewLog, VER = 'z388';
   const PRESS = 1000;                           // ms: what one press writes, it writes within milliseconds; two presses are further apart
+  const PAGE = 30, SITTING = 2 * 36e5;          // commits per question; answers this close together share one
   const FILES = 14, ASKS = 40;                  // files read and commits asked for in one go; the rest goes on the next time
-  const st = { busy: false, err: '', at: 0, done: null, cards: new Map(), nope: new Set(), stale: false, checked: 0 };
+  const st = { busy: false, err: '', at: 0, done: null, cards: new Map(), nope: new Set(), no: {}, stale: false, checked: 0 };
 
   const J = (f, d) => { try { return (typeof f === 'function' ? f() : null) || d; } catch (e) { return d; } };
   const fixes = () => J(typeof loadArticleFixes === 'function' && loadArticleFixes, {});
@@ -42,6 +45,17 @@
   const repos = () => (typeof GH_API_REPOS !== 'undefined' ? GH_API_REPOS : 'https://api.github.com/repos/TheMostLocal');
   const SRC = { xtrapp: { repo: 'XTRAPP', path: 'data/xtrapp_data.json', cards: j => j.reviewQueue }, feed: { repo: 'TRAPP2-ANALYTICS', path: 'data/review/open.json', cards: j => j.items },
     rest: { repo: 'TRAPP2-ANALYTICS', path: 'data/review/rest.json', cards: j => j.items } };        // the feed's second file, since TRAPP2-ANALYTICS z392
+  // the SEC data's own questions, made into cards the way the Market Wrap makes them (pipeline/market_wrap.py people_cards(), holder_cards())
+  const base = q => ({ id: q.id, type: 'dataCheck', source: 'SEC filings', area: 'Leadership', sev: 'watch', ticker: q.ticker });
+  const who = x => { const all = x.roles || [], now = all.filter(r => r.status !== 'former'); return `'${x.name}' - ${(now.length ? now : all).slice(0, 4).map(r => `${r.title} (${r.source || '?'}${r.start ? `, ${r.start} on` : ''}${r.asOf ? `, as of ${r.asOf}` : ''})`).join(', ') || 'no role on file'}`; };
+  SRC.same = { repo: 'TRAPP2-ANALYTICS', path: 'data/sec/same_person/open.json', cards: j => (j.items || []).filter(q => q && q.a && q.b && q.a.name && q.b.name).map(q => Object.assign(base(q), { kind: 'person', sev: (q.both || []).length ? 'divergence' : 'watch',
+    label: `${q.ticker}: one person or two? '${q.a.name}' and '${q.b.name}'`, detail: `${who(q.a)} · ${who(q.b)}. The SEC leadership lists them as two people (${q.why}).`, names: [q.a.name, q.b.name], why: q.why, both: q.both || [] })) };
+  SRC.holders = { repo: 'TRAPP2-ANALYTICS', path: 'data/sec/holders/open.json', cards: j => (j.items || []).filter(q => q && q.name).map(q => {
+    const pct = typeof q.pct === 'number' && q.pct >= 0 && q.pct <= 100 ? q.pct : null;
+    return Object.assign(base(q), { kind: 'holder', name: q.name, form: q.kind, pct, date: q.date, acc: q.acc, label: `${q.ticker}: is ${q.name} management? (${q.kind || '13D / 13G'}${q.date ? ' ' + q.date : ''}, ${pct == null ? 'stake not known' : `${pct.toFixed(1)}%${q.basis === 'filing' ? ', by the filing' : ' of the shares'}`})`, detail: 'No officer or director on file has that name.' });
+  }) };
+  const own = k => (k === 'person' ? 'same' : k === 'holder' ? 'holders' : '');
+  const places = r => (fed(r) ? ['feed', 'rest', own(r.k)].filter(Boolean) : ['xtrapp']);     // where a card of this kind can be, the likeliest first
   async function ask(url, raw) {
     const H = { Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json' }, t = token();
     let r = t ? await fetch(url, { headers: Object.assign({ Authorization: 'Bearer ' + t }, H), cache: 'no-store' }) : null;
@@ -49,28 +63,54 @@
     if (!r || !r.ok) throw new Error(r ? `GitHub answered ${r.status}` : 'no GitHub token on this device');
     return r.json();
   }
-  const before = async (src, at, n) => (await ask(`${repos()}/${SRC[src].repo}/commits?path=${encodeURIComponent(SRC[src].path)}&until=${encodeURIComponent(at)}&per_page=${n}`))
-    .map(c => ({ sha: c.sha, at: c.commit.committer.date }));
+  // the n saved copies from just before `at`. Answers given in one sitting share one question to GitHub: it asks up to the last of them (`upTo`),
+  // and first up to the last of all (a short history is then known whole)
+  async function before(src, at, n, last, upTo, asks, budget) {
+    const T = Date.parse, pick = w => w.list.filter(c => T(c.at) <= T(at)).slice(0, n), good = w => T(at) <= T(w.to) && (pick(w).length === n || w.all);
+    for (const to of [null, asks.length ? null : last, upTo, at]) {
+      if (to) {
+        if (budget.asks-- <= 0) return null;
+        const list = (await ask(`${repos()}/${SRC[src].repo}/commits?path=${encodeURIComponent(SRC[src].path)}&until=${encodeURIComponent(to)}&per_page=${PAGE}`)).map(c => ({ sha: c.sha, at: c.commit.committer.date }));
+        asks.push({ to, list, all: list.length < PAGE });
+      }
+      const w = asks.find(good);
+      if (w) return pick(w);
+    }
+    return pick(asks[asks.length - 1]);
+  }
   async function copy(src, sha) {               // the cards of one saved copy, by id
     const j = await ask(`${repos()}/${SRC[src].repo}/contents/${SRC[src].path}?ref=${encodeURIComponent(sha)}`, true), m = new Map();
     for (const c of SRC[src].cards(j) || []) if (c && c.id) m.set(c.id, c);
     return m;
   }
+  // the last place: the answers people_review.py recorded, with the names as they were asked. The file starts with the first answer it records.
+  async function decided(k, ids) {
+    const out = new Map(), dir = k === 'person' ? 'same_person' : 'holders';
+    let j;
+    try { j = await ask(`${repos()}/TRAPP2-ANALYTICS/contents/data/sec/${dir}/decisions.json?ref=main`, true); } catch (e) { return out; }
+    for (const id of ids) {
+      const m = /^(?:person|holder):([^:]+):(.+)$/.exec(id), all = m ? [((j.decisions || {})[m[1]] || {})[m[2]]].concat((j.earlier || []).filter(x => x && x.ticker === m[1] && x.key === m[2])) : [];
+      const d = all.find(x => x && (k === 'person' ? (x.names || []).length === 2 && x.names.every(Boolean) : x.name));
+      if (d) out.set(id, Object.assign(base({ id, ticker: m[1] }), k === 'person' ? { kind: k, names: d.names, label: `${m[1]}: one person or two? '${d.names[0]}' and '${d.names[1]}'`, detail: '' } : { kind: k, name: d.name, pct: null, label: `${m[1]}: is ${d.name} management?`, detail: '' }));
+    }
+    return out;
+  }
   // rows: [{ id, at, k }], the oldest answer first: the newest copy from before it also has whatever else was open then
   async function look(src, rows, budget, found, none) {
-    const T = x => Date.parse(x.at), left = rows.slice().sort((a, b) => T(a) - T(b));
+    const T = x => Date.parse(x.at), left = rows.slice().sort((a, b) => T(a) - T(b)), asks = [], read = new Map();
     while (left.length && budget.files > 0 && budget.asks > 0) {
       const r = left[0], t0 = asked(r.id);
-      budget.asks--;
-      const list = await before(src, r.at, src === 'xtrapp' ? 1 : 3);
+      const list = await before(src, r.at, src === 'xtrapp' ? 1 : 3, left[left.length - 1].at, left.filter(x => T(x) - T(r) <= SITTING).pop().at, asks, budget);
+      if (!list) return;
       let hit = false;
       for (const c of list) {
         if (hit || T(c) < t0) break;                                  // saved before the question was asked: it can't have it
+        if (read.has(c.sha)) continue;                                // read for an earlier answer, and this one wasn't in it
         if (budget.files-- <= 0) return;
-        const m = await copy(src, c.sha);
+        const m = await copy(src, c.sha); read.set(c.sha, 1);
         for (let i = left.length - 1; i >= 0; i--) {
           const x = left[i];
-          if (T(x) >= T(c) && m.has(x.id)) { found.set(x.id + '@' + x.at, { card: m.get(x.id), src: src === 'rest' ? 'feed' : src, on: c.at }); none.delete(x.id + '@' + x.at); left.splice(i, 1); if (x === r) hit = true; }
+          if (T(x) >= T(c) && m.has(x.id)) { found.set(x.id + '@' + x.at, { card: m.get(x.id), src: src === 'rest' ? 'feed' : ['same', 'holders'].includes(src) ? 'sec' : src, on: c.at }); none.delete(x.id + '@' + x.at); left.splice(i, 1); if (x === r) hit = true; }
         }
       }
       if (!hit) { const k = r.id + '@' + r.at; if (!none.has(k)) none.set(k, !list.length ? 'no copy' : T(list[0]) < t0 ? 'between' : 'not in it'); left.splice(left.indexOf(r), 1); }
@@ -178,12 +218,18 @@
     if (!rows.length) return null;
     st.busy = true; st.err = ''; L.refresh();
     const found = new Map(), none = new Map(), budget = { files: FILES, asks: ASKS }, key = r => r.id + '@' + r.at, out = [];
+    if (force) st.no = {};
     try {
-      for (const src of ['xtrapp', 'feed', 'rest']) {
-        const mine = rows.filter(r => (src === 'xtrapp') !== fed(r) && (src !== 'rest' || none.has(key(r))));
+      for (const src of ['xtrapp', 'feed', 'rest', 'same', 'holders']) {         // each row in each of its places, in this order, until one has it
+        const no = st.no[src] = st.no[src] || new Map(), mine = rows.filter(r => { const p = places(r), i = p.indexOf(src), k = key(r); return i >= 0 && !found.has(k) && !no.has(k) && p.slice(0, i).every(x => st.no[x].has(k)); });
         if (!mine.length) continue;
         if (src === 'xtrapp' && !token()) { st.err = "This device has no GitHub token, so it can't read XTRAPP's saved copies. Add it in Home, Connections."; continue; }
-        try { await look(src, mine, budget, found, none); } catch (e) { st.err = `Some saved copies couldn't be read (${e.message}). It tries again the next time you open this list.`; }
+        try { await look(src, mine, budget, found, no); } catch (e) { st.err = `Some saved copies couldn't be read (${e.message}). It tries again the next time you open this list.`; }
+      }
+      for (const r of rows) { const k = key(r), p = places(r); if (!found.has(k) && p.every(x => st.no[x] && st.no[x].has(k))) none.set(k, st.no[p[0]].get(k)); }   // in none of them. One that wasn't looked in yet leaves the row for the next go
+      for (const k of ['person', 'holder']) {
+        const mine = rows.filter(r => r.k === k && none.has(key(r)));
+        if (mine.length) { const d = await decided(k, mine.map(r => r.id)); for (const r of mine) if (d.has(r.id)) { found.set(key(r), { card: d.get(r.id), src: 'decided' }); none.delete(key(r)); } }
       }
       for (const r of rows) {
         const k = key(r), card = found.get(k) || (r.k === 'news' && (none.has(k) || st.err) && (c => c && { card: c, src: 'fix' })(byTime(r)));
@@ -193,6 +239,7 @@
       if (out.length) L.replace(out);
     } finally { st.busy = false; st.at = Date.now(); }
     L.refresh();
+    if (!st.err && out.length < rows.length && budget.asks < ASKS) soon(1500);                                                       // more than one go can read: on it goes
     if (out.some(r => !r.miss)) { try { if (typeof _xtrappSoon === 'function') _xtrappSoon('review'); } catch (e) {} }
     return { back: out.filter(r => !r.miss).length, not: out.filter(r => r.miss).length };
   }
@@ -207,14 +254,15 @@
   async function fetchCards(r, items) {
     const found = new Map(), none = new Map();
     try {
-      for (const src of fed(r) ? ['feed', 'rest'] : ['xtrapp']) await look(src, items.filter(i => !found.has(i.id + '@' + r.at)).map(i => ({ id: i.id, at: r.at })), { files: 6, asks: 6 }, found, none);
+      for (const src of places(r)) await look(src, items.filter(i => !found.has(i.id + '@' + r.at)).map(i => ({ id: i.id, at: r.at })), { files: 6, asks: 6 }, found, none);
     } catch (e) { return 0; }
     for (const i of items) { const h = found.get(i.id + '@' + r.at); if (h) st.cards.set(i.id, h.card); else if (none.has(i.id + '@' + r.at)) st.nope.add(i.id); }
     return found.size;
   }
 
   // ---------------------------------------------------------------- what the list says ----
-  const FROM = { xtrapp: on => `the question from the copy XTRAPP saved on ${day(on)}`, feed: on => `the question from the data checks saved on ${day(on)}`, fix: () => 'the headline and the link from the ticker fix your answer saved' };
+  const FROM = { xtrapp: on => `the question from the copy XTRAPP saved on ${day(on)}`, feed: on => `the question from the data checks saved on ${day(on)}`, sec: on => `the question from the SEC data's own list saved on ${day(on)}`,
+    decided: () => 'the names from the answers the SEC data keeps', fix: () => 'the headline and the link from the ticker fix your answer saved' };
   const BY = { id: 'your answer was kept', fix: 'your answer from the ticker fix saved in the same press', tomb: 'your answer from the removal saved in the same press', thesis: 'your answer from the thesis itself', value: 'your answer from the value saved in the same press', post: 'your answer from the post you tracked',
     skip: 'your answer worked out: every other button would have saved something, and nothing was saved', stands: 'your answer worked out from what is still in place', gone: 'your answer worked out from the date the thesis was deleted', only: 'the only answer this kind of card takes', '': "your answer isn't in any saved copy, or a later change replaced it" };
   const GUESS = new Set(['skip', 'stands', 'gone', 'only']);

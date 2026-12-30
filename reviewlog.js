@@ -91,7 +91,7 @@
     if (raw !== seen.raw) {
       let l = [];
       try { l = JSON.parse(raw || '[]'); } catch (e) {}
-      seen = { raw, list: (Array.isArray(l) ? l : []).filter(ok) };
+      seen = { raw, list: (Array.isArray(l) ? l : []).filter(ok).map(r => { if (!r.old || !ID_NAMED.test(r.q || '')) return r; const o = Object.assign({}, r); delete o.q; return o; }) };
     }
     return seen.list.slice();
   }
@@ -373,11 +373,14 @@
 
   // ---------------------------------------------------------------- decided before z369 ----
   // reviewResolved kept an id and a time: the kind and the company are in the id, the answer only for 'one person or two' and holders.
-  const words = k => String(k || '').split('-').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+  // A person's or a holder's id holds the words of the name sorted A to Z ('stedke-trevor' is Trevor J. Stedke), so it is never shown as a name
+  // (owner 12-30 16:16: "also his namewould be Trevor Stedke not the opposite way"): idWords() gives the words, for a row whose names aren't back.
+  const ID_NAMED = /\(the names? as the item's id spells (?:them|it)\)$/;      // how z369 to z384 wrote it
+  const idWords = id => { const m = /^(?:person|holder):[^:]+:(.+)$/.exec(id); return m ? m[1].split('+').map(k => k.split('-').filter(Boolean).join(', ')) : null; };
   function fromId(id) {
     let m;
-    if ((m = /^person:([^:]+):([^+]+)\+(.+)$/.exec(id))) return { k: 'person', t: m[1], q: `${m[1]}: one person or two? ${words(m[2])} and ${words(m[3])} (the names as the item's id spells them)` };
-    if ((m = /^holder:([^:]+):(.+)$/.exec(id))) return { k: 'holder', t: m[1], q: `${m[1]}: is ${words(m[2])} management? (the name as the item's id spells it)` };
+    if ((m = /^person:([^:]+):([^+]+)\+(.+)$/.exec(id))) return { k: 'person', t: m[1] };
+    if ((m = /^holder:([^:]+):(.+)$/.exec(id))) return { k: 'holder', t: m[1] };
     if ((m = /^company:([^:]+):/.exec(id))) return { k: 'company', t: m[1] };
     if ((m = /^newticker:(.+)$/.exec(id))) return { k: 'newticker', t: m[1], q: `${m[1]}: add it to the app? The news named it, and no book had it` };
     if ((m = /^fin:([^:]+):([^:]+)/.exec(id))) return { k: KIND[m[2]] ? m[2] : 'fin', t: m[1] };
@@ -422,7 +425,7 @@
   function lacks(r) {
     if (!r || r.ack || r.a === 'undo' || r.v === 'none' || r.g === 'back' || (r.n && !r.items)) return [];
     const its = r.items || [r], out = [];
-    if (its.some(i => !(i.q || r.q))) out.push('the question');
+    if (its.some(i => !(i.q || r.q))) out.push(idWords(r.id) ? 'the names as the filings write them' : 'the question');
     if (groupOf(r) === 'lost') out.push('your answer');
     if (typeof api.wayBack === 'function' && its.some(i => !api.wayBack(r, i))) out.push('a way back');
     return out;
@@ -447,7 +450,7 @@
     for (const r of rows()) {
       if (st.kind !== 'all' && (r.k || 'other') !== st.kind) continue;
       if (!words.length) { out.push(r); continue; }
-      const own = `${r.t || ''} ${kindLabel(r.k)} ${r.q || ''} ${r.x || ''} ${r.w || ''} ${Object.values(r.more || {}).join(' ')} ${ANS[groupOf(r)].label} ${when(r.at)} ${(index().past.get(r.id) || []).map(p => p.w).join(' ')}`.toLowerCase();
+      const own = `${r.t || ''} ${kindLabel(r.k)} ${r.q || (idWords(r.id) || []).join(' ')} ${r.x || ''} ${r.w || ''} ${Object.values(r.more || {}).join(' ')} ${ANS[groupOf(r)].label} ${when(r.at)} ${(index().past.get(r.id) || []).map(p => p.w).join(' ')}`.toLowerCase();
       if (words.every(w => own.includes(w))) out.push(r);
       else if (r.items) {                       // in a bulk press: only the cards that fit
         const hit = r.items.filter(x => { const t = `${own} ${x.t || ''} ${x.q || ''} ${x.w || ''}`.toLowerCase(); return words.every(w => t.includes(w)); });
@@ -476,7 +479,9 @@
         <span style="color:${A.color};font-weight:700">${A.mark} ${A.label}</span><span style="color:var(--ink-dim)">${esc(kindLabel(r.k))}${r.t ? ' · ' + esc(r.t) : ''}</span>
         <span style="color:var(--ink-faint);margin-left:auto;text-transform:none;letter-spacing:0;white-space:nowrap">${esc(when(r.at))}</span></div>
       ${r.how === 'bulk' ? pressed(r) : ''}${r.q ? `<div style="font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(r.q)}</div>` : ''}
+      ${!r.q && idWords(r.id) ? `<div class="rvl-idw" style="${faint};margin-bottom:5px">The item's id only has the words of ${r.k === 'person' ? 'the names' : 'the name'}, sorted A to Z, not in the order they're written: ${idWords(r.id).map(w => esc(w)).join(' · ')}</div>` : ''}
       ${r.x ? `<div style="${faint};margin-bottom:5px">${esc(r.x)}</div>` : ''}
+      ${r.k === 'person' && r.c && r.c.why ? `<div class="rvl-why" style="${faint};margin-bottom:5px">Why it was asked: ${esc(r.c.why)}${(r.c.both || []).length ? `, and both are listed as the current ${esc(r.c.both.join(', '))}` : ''}.</div>` : ''}
       ${r.w ? `<div style="font-family:var(--mono);font-size:11px;line-height:1.5;color:var(--ink-dim);overflow-wrap:anywhere">${g === 'none' ? '' : g === 'back' ? 'Your answer was: ' : api.found && api.found.guess(r) ? 'Your answer, worked out: ' : 'Your answer: '}<b style="color:var(--ink)">${esc(r.w)}</b>${r.how === 'bulk' ? ' <span style="color:var(--ink-faint)">· in bulk</span>' : ''}${r.left ? ` <span style="color:var(--ink-faint)">· ${n(r.left, 'field')} stayed open</span>` : ''}</div>` : ''}
       ${details(r.more) ? `<div class="rvl-more" style="font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--ink-dim);overflow-wrap:anywhere">${details(r.more)}</div>` : ''}
       ${got ? `<div class="rvl-got" style="${faint}">${esc(got)}</div>` : ''}
