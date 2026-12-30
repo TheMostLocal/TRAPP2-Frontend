@@ -475,7 +475,7 @@ function renderStockBookPortfolio(content) {
     // For watching/tracking: show today's % change (no $ value since no qty)
     return `
       <tr data-id="${e.id}" data-tic="${e.ticker}" data-pos="${e.position || ''}">
-        <td class="sb-tic">${e.ticker}</td>
+        <td class="sb-tic">${e.ticker}${window.Symbols && window.Symbols.badge ? window.Symbols.badge(e.ticker) : ''}</td>
         <td>${r?.name || e.ticker}</td>
         <td>
           <select class="portfolio-position" data-id="${e.id}" style="color:${positionColor(e.position)};font-weight:600">

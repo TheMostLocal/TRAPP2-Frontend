@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z369';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z377';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z350';   // pages/*.js: z350 probability.js (odds maths); z330 probability.js (the calls' results by Collin's rules, open calls, close out, the analyst); z325 company.js (no products picked from a fund's description); z324 probability.js (the Fed's own forecast behind the Fed signal); z307 probability.js (range calls in the paste preview and the calls list); z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z374';   // pages/*.js: z374 portfolio.js (EXPIRED next to an old ticker); z350 probability.js (odds maths); z330 probability.js (the calls' results by Collin's rules, open calls, close out, the analyst); z325 company.js (no products picked from a fund's description); z324 probability.js (the Fed's own forecast behind the Fed signal); z307 probability.js (range calls in the paste preview and the calls list); z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -1130,7 +1130,7 @@ let _signalsConsensus = null;
 // book writes its own data/signals.json. When the consensus file is missing, build it here from the books:
 // market-wide signals from the newest book, per-ticker signals merged (each ticker lives in one book).
 async function _consensusFromBooks() {
-  const books = ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'];   // z178: + TRAPP2-4
+  const books = ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'];   // z178: + TRAPP2-4 · z377: + -5, -6
   const docs = (await Promise.all(books.map(async b => {
     try { const r = await fetch(`${GH_RAW}/${b}/main/data/signals.json`, { cache: 'no-cache' }); return r.ok ? [b, await r.json()] : null; } catch { return null; }
   }))).filter(Boolean);
@@ -8638,7 +8638,8 @@ function openManualMode(ticker) {
   try {
     const guess = suggestTicker(ticker, (state.stockbook && state.stockbook.rows) || []);
     const meta = document.getElementById('s-meta');
-    if (guess && meta) {
+    const old = window.Symbols && window.Symbols.expired && window.Symbols.expired(ticker);   // z374: an old ticker is not a typo (symbols.js says what it was)
+    if (guess && meta && !old) {
       meta.innerHTML = `<span style="color:var(--data-amber)">${escapeHtml(ticker)} isn't in the books. Did you mean `
         + `<a href="#" data-suggest-ticker="${escapeHtml(guess.ticker)}" style="color:var(--amber)">${escapeHtml(guess.ticker)}</a>`
         + `${guess.name && guess.name !== guess.ticker ? ' (' + escapeHtml(guess.name) + ')' : ''}?</span>`;
@@ -13428,7 +13429,9 @@ function invalidateStockbookIndex() {
 // The four data repos that make up the universe. TRAPP2/-2 = US equities,
 // TRAPP2-1 = international/FX/ETF + the FX rates + 13F, TRAPP2-3 = supply-chain
 // tickers that were missing data. Seeded into the source list on first run.
-const DEFAULT_DATA_REPOS = ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'];   // z178: TRAPP2-4 = the NYSE equities that weren't in the app
+// z377: TRAPP2-4 (the NYSE equities that weren't in the app, z178) is split over TRAPP2-4 (finance, real estate), TRAPP2-5
+// (industry, energy, materials, utilities) and TRAPP2-6 (technology, health care, consumer, media).
+const DEFAULT_DATA_REPOS = ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'];
 function ensureDefaultDataSources() {
   try {
     const existing = (typeof getSheetUrls === 'function') ? getSheetUrls() : [];
@@ -14139,7 +14142,7 @@ function renderStockBook() {
               : `<td>${r.marketCap != null ? fmt$H(r.marketCap) : '—'}</td>`;
             return `
             <tr data-tic="${r.ticker}" ${r.isDerivative ? 'data-derivative="1"' : ''}>
-              ${tdIf('ticker', `<td class="sb-tic">${r.ticker}${r.isDerivative ? ' <span class="sb-deriv-marker">⚡</span>' : ''}</td>`)}
+              ${tdIf('ticker', `<td class="sb-tic">${r.ticker}${r.isDerivative ? ' <span class="sb-deriv-marker">⚡</span>' : ''}${window.Symbols && window.Symbols.badge ? window.Symbols.badge(r.ticker) : ''}</td>`)}
               ${tdIf('name', `<td class="sb-name">${r.name || '—'}</td>`)}
               ${taxonomyCells}
               ${countryCell}
@@ -14402,7 +14405,7 @@ async function renderStockBookValuations(content) {
             const mosColor = mos == null ? 'var(--ink-dim)' : (mos > 10 ? '#8aa890' : mos < -10 ? '#b88578' : 'var(--amber)');
             return `
               <tr data-tic="${v.ticker}">
-                <td class="sb-tic">${v.ticker}</td>
+                <td class="sb-tic">${v.ticker}${window.Symbols && window.Symbols.badge ? window.Symbols.badge(v.ticker) : ''}</td>
                 <td class="sb-name">${v.name || '—'}</td>
                 <td class="sb-sector">${v.sector || '—'}</td>
                 <td>${new Date(v.savedAt).toLocaleDateString()}</td>
@@ -15083,6 +15086,8 @@ function _renderPriceChartShared() {
   // z365 (SR-240): a cents future's closes, today's price and its 1D bars in dollars (UNITS reads the cents itself)
   const subTx = v => v * sub;
   if (!inUnits && sub !== 1) { series = daily.map(p => ({ d: p.d, c: p.c * sub })); live = _priceChartLive(tk, subTx, daily[daily.length - 1].d); }
+  // z374: an old ticker's chart says it ended and why; one that changed hands says from which day it is today's company
+  try { const sn = window.Symbols && window.Symbols.chartNote ? window.Symbols.chartNote(tk, daily[0].d) : ''; if (sn) note = [sn, note].filter(Boolean).join('<br>'); } catch (e) {}
   window.VChart.mountSeriesChart(mount, {
     key, ticker: tk, title, note,
     daily: series, range: '1Y', ranges, bars: inUnits ? false : undefined,
@@ -16078,6 +16083,8 @@ async function _fetchBooksFinancials(tk) {
   bases.push(GH_RAW + '/TRAPP2-2/main/data/');
   bases.push(GH_RAW + '/TRAPP2-3/main/data/');
   bases.push(GH_RAW + '/TRAPP2-4/main/data/');   // z178
+  bases.push(GH_RAW + '/TRAPP2-5/main/data/');   // z377
+  bases.push(GH_RAW + '/TRAPP2-6/main/data/');   // z377
   bases.push(GH_RAW + '/TRAPP2-1/main/data/');
   let sawDefinite404 = false;  // a real "not found" (vs a transient network error)
   let networkError = false;
@@ -16087,6 +16094,13 @@ async function _fetchBooksFinancials(tk) {
       if (r.ok) return { doc: await r.json(), absent: false };
       if (r.status === 404) sawDefinite404 = true;  // file genuinely absent in this repo
     } catch { networkError = true; }  // fetch threw — transient, don't cache as "absent"
+  }
+  // z374: a ticker whose line has left the books keeps its statements in the book's archive (z373)
+  for (const b of ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6']) {
+    try {
+      const r = await fetch(`${GH_RAW}/${b}/main/data/archive/financials/${encodeURIComponent(tk)}.json`, { cache: 'no-cache' });
+      if (r.ok) return { doc: await r.json(), absent: false, archived: true };
+    } catch { networkError = true; }
   }
   return { doc: null, absent: sawDefinite404 && !networkError };
 }
@@ -19086,6 +19100,7 @@ function updateSuggestions(q) {
       desc: TERMINAL_FUNCTIONS[m].desc,
     }));
 
+  const _sy = (typeof window !== 'undefined' && window.Symbols) || null;   // z374: an old ticker is found too, tagged EXPIRED (symbols.js)
   const tickerMatches = state.stockbook.rows
     .filter(r => r.ticker.startsWith(lastToken))
     .slice(0, 6)
@@ -19093,10 +19108,10 @@ function updateSuggestions(q) {
       type: 'ticker',
       key: r.ticker,
       name: r.name || r.ticker,
-      desc: r.sector || '',
+      desc: (_sy && _sy.tag && escapeHtml(_sy.tag(r.ticker))) || r.sector || '',
     }));
 
-  const all = [...mnemMatches, ...tickerMatches];
+  const all = [...mnemMatches, ...tickerMatches, ...(_sy && _sy.search ? _sy.search(lastToken) : [])];
   if (all.length === 0) { cmdSuggest.style.display = 'none'; return; }
 
   state.terminal.selectedSuggest = 0;
@@ -21633,7 +21648,7 @@ async function _refreshExtMovers() {
   try {
     const rawBase = (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
     const all = {}, v = Math.floor(Date.now() / 60000);
-    await Promise.all(['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'].map(async b => {   // z178: + TRAPP2-4
+    await Promise.all(['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'].map(async b => {   // z178: + TRAPP2-4 · z377: + -5, -6
       try {
         const r = await fetch(`${rawBase}/${b}/main/data/bars/latest.json?_=${v}`, { cache: 'no-store' });
         if (!r.ok) return;
@@ -24147,7 +24162,8 @@ function _histBases(ticker, manifestBase) {
     if (b) add(book(String(b).replace(/-main$/, '')));
   } catch {}
   const macro = /^\^|=X$|=F$|-USD$/.test(T) || (typeof _isCnIndexCode === 'function' && _isCnIndexCode(T));
-  const books = macro ? ['TRAPP2-1', 'TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'] : ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-1'];
+  const books = macro ? ['TRAPP2-1', 'TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6']
+    : ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6', 'TRAPP2-1'];
   const mb = manifestBase && /\/(TRAPP2(?:-\d)?)\/main\/data\/history\/$/.exec(manifestBase);
   if (manifestBase && !mb) add(manifestBase);        // a manifest that isn't one of the books (the user's own): as before
   // z251: a currency pair TRAPP2-1 doesn't publish (EURGBP=X, AUDJPY=X, USDKRW=X ... - the 12-22 report's misses) comes
@@ -24156,6 +24172,8 @@ function _histBases(ticker, manifestBase) {
   // z310: the riyal's official series only - never a book's Yahoo closes
   if (typeof FX_OFFICIAL_FIRST !== 'undefined' && Object.values(FX_OFFICIAL_FIRST).some(o => o.pair === T)) return [FX_OFFICIAL_HIST];
   books.forEach(r => { add(book(r)); if (fxPair && r === 'TRAPP2-1') add(FX_OFFICIAL_HIST); });
+  // z374: a ticker whose line has left the books keeps its old prices in the book's archive (z373) - asked last, never first
+  if (!macro) ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'].forEach(r => add(GH_RAW + '/' + r + '/main/data/archive/history/'));
   return out;
 }
 const FX_OFFICIAL_HIST = GH_RAW + '/TRAPP2-ANALYTICS/main/data/fx/history/';
@@ -24184,7 +24202,7 @@ async function fetchGitHubHistory(ticker) {
       let history = null;
       for (const b of bases) {                           // z237: book by book; the one that has it is remembered
         history = await fetchPerTickerHistory(b, ticker).catch(() => null);
-        if (history && history.length >= 2) { _histBookSet(String(ticker || '').toUpperCase(), b); break; }
+        if (history && history.length >= 2) { if (!/\/archive\//.test(b)) _histBookSet(String(ticker || '').toUpperCase(), b); break; }   // z374: an archive is never remembered as the ticker's book
         history = null;
       }
       if (!history || history.length < 2) return null;
@@ -49304,7 +49322,7 @@ async function vFetchLiveJson(url, opts) {
 if (typeof window !== 'undefined') { window.vFetchLive = vFetchLive; window.vFetchLiveJson = vFetchLiveJson; }
 
 // ---- The tape --------------------------------------------------------------
-const V_TAPE_REPOS = ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-1'];   // z178: + TRAPP2-4
+const V_TAPE_REPOS = ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6', 'TRAPP2-1'];   // z178: + TRAPP2-4 · z377: + -5, -6
 const V_TAPE_BASE = (repo) => `${GH_RAW}/${repo}/main/data/intraday/`;
 // Beyond this, a tape point is no longer "now". Two full 15-minute buckets plus
 // slack for GitHub Actions queue lag, which is routinely minutes and has been

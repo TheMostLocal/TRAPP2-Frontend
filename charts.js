@@ -26,7 +26,7 @@
    ========================================================================== */
 (function () {
   'use strict';
-  const BOOKS = ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-1', 'TRAPP2-4'];   // z180: + TRAPP2-4 (last: its 1,622 names are tried after the busier books)
+  const BOOKS = ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-1', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'];   // z180: + TRAPP2-4 (last: its 1,622 names are tried after the busier books)
   const raw = () => { try { if (typeof GH_RAW !== 'undefined') return GH_RAW; } catch (e) {} return 'https://raw.githubusercontent.com/TheMostLocal'; };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const BASE_VALUE = 20;
@@ -46,9 +46,10 @@
       } catch (e) {}
       return (_daily[t] = []);
     }
-    for (const b of BOOKS) {
+    // z374: then the books' archives - an index member or a holding whose ticker ended keeps its past (z373)
+    for (const [b, dir] of [...BOOKS.map(b => [b, 'history']), ...BOOKS.filter(b => b !== 'TRAPP2-1').map(b => [b, 'archive/history'])]) {
       try {
-        const rows = await getJSON(`${raw()}/${b}/main/data/history/${encodeURIComponent(t)}.json`);
+        const rows = await getJSON(`${raw()}/${b}/main/data/${dir}/${encodeURIComponent(t)}.json`);
         if (Array.isArray(rows) && rows.length) {
           const out = [];
           for (const x of rows) {

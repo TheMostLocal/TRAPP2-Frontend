@@ -31,7 +31,7 @@
   const VER = 'z227';
   const $ = (s, r) => (r || document).querySelector(s);
   const RAW = () => { try { if (typeof GH_RAW !== 'undefined') return GH_RAW; } catch (e) {} return 'https://raw.githubusercontent.com/TheMostLocal'; };
-  const BOOKS = ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-1'];
+  const BOOKS = ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6', 'TRAPP2-1'];
   const C = {
     price: 'var(--amber,#e0b04c)', ma50: '#5aa9e6', ma100: '#4fb3a9', ma200: '#8a6fd1',
     s50: '#e0b04c', s150: '#5aa9e6', s200: '#8a6fd1', vwap: '#6cc28a', bb: '#b48ead', trend: '#7faaca',
@@ -194,9 +194,9 @@
     const p = (async () => {
       const hint = bookHint(t);
       const order = hint ? [hint, ...BOOKS.filter(b => b !== hint)] : BOOKS;
-      for (const b of order) {
+      for (const [b, dir] of [...order.map(b => [b, 'history']), ...BOOKS.filter(b => b !== 'TRAPP2-1').map(b => [b, 'archive/history'])]) {   // z374: + the books' archives (z373)
         try {
-          const r = await fetch(`${RAW()}/${b}/main/data/history/${encodeURIComponent(t)}.json`, { cache: 'no-cache' });
+          const r = await fetch(`${RAW()}/${b}/main/data/${dir}/${encodeURIComponent(t)}.json`, { cache: 'no-cache' });
           if (!r.ok) continue;
           let j = await r.json();
           if (!Array.isArray(j)) j = j && (j[t] || j.history || j.prices);
@@ -206,7 +206,7 @@
             const d = String((x && (x.date || x.d)) || '').slice(0, 10), v = +(x && (x.volume != null ? x.volume : x.v));
             if (d.length === 10 && fin(v) && v > 0) m.set(d, v);
           }
-          TA.book.set(t, b);
+          if (dir === 'history') TA.book.set(t, b);
           TA.vol.set(t, m);
           return m;
         } catch (e) {}
@@ -558,6 +558,7 @@
     if (LOCAL) hints.push(`<span class="h">Prices in ${esc(LOCAL.code)}, the listing's own currency (the quote above is in US dollars)</span>`);
     CENTS = !U && !LOCAL && typeof usCentsQuote === 'function' && usCentsQuote(T, typeof state !== 'undefined' ? state.stock : null) ? 0.01 : 1;   // z365
     if (CENTS !== 1) hints.push(`<span class="h">Prices in US dollars: the exchange quotes ${esc(T)} in US cents, shown here in dollars as the quote above</span>`);
+    try { const sn = window.Symbols && window.Symbols.chartNote ? window.Symbols.chartNote(T, P.dates[i0]) : ''; if (sn) hints.unshift(`<span class="h">${sn}</span>`); } catch (e) {}   // z374: an old ticker's chart says so
     if (U && U.pend.length) Promise.all(U.pend).then(scheduleRender).catch(() => {});
     const nat = U ? U.nat : P.closes;          // what the line and the indicators are in: the unit per bar, or the listing price
     const indN = key => (U ? indU(P, U, key) : ind(P, key));
