@@ -19,7 +19,8 @@
 //    - EXPIRED in big letters on top of the Valuation page (above every sub-tab) and of every function page (T DES, T FA ...):
 //      what happened, the day, what each share became, a link to the ticker it goes on as, the source
 //    - a ticker that is another company's now (GOLD, LAZR, PARA): both companies, side by side
-//    - a bankruptcy filing while the stock still trades, and an announced deal that hasn't closed, in amber
+//    - a stock that left its exchange and still trades over the counter, a bankruptcy filing while it still trades, and an
+//      announced deal that hasn't closed: in amber, never EXPIRED
 //    - a tag in the search list (an old ticker is found by its ticker or its company's name after its line has left the
 //      books), in the Stock Book's and the portfolio's ticker cells, and a line under its charts
 //  Its old prices and statements load from data/archive/ (z373), where the books keep a dropped ticker's files.
@@ -105,6 +106,13 @@
   // the banner on top of a ticker's pages; '' for a ticker with nothing to say
   function banner(t, doc) {
     const r = record(t, doc), T = esc(key(t)), p = pending(t, doc);
+    if (r && r.expired && r.expired.type === 'otc') {                          // it left its exchange and still trades: not EXPIRED
+      const x = r.expired;
+      return box(T, 'otc', `<div style="font-family:var(--mono);font-weight:800;font-size:clamp(24px,5.5vw,40px);line-height:1;color:var(--amber)">OFF ITS EXCHANGE</div>
+        <div style="margin-top:8px;font-size:15px;font-weight:700;color:var(--ink)">${T}${x.name ? ' · ' + esc(x.name) : ''} <span style="font-family:var(--mono);font-size:12px;font-weight:400;color:var(--amber)">${esc(nice(x.on))}</span></div>
+        <div style="margin-top:6px;font-size:13px;line-height:1.5;color:var(--ink)">${esc(x.headline || '')} It still trades there, with fewer buyers and sellers, so the price can jump.</div>
+        <div style="margin-top:6px;font-family:var(--mono);font-size:10px;color:var(--ink-faint)">${link(x.source)}${x.checked ? ` · checked ${esc(nice(x.checked))}` : ''}</div>`);
+    }
     if (r && r.expired) {
       return box(T, 'expired', block(key(t), r.expired) + `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--rule);font-size:12px;color:var(--ink-dim)">Its old chart and statements stay here to read. Nothing new comes in under ${T}.</div>`);
     }
@@ -139,6 +147,7 @@
   // short text (plain, not HTML): the search list's right column, a badge's tooltip
   function tag(t, doc) {
     const x = expired(t, doc), w = was(t, doc)[0];
+    if (x && x.type === 'otc') return `off its exchange since ${nice(x.on)}`;
     if (x) return `${x.sure === false ? 'LOOKS EXPIRED' : 'EXPIRED'} · ${String(x.word || '').toLowerCase()} ${nice(x.on)}${x.successor && x.successor.symbol ? ` · now ${x.successor.symbol}` : ''}`;
     if (w) return `was ${w.name} until ${nice(w.on)}`;
     return '';
@@ -146,6 +155,7 @@
   // the little mark next to a ticker in a table
   function badge(t, doc) {
     const x = expired(t, doc);
+    if (x && x.type === 'otc') return ` <span class="sym-badge" title="${esc(`${x.name || key(t)}: ${x.headline || ''}`)}" style="font-family:var(--mono);font-size:8.5px;font-weight:800;letter-spacing:.06em;color:var(--amber);border:1px solid var(--amber);border-radius:3px;padding:0 3px;vertical-align:middle">OTC</span>`;
     return x ? ` <span class="sym-badge" title="${esc(`${x.name || key(t)}: ${x.headline || ''}`)}" style="font-family:var(--mono);font-size:8.5px;font-weight:800;letter-spacing:.06em;color:var(--red);border:1px solid var(--red);border-radius:3px;padding:0 3px;vertical-align:middle">${x.sure === false ? 'EXPIRED?' : 'EXPIRED'}</span>` : '';
   }
   // old tickers for the search box: by ticker, or by the first letters of a word of the company's name (3 letters or more)
@@ -165,6 +175,7 @@
   // the line under a chart (HTML): it ends where the ticker ended, or it begins before today's company had it
   function chartNote(t, first, doc) {
     const T = esc(key(t)), x = expired(t, doc), w = was(t, doc)[0], r = record(t, doc);
+    if (x && x.type === 'otc') return `${T} left its exchange on ${esc(nice(x.on))}. Prices after that day are over the counter.`;
     if (x) return `<b style="color:var(--red)">${x.sure === false ? 'LOOKS EXPIRED' : 'EXPIRED'}</b> ${esc(nice(x.on))} · ${esc(x.headline || '')} These are ${T}'s old prices.`;
     if (w && r && r.sameCompanySince && (!first || String(first) < r.sameCompanySince)) return `${T} is another company's ticker since ${esc(nice(r.sameCompanySince))}. Before that it was ${esc(w.name)}, so check the date before you compare prices.`;
     return '';

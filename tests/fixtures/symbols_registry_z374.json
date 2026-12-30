@@ -482,6 +482,37 @@
     "checked": "2026-12-30",
     "sure": true
    }
+  },
+  "MAPS": {
+   "events": [
+    {
+     "symbol": "MAPS",
+     "type": "otc",
+     "date": "2026-04-24",
+     "name": "WM Technology, Inc.",
+     "exchange": "Nasdaq",
+     "note": "the company chose to leave Nasdaq, its last day there set for about 2026-04-24; it trades as MAPS on the OTCQX market",
+     "source": "https://www.businesswire.com/news/home/20260407763560/en/WM-Technology-Inc.-Announces-Voluntary-Delisting-From-Nasdaq",
+     "checked": "2026-12-30",
+     "text": "WM Technology, Inc. left Nasdaq for the over-the-counter market on or before 2026-04-24; the company chose to leave Nasdaq, its last day there set for about 2026-04-24; it trades as MAPS on the OTCQX market"
+    }
+   ],
+   "now": "WM Technology, Inc. left Nasdaq for the over-the-counter market on or before 2026-04-24; the company chose to leave Nasdaq, its last day there set for about 2026-04-24; it trades as MAPS on the OTCQX market",
+   "nowType": "otc",
+   "size": 33222560,
+   "gone": true,
+   "expired": {
+    "on": "2026-04-24",
+    "word": "LEFT ITS EXCHANGE",
+    "type": "otc",
+    "name": "WM Technology, Inc.",
+    "headline": "It left Nasdaq for the over-the-counter market.",
+    "note": "the company chose to leave Nasdaq, its last day there set for about 2026-04-24; it trades as MAPS on the OTCQX market",
+    "source": "https://www.businesswire.com/news/home/20260407763560/en/WM-Technology-Inc.-Announces-Voluntary-Delisting-From-Nasdaq",
+    "checked": "2026-12-30",
+    "sure": true,
+    "size": 33222560
+   }
   }
  }
 }

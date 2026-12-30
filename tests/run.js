@@ -1673,6 +1673,9 @@ test('Z374 a bankruptcy while it still trades, an announced deal, a change not c
   const a = S.banner('ADT');
   assert.ok(a.includes('DEAL ANNOUNCED') && a.includes('ADT Inc. agreed to be bought by Abode Parent, LLC on Dec 1, 2026, for $10.00 in cash a share. It hasn\'t closed, so ADT still trades.') && !a.includes('EXPIRED'), a);
   assert.ok(!S.banner('SHLS').includes('1.6931'), 'terms that were not clear are not shown as terms');
+  const m = S.banner('MAPS');
+  assert.ok(m.includes('OFF ITS EXCHANGE') && m.includes('It left Nasdaq for the over-the-counter market. It still trades there') && !m.includes('EXPIRED'), m);
+  assert.ok(S.badge('MAPS').includes('>OTC<') && S.tag('MAPS') === 'off its exchange since Apr 24, 2026' && S.chartNote('MAPS').includes('over the counter'));
   const x = S.banner('XYZ');
   assert.ok(x.includes('LOOKS EXPIRED') && x.includes('not confirmed by a filing yet') && x.includes('X &lt;b&gt;Y&lt;/b&gt;') && !x.includes('javascript:'));
   assert.ok(S.badge('XYZ').includes('EXPIRED?') && S.badge('OPTU') === '' && S.badge('GOLD') === '');
