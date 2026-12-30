@@ -48,6 +48,7 @@
   // ---------------------------------------------------------------- the site's checks: how each gets fixed, and by whom ----
   const LAPTOP = 'TRAPP2-1 on your laptop writes this file. Check that the runner is on (valuatio status); it clears once the file is new.';
   const RUN = 'The next run writes it again: Today\'s Trends every 30 minutes on trading days, the SEC runs at 7:05 AM and 6:10 PM ET. Still here a day later means it needs a build.';
+  const NOCARDS = 'None of its cards is in Review\'s list on this page. You have answered them, or the next Market Wrap run adds them, and then each gets its own row here.';
   const CHECK = [                               // id -> [who, how]; the first that fits
     [/^app\.(quad|cert|trends)$/, 'you', 'Reload this page. If it is still here after that, your laptop is serving an old file.'],
     [/^app\.(fx|runner)$/, 'laptop', LAPTOP], [/^app\.mirror$/, 'build', 'The mirror is off or not loaded in this browser, so TRAPP2-1 is read from GitHub, where it is switched off.'],
@@ -137,9 +138,9 @@
     if (paths.length) seen.add('files');
     for (const c of checks) {                   // a check that has its own list below isn't a row as well
       if (seen.has(COVERS[c.id])) continue;
-      const q = byCheck.get(c.review) || null, [who, how] = checkWay(c);
+      const q = byCheck.get(c.review) || null, [who, how] = COVERS[c.id] && c.id !== 'app.mirror' ? ['run', NOCARDS] : checkWay(c);
       if (q) byCheck.delete(q.id);
-      out.push({ id: 'check:' + c.id, g: 'checks', sev: who === 'none' && c.sev === 'watch' ? 'note' : SEV[c.sev] ? c.sev : 'watch', t: '', area: c.area + (c.client ? ', this browser' : ''), co: '', say: c.title, why: c.detail || '', how: c.fix ? `${c.fix} ${who === 'none' ? '' : how}`.trim() : how, who, card: q ? q.id : '' });
+      out.push({ id: 'check:' + c.id, g: 'checks', sev: who === 'none' && c.sev === 'watch' ? 'note' : SEV[c.sev] ? c.sev : 'watch', t: '', area: c.area + (c.client ? ', this browser' : ''), co: '', say: c.title, why: c.detail || '', how: how === NOCARDS ? how : c.fix ? `${c.fix} ${who === 'none' ? '' : how}`.trim() : how, who, card: q ? q.id : '' });
     }
     for (const q of byCheck.values()) {         // a check's card from an earlier session that is still open
       const [who, how] = checkWay({ id: q.check || '', sev: q.sev });

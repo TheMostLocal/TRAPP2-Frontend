@@ -6734,6 +6734,13 @@ test('Z398 Needs fixing: every company in full, each row with what is wrong, how
   d.tick(); d.DataReview.useYahoo('fin:CVX:disagree:1'); assert.ok(F.rows().length === rows.length - 1 && !F.rows().some(r => r.t === 'CVX'));
 });
 
+test('Z398 a check whose companies are not in the list says so, and that the next run brings them', async () => {
+  const d = fixDevice({ files: { open: feedFile([feedCard(1, { kind: 'person', name: 'A B' })]) }, checks: [{ id: 'fin.missing', sev: 'error', area: 'Financials', title: '31 companies are missing a core figure', fix: 'Enter it in Review.', review: 'fin' }] });
+  await d.DataReview.sync(true);
+  const r = [...d.FixList.rows()].find(x => x.g === 'checks');
+  assert.deepStrictEqual([r.sev, r.who], ['error', 'run']); assert.ok(/^None of its cards is in Review's list/.test(r.how), r.how);
+});
+
 test('Z398 a visitor: no page, no checks, no report, no list to read; the owner\'s words come back with the key', async () => {
   const files = { open: feedFile([BAM]) }, d = fixDevice({ files, checks: [{ id: 'macro.quad', sev: 'error', area: 'Macro', title: 'No quad file' }], owner: false });
   await d.DataReview.sync(true); d.FixList.go(); d.renderReviewHub();
