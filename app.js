@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z404';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z390';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -4486,10 +4486,17 @@ async function fetchHistoryManifest(url) {
       }
       if (data.years) state._historyManifest.years = data.years;
     }
-    return tickers.map(t => String(t).toUpperCase().trim()).filter(Boolean);
+    const list = tickers.map(t => String(t).toUpperCase().trim()).filter(Boolean);
+    if (/\/TRAPP2-1\/(?:refs\/heads\/)?main\/data\/history_manifest\.json/.test(String(url)) && list.length > 50) state._t21History = new Set(list);   // z390
+    return list;
   } catch (e) {
     return null;
   }
+}
+// z390: does TRAPP2-1 publish this ticker's history? true / false from its own list, null when the list isn't here.
+function _t21HasHistory(ticker) {
+  const s = typeof state !== 'undefined' && state && state._t21History;
+  return s && s.size ? s.has(String(ticker || '').toUpperCase().trim()) : null;
 }
 
 // How many years of history do we actually have for a ticker (from the manifest
@@ -4576,12 +4583,12 @@ async function fetchAnyDataSource(url) {
         const manifestDir = url.replace(/\/[^/]+$/, '/');
         const historySubdir = manifestDir + 'history/';
         const probeTicker = tickers[0];
-        let baseUrl = manifestDir;
-        const probeManifestDir = await fetchPerTickerHistory(manifestDir, probeTicker);
-        if (!probeManifestDir) {
-          const probeSubdir = await fetchPerTickerHistory(historySubdir, probeTicker);
-          if (probeSubdir) baseUrl = historySubdir;
-          else {
+        // z390: history/ first - every book keeps its files there, so asking beside the manifest first was a miss on
+        // every visit ('000001.SS.json', the list's first ticker, in the 12-30 report)
+        let baseUrl = historySubdir;
+        if (!(await fetchPerTickerHistory(historySubdir, probeTicker))) {
+          baseUrl = manifestDir;
+          if (!(await fetchPerTickerHistory(manifestDir, probeTicker))) {
             console.warn(`⚠ Could not probe per-ticker history at ${manifestDir} OR ${historySubdir} (sample: ${probeTicker})`);
           }
         }
@@ -9088,7 +9095,7 @@ const PRIMED_REFERENCE_TICKERS = [
   'DX-Y.NYB','BTC-USD','ETH-USD','SOL-USD','XRP-USD','ADA-USD','DOGE-USD',
   // Foreign equity indices — these were misrouting to Currencies in the old
   // filter logic. Now go to the Indices tab cleanly.
-  '^FTSE','^N225','^HSI','^GDAXI','^FCHI','^STOXX50E','^SSEC','^BSESN','^KS11',
+  '^FTSE','^N225','^HSI','^GDAXI','^FCHI','^STOXX50E','000001.SS','^BSESN','^KS11',   // z390: 000001.SS, was ^SSEC (Yahoo has no such name; no book does)
   '^BVSP','^MXX','^AXJO','^TWII','^STI','^TA125.TA',
 ];
 // Kick off pre-fetch after a short delay so it doesn't block initial render.
@@ -24172,7 +24179,10 @@ function _histBases(ticker, manifestBase) {
   const fxPair = /^[A-Z]{6}=X$/.test(T);
   // z310: the riyal's official series only - never a book's Yahoo closes
   if (typeof FX_OFFICIAL_FIRST !== 'undefined' && Object.values(FX_OFFICIAL_FIRST).some(o => o.pair === T)) return [FX_OFFICIAL_HIST];
-  books.forEach(r => { add(book(r)); if (fxPair && r === 'TRAPP2-1') add(FX_OFFICIAL_HIST); });
+  // z390: TRAPP2-1's own list says which histories it has; a ticker that isn't on it isn't asked for there (KRWUSD=X, USDTWD=X,
+  // EWU, PARA ... - the 12-30 report's misses). No list yet: asked as before.
+  const noT21 = typeof _t21HasHistory === 'function' && _t21HasHistory(T) === false;
+  books.forEach(r => { if (!(noT21 && r === 'TRAPP2-1')) add(book(r)); if (fxPair && r === 'TRAPP2-1') add(FX_OFFICIAL_HIST); });
   // z374: a ticker whose line has left the books keeps its old prices in the book's archive (z373) - asked last, never first
   if (!macro) ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'].forEach(r => add(GH_RAW + '/' + r + '/main/data/archive/history/'));
   return out;

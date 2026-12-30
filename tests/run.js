@@ -7206,6 +7206,39 @@ test('Z403 a skip still holds when its record was shortened to save space; every
   e.isOwnerDevice = () => false; assert.strictEqual(e.ReviewLog.skipped('https://y/5'), false);
 });
 
+test('Z390 the Financials merge - a Yahoo sheet whose liabilities are its assets fills nothing (POSCO), a real one still does', () => {
+  const fm = require(path.join(ROOT, 'finmerge.js'));
+  const row = (tl, eq) => ({ balanceQuarterly: [{ date: '2026-09-30', totalAssets: 106093, totalLiabilities: tl, totalStockholdersEquity: eq }], currency: 'KRW', financialCurrency: 'KRW' });
+  const bad = fm.merge(row(106093, 56158), null, {}).balanceQuarterly[0];
+  assert.ok(bad.totalLiabilities == null && bad.totalAssets === 106093 && bad.totalStockholdersEquity === 56158 && !('totalLiabilities' in bad._src), JSON.stringify(bad));
+  assert.strictEqual(fm.merge(row(45549, 57465), null, {}).balanceQuarterly[0].totalLiabilities, 45549);
+  assert.strictEqual(fm.merge(row(106093, 0), null, {}).balanceQuarterly[0].totalLiabilities, 106093);   // all debt, no equity: possible
+  const sec = { currency: 'USD', balanceQuarterly: [{ date: '2026-09-30', totalAssets: 17983, totalLiabilities: 12575 }] };
+  const usd = Object.assign(row(17983, 5387), { currency: 'USD', financialCurrency: 'USD' }); usd.balanceQuarterly[0].totalAssets = 17983;
+  assert.ok(!(fm.merge(usd, sec, {}).balanceQuarterly[0]._chk || {}).totalLiabilities, 'nor is the filing compared with it (First American)');
+});
+
+test('Z390 a history TRAPP2-1 does not list is not asked for there; no list yet, asked as before', async () => {
+  const pre = "const GH_RAW = 'R'; const FX_OFFICIAL_HIST = 'R/TRAPP2-ANALYTICS/main/data/fx/history/'; const _histBookGet = () => null; const window = {};";
+  const t21 = 'R/TRAPP2-1/main/data/history/', many = Array.from({ length: 60 }, (_, i) => 'T' + i);
+  const list = new Set(many.concat(['000001.SS', 'KRW=X', '^GSPC', 'EWG']));
+  const on = load(['_histBases', '_t21HasHistory'], { pre, globals: { state: { _t21History: list } } })._histBases;
+  for (const t of ['KRWUSD=X', 'USDTWD=X', 'USDKRW=X', 'ADA-USD', 'EWU', 'PARA', 'KVUE']) assert.ok(!on(t).includes(t21), t);
+  for (const t of ['KRW=X', '^GSPC', '000001.SS', 'EWG']) assert.ok(on(t).includes(t21), t);
+  assert.ok(on('USDKRW=X')[0].includes('/fx/history/') && on('PARA')[0] === 'R/TRAPP2/main/data/history/' && on('PARA').some(x => x.includes('/archive/')));
+  const off = load(['_histBases', '_t21HasHistory'], { pre, globals: { state: {} } })._histBases;
+  assert.ok(off('EWU').includes(t21) && off('USDKRW=X')[0] === t21, 'no list on this visit: every book is asked');
+  // the list is TRAPP2-1's own, whichever manifest the page registers last
+  const st = { _historyManifest: {} }, files = u => ({ ok: true, json: async () => ({ tickers: /TRAPP2-1/.test(u) ? [...list] : many.concat(['AAPL']) }) });
+  const { fetchHistoryManifest } = load(['fetchHistoryManifest'], { globals: { state: st, fetchWithBranchFallback: async u => files(u) } });
+  await fetchHistoryManifest('https://raw.githubusercontent.com/TheMostLocal/TRAPP2-1/main/data/history_manifest.json');
+  await fetchHistoryManifest('https://raw.githubusercontent.com/TheMostLocal/TRAPP2/main/data/history_manifest.json');
+  assert.ok(st._t21History.has('KRW=X') && !st._t21History.has('AAPL'));
+  // the sample file is looked for in history/ first, and Shanghai's index goes by the books' name
+  const f = extract('fetchAnyDataSource'); assert.ok(f.indexOf('fetchPerTickerHistory(historySubdir') > 0 && f.indexOf('fetchPerTickerHistory(historySubdir') < f.indexOf('fetchPerTickerHistory(manifestDir'));
+  const primed = /PRIMED_REFERENCE_TICKERS = \[[\s\S]*?\];/.exec(src('app.js'))[0]; assert.ok(primed.includes("'000001.SS'") && !primed.includes("'^SSEC'"));
+});
+
 // ------------------------------------------------------------------------------------------------ Z404 ---
 test('Z404 Home: the list of tickers a book lacks is the owner\'s, for every way it can read', () => {
   const vm = require('vm'), made = [];

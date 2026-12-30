@@ -78,6 +78,13 @@
     return out;
   }
 
+  // z390: a Yahoo balance row whose total liabilities ARE its total assets, with shareholders' equity beside them (POSCO's
+  // September quarter: 106.1 trillion won each, equity 56.2; First American, California Resources): it filled the line with
+  // "liabilities and equity". That figure fills nothing and is compared with nothing (fin_audit.py's impossible() is the same).
+  function impossible(r) {
+    const a = r.totalAssets, l = r.totalLiabilities, e = r.totalStockholdersEquity;
+    return num(a) && num(l) && num(e) && a > 0 && Math.abs(a - l) <= 0.0005 * a && Math.abs(e) > 0.02 * a;
+  }
   function merge(yahoo, sec, fixes) {
     yahoo = empty(yahoo) ? null : yahoo; sec = empty(sec) ? null : sec; fixes = fixes || {};
     const yccy = String((yahoo || {}).financialCurrency || (yahoo || {}).currency || 'USD').toUpperCase();
@@ -99,7 +106,8 @@
     for (const [stmt, suf] of STMTS) {
       const key = stmt + suf;
       const S = byDateDesc((sec || {})[key]);
-      const Y = usdOk ? byDateDesc((yahoo || {})[key]) : [];             // one currency per company (z221)
+      const Y = (usdOk ? byDateDesc((yahoo || {})[key]) : [])            // one currency per company (z221)
+        .map(y => (stmt === 'balance' && impossible(y)) ? Object.assign({}, y, { totalLiabilities: null }) : y);   // z390
       let rows = []; const used = new Set();
       for (const s of S) {
         const r = clone(s);
