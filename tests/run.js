@@ -4856,6 +4856,8 @@ test('Z350 the chief executive is the one in the company\'s filings, not the fir
   assert.strictEqual(ceoNow(co([['Kevin D. Baney', 'CEO', '2027-03-01', { start: '2027-03-01' }]]), 'Mr. B Other', D), null); assert.strictEqual(ceoNow(co([['Clay Magouyrk', 'CEO', '2026-09-21'], ['Mike Sicilia', 'CEO', '2026-09-22']]), 'Mr. Lawrence J. Ellison', D), null);
   assert.strictEqual(ceoNow(co([['Mr. Sugarman', 'CEO', '2026-12-24'], ['Jay Sugarman', 'CEO', '2026-12-23']]), 'Mr. B Other', D).name, 'Jay Sugarman', 'one person written twice'); assert.strictEqual(ceoNow(null, 'x', D), null);
   assert.deepStrictEqual(['joshua ian weinstein', 'H Palmer Jr Proctor', 'Joshua W DAmaro', 'Raymond John III Adams', 'Dustin DiLullo'].map(prettyName), ['Joshua Ian Weinstein', 'H. Palmer Proctor Jr.', "Joshua W. D'Amaro", 'Raymond John Adams III', 'Dustin DiLullo']);
+});
+
 // ------------------------------------------------------------------------------------------------ z351 ---
 test('Z351 the DCF pays the lenders once: a steady company is worth the same whether its lenders or its owners are asked', () => {
   const D = { terminalGrowth: .025 }, f = load(['costOfEquity', 'wacc', 'dcfCashFlow', 'dcfValue', 'fallbackDcf', 'capmJustified'], { globals: { DEFAULTS: D } });
