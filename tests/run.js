@@ -1502,15 +1502,16 @@ test('Z265 one person or two - the SEC leadership asks in Review (12-22: DGX lis
   vm.createContext(sb);
   vm.runInContext(src('datareview.js'), sb);
   const D = sb.window.DataReview;
-  assert.ok(/^z2[6-9]\d$/.test(D.VER) && D.VER >= 'z265', D.VER);              // z276: any later build
+  assert.ok(/^z\d{3}$/.test(D.VER) && D.VER >= 'z265', D.VER);              // z276: any later build
   const q = JSON.parse(store['valuatio.reviewQueue.v1'])[0];
   const html = D.card(q);
   assert.ok(html.includes("DataReview.person('person:DGX:davis+davis-james','same')") && html.includes('>Same person<') && html.includes('>Different people<'), 'two answers');
   assert.ok(!html.includes('✓ Reviewed'), 'no bare "reviewed" on a question');
   assert.ok(html.includes('J. E. Davis') && html.includes('(an initial)'));
   const sec = D.section(JSON.parse(store['valuatio.reviewQueue.v1']));
-  assert.ok(sec.includes('People · 1') && sec.includes('Bot ledger · 1') && !sec.includes('This browser'), 'People / Bot ledger chips, not "This browser"');
-  assert.ok(sec.includes('✓ Mark these 2 reviewed'), 'the bulk button leaves the question out');
+  const cats = D.chips(JSON.parse(store['valuatio.reviewQueue.v1']));      // z398: a category per kind
+  assert.ok(cats.includes('One person or two · 1') && cats.includes('Bot trades · 1') && !cats.includes('Other ·'), cats);
+  assert.ok(sec.includes('✓ Mark these 2 data checks reviewed'), 'the bulk button leaves the question out');
   D.person('person:DGX:davis+davis-james', 'same');
   assert.ok(resolved['person:DGX:davis+davis-james#same'] && dismissed[0] === 'person:DGX:davis+davis-james', 'the answer beside the decision (XTRAPP)');
   D.person('person:DGX:x+y', 'maybe');
@@ -1534,7 +1535,7 @@ test('Z266 a value you entered vs the SEC filing - Review: keep mine, or use the
   vm.createContext(sb);
   vm.runInContext(src('datareview.js'), sb);
   const D = sb.window.DataReview;
-  assert.ok(/^z2[6-9]\d$/.test(D.VER) && D.VER >= 'z266', D.VER);              // z276: any later build
+  assert.ok(/^z\d{3}$/.test(D.VER) && D.VER >= 'z266', D.VER);              // z276: any later build
   const html = D.card(q);
   assert.ok(html.includes('yours 112.49B · SEC 110.00B') && html.includes('>Keep mine<') && html.includes(">Use the SEC's<"), html);
   assert.ok(html.includes("DataReview.done('fin:AVGO:manual:abc123def456')") && !html.includes('✓ Reviewed'));
@@ -1596,7 +1597,7 @@ test('Z268 dead symbols - the symbol registry: a book\'s tickers.txt lines in Re
   assert.ok(html.includes("DataReview.copyList('symbols:TRAPP2-2:0123456789ab')") && html.includes('>Copy the list<') && html.includes('✓ Reviewed'));
   assert.ok(html.includes('>acquired</span>') || html.includes(' acquired</span>'));
   const sec = D.section(JSON.parse(store['valuatio.reviewQueue.v1']));
-  assert.ok(sec.includes('Lists · 1') && !sec.includes('This browser'), 'a Lists chip');
+  assert.ok(sec.includes('DATA CHECKS · ') && D.chips(JSON.parse(store['valuatio.reviewQueue.v1'])).includes('Ticker lists · 1'), 'a Ticker lists chip');
   const txt = D.copyList(q.id);
   assert.ok(txt.startsWith('TRAPP2-2 data/tickers.txt - 2 lines (Valuatio symbol registry, 2026-12-23)'), txt);
   assert.ok(txt.includes('line 161: BK - change the line to BNY. BNY trades as BNY since 2026-05-21 [https://www.bny.com/x]'), txt);
@@ -1730,7 +1731,7 @@ test('Z374 old prices and statements come from the archive: asked last, never re
 });
 
 // ------------------------------------------------------------------------------------------------ z276 ---
-test('Z276 Review asks whether a 13D/13G individual is management - Yes / No, answered once', () => {
+test('Z276 Review asks about a 13D/13G individual no officer matches - Yes / No, answered once', () => {
   const vm = require('vm');
   const store = {}, dismissed = [], saved = [];
   let resolvedMap = {};
@@ -1747,10 +1748,10 @@ test('Z276 Review asks whether a 13D/13G individual is management - Yes / No, an
   vm.createContext(sb2);
   vm.runInContext(src('datareview.js'), sb2);
   const D = sb2.window.DataReview;
-  assert.strictEqual(D.VER, 'z276');
+  assert.ok(/^z\d{3}$/.test(D.VER) && D.VER >= 'z276', D.VER);
   const html = D.card(q);
-  assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','yes')") && html.includes('>Yes - management<'), html);
-  assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','no')") && html.includes('>No - outside holder<'));
+  assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','yes')") && html.includes('>Yes, role not known<'), html);
+  assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','no')") && html.includes('>No role<'));
   assert.ok(html.includes('Elon R. Musk') && html.includes('18.1% of TSLA'), html);
   assert.ok(!html.includes('✓ Reviewed'), 'a question needs its answer, not reviewed');
   D.holder(q.id, 'maybe');
@@ -1800,7 +1801,7 @@ test('Z270 a notice when TRAPP2-1 can\'t be read (build order #23, resilience 3)
   assert.ok(inserted.length === 1 && inserted[0][0] === 'afterend' && inserted[0][1].includes('⚠ TRAPP2-1') && inserted[0][1].includes('T21Notice.hide()'));
   N.hide();
   assert.ok(Object.values(sess._)[0].startsWith('stale|'), 'hidden for this state only');
-  assert.ok(src('index.html').includes('<script src="t21notice.js?v=20260615z270"></script>'));
+  assert.ok(src('index.html').includes('<script src="t21notice.js?v=20260615z398"></script>'));
 });
 
 
@@ -5643,7 +5644,7 @@ function reviewDevice({ gh = {}, queue = [], owner = true, resolved = {}, inputs
   sb.window = sb;
   vm.createContext(sb);
   const app = src('app.js');
-  const fns = ['_reviewSay', 'saveReviewQueue', 'loadReviewQueue', '_reviewQueueRaw', 'loadReviewResolved', 'saveReviewResolved', 'renderReviewHub', 'reviewConfirm', 'reviewResolveTicker', 'reviewDismiss', 'reviewFieldEditApprove', 'reviewFieldEditReject', '_reviewApproveOne',
+  const fns = ['_reviewSay', 'saveReviewQueue', 'loadReviewQueue', '_reviewQueueRaw', '_reviewQueueStore', 'loadReviewResolved', 'saveReviewResolved', 'renderReviewHub', 'reviewConfirm', 'reviewResolveTicker', 'reviewDismiss', 'reviewFieldEditApprove', 'reviewFieldEditReject', '_reviewApproveOne',
     'reviewApproveSelected', 'reviewAutoApproveAll', '_findQueuedArticle', 'reviewNewsConfirm', 'reviewNewsFix', 'reviewNewsBad', '_findThesisForReview', '_dequeue', '_afterThesisFix', 'reviewThesisConfirm', 'reviewThesisFixTicker', 'reviewThesisFlip', 'reviewThesisDelete',
     'reviewGenericOption', 'recordFieldEdit', '_buildXtrappPayload', '_xtKeepHistory', 'pushXtrappToGitHub', '_ghCommit'].map(n => extract(n)).join('\n');
   vm.runInContext("const REVIEW_QUEUE_KEY = 'valuatio.reviewQueue.v1', REVIEW_RESOLVED_KEY = 'valuatio.reviewResolved.v1'; const _lsJson = () => null; let _newsMemCache = null; const loadEditLog = () => ({}), saveEditLog = () => {};\n" + fns, sb);
@@ -5690,7 +5691,7 @@ test('Z369 every kind of Review item keeps its whole record when it is answered:
   d.tick();
   const steps = [
     ['person', () => R.person(Z.person.id, 'same'), 'yes', 'same', 'Same person'], ['person2', () => R.person(Z.person2.id, 'different'), 'no', 'different', 'Different people'],
-    ['holder', () => R.holder(Z.holder.id, 'yes'), 'yes', 'yes', 'Management'],
+    ['holder', () => R.holder(Z.holder.id, 'yes'), 'yes', 'yes', 'Has a role'],
     ['manual', () => R.done(Z.manual.id), 'yes', 'keep', 'Kept yours, 51.00B'], ['manual2', () => R.useSec(Z.manual2.id), 'chg', 'sec', "Used the SEC's 4.34 in place of yours"],
     ['disagree', () => R.done(Z.disagree.id), 'yes', 'keep', 'Kept the SEC figure, 47.00B'], ['disagree2', () => R.useYahoo(Z.disagree2.id), 'chg', 'yahoo', "Used Yahoo's 92.00B in place of the SEC's 91.00B"],
     ['wrap', () => R.done(Z.wrap.id), 'seen', 'reviewed', 'Marked reviewed'],
@@ -5770,11 +5771,11 @@ test('Z369 the history has no 120-day cut, and what was decided before it shows 
   const L = d.log(), r = id => { const x = L.filter(y => y.id === id); assert.strictEqual(x.length, 1, id); return x[0]; }, g = id => [r(id).k, r(id).t || '', r(id).v || '', r(id).w || ''];
   assert.ok(L.length === 13 && L.every(x => x.old === 1));
   assert.deepStrictEqual(g('person:DGX:davis+davis-james'), ['person', 'DGX', 'yes', 'Same person']); assert.strictEqual(r('person:DGX:davis+davis-james').at, at);
-  assert.deepStrictEqual(g('person:GE:a-b+a-c'), ['person', 'GE', '', ''], 'a bare Reviewed: no answer'); assert.deepStrictEqual(g('holder:TSLA:elon-musk'), ['holder', 'TSLA', 'no', 'Outside holder']);
+  assert.deepStrictEqual(g('person:GE:a-b+a-c'), ['person', 'GE', '', ''], 'a bare Reviewed: no answer'); assert.deepStrictEqual(g('holder:TSLA:elon-musk'), ['holder', 'TSLA', 'no', 'No role']);
   assert.deepStrictEqual([g('fin:AVGO:manual:abc'), g('fin:JNJ:stale:x'), g('wrap:stale-cpi:2026-12-18'), g('rev-fieldedit-BRK-B-1798650000000'), g('rev-news-1798650000000'), g('rev-1798650000000'), g('ledger:BRK-B-2026-10-29-runner-1-opt:exit-stale-quote'), g('xchk:MU:eps:2026-11-30'), g('symbols:TRAPP2-2:01ab'), g('post-77')].map(x => x.join('|')),
     ['manual|AVGO||', 'fin|JNJ||', 'wrap|||', 'fieldEdit|BRK-B||', 'news|||', 'fieldEdit|||', 'ledger|BRK-B||', 'xchk|MU||', 'symbols|||', 'other|||']);
   const h = d.bodyEl.innerHTML;
-  assert.ok(/13 older answers from before this page: only the item&#39;s id and the date were kept|13 older answers from before this page: only the item's id and the date were kept/.test(h) && /Answer not saved · 11/.test(h) && (h.match(/your answer weren't saved at the time/g) || []).length === 11, 'said plainly');
+  assert.ok(/13 older answers had been saved with only the time/.test(h) && /13 still lack part of the card/.test(h) && /Answer not saved · 11/.test(h) && (h.match(/Missing: [^<]*your answer/g) || []).length === 11, 'said plainly');
   // half a year on: reviewResolved forgets, the history doesn't
   d.tick(200 * 864e5); d.saveReviewResolved(d.loadReviewResolved());
   assert.strictEqual(Object.keys(d.loadReviewResolved()).length, 0, 'reviewResolved keeps its 120 days');
@@ -5813,7 +5814,7 @@ test('Z369 two devices keep both histories: a push joins what the file holds fir
 test('Z369 the Answered view: the owner\'s device only, newest first, accepted and declined apart, search and filters, no button that does nothing', async () => {
   const Z = Z369, fresh = o => { const d = reviewDevice(Object.assign({ queue: [Z.person, Z.person2, Z.post, Z.news3, Z.edit, Z.wrap] }, o)); d.DataReview.person(Z.person.id, 'same'); d.tick(); d.DataReview.person(Z.person2.id, 'different'); d.tick(); d.reviewConfirm('post-1', 'bullish'); d.tick(); d.reviewNewsBad(Z.news3.id); return d; };
   const v = fresh({ owner: false, token: '' });                              // a visitor: not one trace on the page, whatever is pressed
-  v.renderReviewHub(); assert.ok(/PENDING REVIEW/.test(v.bodyEl.innerHTML) && !/rvl|ReviewLog|Answered|ANSWERED/.test(v.bodyEl.innerHTML));
+  v.renderReviewHub(); assert.ok(/This page is for the site's owner\./.test(v.bodyEl.innerHTML) && !/PENDING REVIEW|data-rev/.test(v.bodyEl.innerHTML) && !/rvl|ReviewLog|Answered|ANSWERED/.test(v.bodyEl.innerHTML));
   v.ReviewLog.go('answered'); assert.ok(!/rvl|ReviewLog|Answered|ANSWERED/.test(v.bodyEl.innerHTML) && v.ReviewLog.tabs(3) === '');
   const d = fresh(), html = () => { d.bodyEl.innerHTML = ''; d.renderReviewHub(); return d.bodyEl.innerHTML; }, rows = h => [...h.matchAll(/<div class="company-card rvl-row" data-rvl="([^"]*)" data-at="[^"]*" data-answer="([^"]*)"/g)].map(m => m[1] + ' ' + m[2]);
   assert.ok(/To decide · <span id="rvl-n-open">2</.test(html()) && /Answered · <span id="rvl-n-answered">4</.test(html()) && /PENDING REVIEW/.test(html()), 'the switch sits on top of the hub');
@@ -5839,7 +5840,7 @@ test('Z369 the Answered view: the owner\'s device only, newest first, accepted a
   say('holder:TV:c', { role: 'Chairman', status: 'former', from: '1997' }); assert.ok(/Role: Chairman \(former\), from 1997</.test(html()), 'z370: "since" would say it still holds');
   assert.strictEqual(say('holder:TV:b', { source: 'javascript:alert(1)', status: 'maybe' }).more, undefined, 'a link only as https, current or former only');
   // signed out on the Answered view: the next draw is the plain hub
-  d.owner = false; assert.ok(!/rvl/.test(html()) && /Nothing pending review/.test(html()));
+  d.owner = false; assert.ok(!/rvl/.test(html()) && /This page is for the site's owner\./.test(html()));
 });
 
 test('Z369 the history stays small on a device: the oldest lose their details, never the answer or the date; XTRAPP keeps them whole; a full storage loses nothing', async () => {
@@ -5869,7 +5870,7 @@ test('Z369 wiring - the file loads before app.js, the builds match, and the hist
 });
 
 // ------------------------------------------------------------------------------------------------ z370 ---
-// Review's 'is this 5 %+ holder management?': the filing's own stake, a role beside the answer, what becomes public, and the
+// Review's question about a 5 %+ holder (z396: what role?): the filing's own stake, a role beside the answer, what becomes public, and the
 // company's leadership list. The rules are TRAPP2-ANALYTICS pipeline/people_review.py's; the cases below are its test's too.
 function holderHub({ owner = true, feed = null, queue = [], withLog = true } = {}) {
   const vm = require('vm');
@@ -5883,10 +5884,10 @@ function holderHub({ owner = true, feed = null, queue = [], withLog = true } = {
   vm.createContext(sb);
   if (withLog) vm.runInContext(src('reviewlog.js'), sb);
   vm.runInContext(src('datareview.js'), sb);
-  sb.loadReviewQueue = () => JSON.parse(store['valuatio.reviewQueue.v1']).filter(x => !resolved[x.id]);
+  sb.loadReviewQueue = () => [...sb.DataReview.withFeed(JSON.parse(store['valuatio.reviewQueue.v1']))].filter(x => !resolved[x.id]);
   sb.reviewDismiss = id => {                     // the app's own path: what left the queue goes to the history
     const at = new Date().toISOString(), gone = sb.loadReviewQueue().filter(x => x.id === id);
-    store['valuatio.reviewQueue.v1'] = JSON.stringify(sb.loadReviewQueue().filter(x => x.id !== id));
+    sb.DataReview.store(sb.loadReviewQueue().filter(x => x.id !== id));
     gone.forEach(x => { resolved[x.id] = at; });
     if (sb.ReviewLog) sb.ReviewLog.took(gone, at);
   };
@@ -5903,8 +5904,8 @@ test('Z370 the holder card: the stake the filing states, never over 100 %, what 
   assert.ok(h.includes('22.3% of TV, as the filing states it'), h);
   assert.ok(h.includes('https://www.sec.gov/Archives/edgar/data/912892/000199937126012228/0001999371-26-012228-index.htm') && h.includes('Item 2'), 'the filing itself');
   assert.ok(h.includes('no officer on file') && h.includes('Eduardo Tricio Haro 9.4%'), h);
-  assert.ok(h.includes("That adds 6 points to TV&#39;s management score.") && h.includes('No: never counted.'), h);
-  assert.ok(h.includes("DataReview.holder('" + TV_CARD.id + "','yes')") && h.includes('+ Add a role') && !h.includes('drv-role'), 'Yes and No stay one tap; the role is opened');
+  assert.ok(h.includes("That adds 6 points to TV&#39;s management score.") && h.includes('No role, or only a former one: never counted.'), h);
+  assert.ok(h.includes("DataReview.holder('" + TV_CARD.id + "','yes')") && h.includes('drv-role') && !h.includes('+ Add a role'), 'Yes and No stay one tap; z396: the roles are on the card');
   // a class's own % beside ours; officers and the same surname on file
   const levi = D.card({ ...TV_CARD, ticker: 'LEVI', pct: 11.096, basis: 'shares', filed: 30.2, officers: [['John M Vandemore', 'CFO', 'Form 4', '2026-11-02']], same: [['Rosa <b>', 'Director', '8-K', '2025-02-01']] });
   assert.ok(levi.includes('11.1% of LEVI (the filing says 30.2%, of one class of shares)') && levi.includes('John M Vandemore, CFO') && levi.includes('Rosa &lt;b&gt;, Director'), levi);
@@ -5913,59 +5914,59 @@ test('Z370 the holder card: the stake the filing states, never over 100 %, what 
     label: 'TV: is Emilio Fernando Azcarraga Jean management? (13D 2026-06-03, 15099.6% of the shares)', detail: 'Yes - management: ...' };
   const hub = holderHub({ feed: { items: [old, { ...old, id: 'holder:TSLA:elon-musk', ticker: 'TSLA', name: 'Elon R. Musk', pct: 18.147, label: 'TSLA: is Elon R. Musk management? (13G 2026-06-16, 18.1% of the shares)' }] } });
   const [a, b] = hub.queue();
-  assert.ok(a.pct === null && a.label === 'TV: is Emilio Fernando Azcarraga Jean management? (13D 2026-06-03, stake not known)', JSON.stringify(a));
+  assert.ok(a.pct === null && a.label === 'Does Emilio Fernando Azcarraga Jean have a role at TV, and what is it? (13D 2026-06-03, stake not known)', JSON.stringify(a));
   assert.ok(b.pct === 18.147 && b.label.endsWith('18.1% of the shares)'));
   const h2 = hub.D.card(a);
-  assert.ok(h2.includes('stake not known') && h2.includes('the stake isn&#39;t known, so TV&#39;s management score stays as it is') && !/1509|15,099/.test(h2), h2);
+  assert.ok(h2.includes('stake not known') && h2.includes('the size of the stake isn&#39;t known, so TV&#39;s management score stays as it is') && !/1509|15,099/.test(h2), h2);
   assert.ok(hub.D.card(old).includes('stake not known'), 'and not when an old card is drawn as it is');
   const E = hub.D._role.effect;
   assert.ok(E({ ticker: 'X', pct: 3, counted: 0 }, true).includes('adds 3 points') && E({ ticker: 'X', pct: 3, counted: 3 }, true).includes('adds 3 points')
-    && E({ ticker: 'X', pct: 9, counted: 6 }, true).includes('already has these points') && E({ ticker: 'X', pct: 9 }, true).includes('+3') && E({ ticker: 'X', pct: 9, counted: 0 }, false).startsWith('Not counted'));
+    && E({ ticker: 'X', pct: 9, counted: 6 }, true).includes('already has these points') && E({ ticker: 'X', pct: 9 }, true).includes('+3') && E({ ticker: 'X', pct: 9, counted: 0 }, false).startsWith("The stake isn't counted"));
 });
 
 test('Z370 a role goes with the answer: saved with its dates, source and note; plain Yes and No as before', () => {
   let h = holderHub({ queue: [TV_CARD] });
   const id = TV_CARD.id, set = (hub, o) => Object.entries(o).forEach(([k, v]) => hub.D.role(id, k, v));
   h.D.openRole(id, true);
-  assert.ok(h.D.card(TV_CARD).includes('drv-role') && h.D.card(TV_CARD).includes('Pick a role, or answer with Yes or No above.'));
+  assert.ok(h.D.card(TV_CARD).includes('drv-role') && h.D.card(TV_CARD).includes('Pick the role</option>'));
   set(h, { role: 'Chairman', from: '1997', source: 'https://www.forbes.com/profile/x/?sh=1', note: 'on leave since 2024' });
   const c = h.D.card(TV_CARD);
-  assert.ok(c.includes('value="1997"') && c.includes('Save as management') && c.includes('That adds 6 points'), 'what was typed stays when the hub redraws');
-  assert.ok(!c.includes('Yes - management') && c.includes('Cancel'), 'a plain Yes beside a picked role would drop what was typed');
+  assert.ok(c.includes('value="1997"') && c.includes('>Save the role<') && c.includes('That adds 6 points'), 'what was typed stays when the hub redraws');
+  assert.ok(!c.includes('Yes, role not known') && c.includes('Cancel'), 'a plain Yes beside a picked role would drop what was typed');
   assert.ok(c.includes('Public in the leadership list, as entered by Collin: Chairman, from 1997, the link to forbes.com. Only you see your note.'), c);
   h.D.saveRole(id);
   assert.ok(h.resolved()[id + '#yes'] && h.resolved()[id] && !h.queue().length, 'answered');
   const r = h.log()[0];
-  assert.deepStrictEqual(JSON.parse(JSON.stringify([r.id, r.k, r.t, r.v, r.a, r.w, r.more])), [id, 'holder', 'TV', 'yes', 'yes', 'Management',
+  assert.deepStrictEqual(JSON.parse(JSON.stringify([r.id, r.k, r.t, r.v, r.a, r.w, r.more])), [id, 'holder', 'TV', 'yes', 'yes', 'Has a role',
     { role: 'Chairman', from: '1997', source: 'https://www.forbes.com/profile/x/?sh=1', note: 'on leave since 2024' }]);
-  // former, a family tie, a controlling stake: never management, said before it is saved
-  for (const [o, said] of [[{ role: 'CEO', status: 'former', from: '1997', to: '2018' }, 'A former role is not counted as management.'], [{ role: 'CEO', to: '2018' }, 'A former role is not counted as management.'],
-    [{ role: 'Controlling holder' }, 'Controlling holder is not an office'], [{ role: 'Family member', status: 'current' }, 'Family member is not an office']]) {
+  // former, a family tie, a controlling stake: never counted, said before it is saved
+  for (const [o, said] of [[{ role: 'CEO', status: 'former', from: '1997', to: '2018' }, "A former role doesn&#39;t count."], [{ role: 'CEO', to: '2018' }, "A former role doesn&#39;t count."],
+    [{ role: 'Controlling holder' }, 'Controlling holder isn&#39;t an office at the company.'], [{ role: 'Family member', status: 'current' }, 'Family member isn&#39;t an office at the company.']]) {
     h = holderHub({ queue: [TV_CARD] });
     h.D.openRole(id, true); set(h, o);
     const html = h.D.card(TV_CARD);
-    assert.ok(html.includes(said) && html.includes('Save, not counted') && !html.includes('Save as management'), JSON.stringify(o) + html);
+    assert.ok(html.includes(said) && html.includes('Save, not counted') && !html.includes('>Save the role<'), JSON.stringify(o) + html);
     h.D.saveRole(id);
     assert.ok(h.resolved()[id + '#no'] && !h.resolved()[id + '#yes'], JSON.stringify(o));
-    assert.ok(h.log()[0].a === 'no' && h.log()[0].w === 'Not counted as management' && h.log()[0].more.role === o.role && (o.to ? h.log()[0].more.status === 'former' : true));
+    assert.ok(h.log()[0].a === 'no' && h.log()[0].w === 'Not counted in the score' && h.log()[0].more.role === o.role && (o.to ? h.log()[0].more.status === 'former' : true));
   }
   // a founder, or his own words: he says which
   h = holderHub({ queue: [TV_CARD] });
   h.D.openRole(id, true); set(h, { role: 'Founder' });
-  assert.ok(h.D.card(TV_CARD).includes('Counts as management?'));
+  assert.ok(h.D.card(TV_CARD).includes('Helps run it, or on the board now?'));
   h.D.saveRole(id);
-  assert.ok(h.queue().length === 1 && h.D.card(TV_CARD).includes('Say whether it counts as management: Yes or No.'), 'not saved until he says');
+  assert.ok(h.queue().length === 1 && h.D.card(TV_CARD).includes('Say whether this person helps run the company or sits on its board now: Yes or No.'), 'not saved until he says');
   set(h, { counts: 'yes' }); h.D.saveRole(id);
   assert.ok(h.resolved()[id + '#yes'] && h.log()[0].more.role === 'Founder');
   // the plain answers: one tap, no details
   h = holderHub({ queue: [TV_CARD] }); h.D.holder(id, 'no');
-  assert.ok(h.resolved()[id + '#no'] && h.log()[0].w === 'Outside holder' && !h.log()[0].more);
+  assert.ok(h.resolved()[id + '#no'] && h.log()[0].w === 'No role' && !h.log()[0].more);
 });
 
 test('Z370 a role that does not add up is not saved, and says why', () => {
   const { D } = holderHub({ queue: [TV_CARD] }), base = { role: 'CEO', own: '', status: '', from: '', to: '', source: '', note: '', counts: '' }, e = o => D._role.roleError({ ...base, ...o });
   assert.strictEqual(e({}), '');
-  assert.ok(e({ role: '' }).startsWith('Pick a role') && e({ role: 'own', own: ' ' }).startsWith('Write the role'));
+  assert.ok(e({ role: '' }).startsWith('Pick the role first') && e({ role: 'own', own: ' ' }).startsWith('Write the role'));
   assert.ok(e({ from: '97' }).startsWith('From needs') && e({ to: '2018-13' }).startsWith('To needs') && e({ from: '2019', to: '2018-05' }) === 'From is after To.' && e({ from: '2018-05', to: '2018' }) === '');
   assert.ok(e({ status: 'current', to: '2018' }).startsWith('To has passed') && e({ source: 'forbes.com' }).includes('https://') && e({ source: 'https://forbes.com/x' }) === '');
   assert.ok(holderHub({ withLog: false }).D._role.roleError(base).startsWith("The role can't be saved"), 'no history on the page: nothing is lost quietly');
@@ -5974,7 +5975,7 @@ test('Z370 a role that does not add up is not saved, and says why', () => {
 test('Z370 only the owner answers', () => {
   const h = holderHub({ owner: false, queue: [TV_CARD] });
   const c = h.D.card(TV_CARD);
-  assert.ok(!c.includes('<button') && c.includes('22.3% of TV'), 'a visitor sees the question, no buttons');
+  assert.ok(!/<button|<select|drv-role/.test(c) && c.includes('22.3% of TV'), 'a visitor sees the question, no buttons and no roles to pick');
   h.D.holder(TV_CARD.id, 'yes'); h.D.openRole(TV_CARD.id, true); h.D.saveRole(TV_CARD.id);
   assert.ok(!Object.keys(h.resolved()).length && !h.log().length && h.queue().length === 1);
 });
@@ -6007,7 +6008,7 @@ test('Z370 the leadership list: entered by Collin, in a part of its own, never i
   assert.deepStrictEqual(JSON.parse(JSON.stringify(rows.map(r => [r.name, r.role.title, r.answer, !!r.waiting]))), [['Denise Maerker', 'CEO <i>', 'no', false], ['Emilio Azcarraga', 'Chairman', 'yes', false], ['New One', 'Founder', 'no', true]]);
   const h = S._leadersHtml('TV', d, null, rows), i = h.indexOf('PEOPLE'), j = h.indexOf('ENTERED BY COLLIN · NOT FROM A FILING');
   assert.ok(i > 0 && j > i, 'under the filings\' people');
-  assert.ok(h.includes('entered by Collin 2026-12-30') && h.includes('href="https://www.forbes.com/profile/x/"') && h.includes('1997 → now') && h.includes('not counted as management in the score'), h.slice(j));
+  assert.ok(h.includes('entered by Collin 2026-12-30') && h.includes('href="https://www.forbes.com/profile/x/"') && h.includes('1997 → now') && h.includes('not counted in the management score'), h.slice(j));
   assert.ok(h.includes('CEO &lt;i&gt;') && !h.includes('javascript:') && h.includes('no source given') && h.includes("the filings' own record of this person is above") && h.includes('only on your device until the next SEC run'));
   assert.ok(/Denise Maerker<\/b>[^]*Director · [^]*reported/.test(h.slice(i, j)), 'the filing\'s own title is untouched');
   assert.strictEqual(S.ceoNow({ leadership: d.leadership }, 'Someone Else', '2026-12-30'), null, 'an entered CEO never names the page\'s CEO');
@@ -6040,11 +6041,11 @@ test('Z376 a new ticker\'s card: the company, its size, how many stories, their 
   assert.strictEqual(N.card(Object.assign({}, Z.adsk, { ticker: "A');alert(1)//" })), '');
   const v = reviewDevice({ queue: [Z.adsk, Z.ctas], owner: false }); v.DataReview.filter('news'); v.NewTickers.answer(Z.adsk.id, 'yes');
   h = v.DataReview.section([Z.adsk, Z.ctas]);
-  assert.ok(h.includes('<b>ADSK</b>') && !h.includes('Accept') && !h.includes('Decline') && v.loadReviewQueue().length === 2, 'a visitor reads the cards and decides nothing');
+  assert.ok(h.includes('<b>ADSK</b>') && !h.includes('Accept') && !h.includes('Decline') && v.loadReviewQueue().length === 0, 'z393: a visitor\'s browser keeps no card, and one drawn has no button');
   // the hub: its own chip, beside the other questions, never a bare 'reviewed'
   const D = d.DataReview, all = [Z.adsk, Z.ctas, Z.ivvx, Z369.person];
   h = D.section(all);
-  assert.ok(h.includes('New tickers · 3') && !h.includes('Accept all') && !h.includes('Mark these'), 'no bulk press before the filter is on');
+  assert.ok(D.chips(all).includes('New tickers · 3') && !h.includes('Accept all') && !h.includes('Mark these'), 'no bulk press before the filter is on');
   D.filter('news'); h = D.section(all);
   assert.ok(h.includes('✓ Accept all 3') && h.includes('✕ Decline all 3') && !h.includes('DGX'));
   d.tick(); N.answer(Z.adsk.id, 'yes'); d.tick(); N.answer(Z.ctas.id, 'no'); N.answer('newticker:NOPE', 'yes'); N.answer(Z.ivvx.id, 'maybe');
@@ -6054,7 +6055,7 @@ test('Z376 a new ticker\'s card: the company, its size, how many stories, their 
   assert.deepStrictEqual(log.map(x => [x.id, x.k, x.t, x.v, x.a, x.w]), [['newticker:ADSK', 'newticker', 'ADSK', 'yes', 'yes', 'Accepted, goes in TRAPP2-3'], ['newticker:CTAS', 'newticker', 'CTAS', 'no', 'no', 'Not for the app']]);
   assert.ok(log[0].q === Z.adsk.label && log[0].x.startsWith('Nasdaq stock, $64.2B'), 'what was asked and what the card showed');
   assert.strictEqual(d.ReviewLog.absorb(), 0, 'the #yes / #no beside the decision makes no second row');
-  assert.deepStrictEqual(d.loadReviewQueue().map(x => x.id), [Z.ivvx.id, Z369.person.id]);
+  assert.deepStrictEqual([...d.loadReviewQueue()].map(x => x.id), [Z.ivvx.id, Z369.person.id]);
 });
 
 test('Z376 accept or decline all: one press, one record that lists them; the other questions stay', async () => {
@@ -6063,7 +6064,7 @@ test('Z376 accept or decline all: one press, one record that lists them; the oth
   assert.strictEqual(d.loadReviewQueue().length, 4, 'not confirmed: nothing answered');
   d.appConfirm = async t => { d.asked = t; return true; }; await d.NewTickers.answerAll('yes');
   assert.ok(/Accept all 3 new tickers\?/.test(d.asked) && /nothing is added until you do/.test(d.asked), d.asked);
-  assert.deepStrictEqual(d.loadReviewQueue().map(x => x.id), [Z369.person.id]);
+  assert.deepStrictEqual([...d.loadReviewQueue()].map(x => x.id), [Z369.person.id]);
   const l = d.log(), r = d.loadReviewResolved();
   assert.ok(l.length === 1 && l[0].how === 'bulk' && l[0].w === 'Accepted, goes in TRAPP2-3' && l[0].items.map(x => x.t).join() === 'ADSK,CTAS,IVVX', JSON.stringify(l));
   assert.ok(['ADSK', 'CTAS', 'IVVX'].every(t => r[`newticker:${t}`] && r[`newticker:${t}#yes`]) && d.ReviewLog.absorb() === 0);
@@ -6091,7 +6092,7 @@ test('Z376 accepted tickers wait on a card with the lines to paste, until the fi
   const f = reviewDevice({ resolved: { 'newticker:ADSK': at, 'newticker:ADSK#yes': at, 'newticker:CTAS': at, 'newticker:CTAS#no': at } }); f.ReviewLog.absorb();
   assert.deepStrictEqual(f.log().map(x => [x.t, x.k, x.v, x.w]).sort(), [['ADSK', 'newticker', 'yes', 'Accepted'], ['CTAS', 'newticker', 'no', 'Not for the app']]);
   const ix = src('index.html');
-  assert.ok(ix.indexOf('src="newtickers.js?v=20260615z376"') > ix.indexOf('src="datareview.js?v=20260615z376"') && /src="reviewlog\.js\?v=20260615z(376|3[89]\d)"/.test(ix));
+  assert.ok(ix.indexOf('src="newtickers.js?v=20260615z376"') > ix.search(/src="datareview\.js\?v=20260615z(376|39\d)"/) && /src="reviewlog\.js\?v=20260615z(376|3[89]\d)"/.test(ix));
 });
 
 test('Z377 seven books: every list of the data repos names TRAPP2-5 and TRAPP2-6, and a stock that moved is found in its new book', () => {
@@ -6134,7 +6135,7 @@ function undoDevice(o = {}) {
   d.pushes = []; d._xtrappSoon = w => d.pushes.push(w); 
   vm.runInContext(src('reviewundo.js'), d);
   d.html = () => { d.bodyEl.innerHTML = ''; d.renderReviewHub(); return d.bodyEl.innerHTML; };
-  d.q = () => d.loadReviewQueue().map(x => x.id);
+  d.q = () => [...d.loadReviewQueue()].map(x => x.id);
   d.at = id => d.ReviewLog.rows().find(r => r.id === id || (r.items || []).some(x => x.id === id)).at;
   d.shown = () => JSON.parse(JSON.stringify(d.ReviewLog.rows().map(r => [r.id, r.a || '', r.g || ''])));
   d.press = (word, id) => { const h = d.html(), m = [...h.matchAll(/<button[^>]* onclick="ReviewUndo\.(\w+)\(([^"]*)\)"[^>]*>([^<]*)</g)].find(x => x[3].startsWith(word) && x[2].includes(id)); if (!m) throw new Error(`no button "${word}" for ${id}`);
@@ -6168,13 +6169,13 @@ test('Z384 Change answer: one tap where a question has two answers; any other op
   d.DataReview.person(Z.person.id, 'same'); d.tick(); d.DataReview.holder(Z.holder.id, 'no'); d.tick(); d.DataReview.filter('news'); d.NewTickers.answer(Z376.adsk.id, 'no'); d.DataReview.filter('all'); d.tick(); d.DataReview.useYahoo(Z.disagree.id); d.tick();
   d.DataReview.holder('holder:TV:x', 'yes', { role: 'Chairman', status: 'current', from: '1997', source: 'https://www.forbes.com/x/' });
   d.ReviewLog.go('answered');
-  d.press('Change to different people', Z.person.id); d.press('Change to management', Z.holder.id); d.press('Change to accepted', Z376.adsk.id);
+  d.press('Change to different people', Z.person.id); d.press('Change to yes, has a role', Z.holder.id); d.press('Change to accepted', Z376.adsk.id);
   const res = d.loadReviewResolved(), keys = Object.keys(res).filter(k => k.includes('#')).sort();
   assert.deepStrictEqual(keys, ['holder:TSLA:elon-musk#yes', 'holder:TV:x#yes', 'newticker:ADSK#yes', Z.person.id + '#different'].sort()); assert.ok([Z.person.id, Z.holder.id, Z376.adsk.id].every(id => res[id]), 'still answered, so not asked again');
   assert.deepStrictEqual(d.q(), []); assert.deepStrictEqual(JSON.parse(JSON.stringify(d.NewTickers.accepted())), ['ADSK']);
-  const now = d.log().slice(-3); assert.deepStrictEqual(now.map(r => [r.k, r.v, r.a, r.w]), [['person', 'no', 'different', 'Different people'], ['holder', 'yes', 'yes', 'Management'], ['newticker', 'yes', 'yes', 'Accepted, goes in TRAPP2-3']]);
+  const now = d.log().slice(-3); assert.deepStrictEqual(now.map(r => [r.k, r.v, r.a, r.w]), [['person', 'no', 'different', 'Different people'], ['holder', 'yes', 'yes', 'Has a role'], ['newticker', 'yes', 'yes', 'Accepted, goes in TRAPP2-3']]);
   assert.ok(now[0].q === Z.person.label && now[0].ref.names.length === 2 && now[0].c, 'the new record is whole: it can be undone too');
-  let h = d.html(); assert.ok(/Your answer: <b[^>]*>Management<[\s\S]*Before that: Outside holder[\s\S]*Changed to management\. The management score follows at the next SEC run/.test(h));
+  let h = d.html(); assert.ok(/Your answer: <b[^>]*>Has a role<[\s\S]*Before that: No role[\s\S]*Changed to yes, has a role\. The management score follows at the next SEC run/.test(h));
   const order = x => [...x.matchAll(/rvl-row" data-rvl="([^"]*)"/g)].map(m => m[1]).filter(id => [Z.person.id, Z.holder.id, Z.disagree.id].includes(id)); assert.deepStrictEqual(order(h), [Z.disagree.id, Z.holder.id, Z.person.id], 'a changed row stays where you pressed');
   d.ReviewLog.answer('all'); h = d.html(); assert.ok(!/rvl-now/.test(h)); assert.strictEqual(order(h)[2], Z.disagree.id, 'and moves to the top on the next look');
   d.press('Change to same person', Z.person.id); assert.ok(d.loadReviewResolved()[Z.person.id + '#same'] && !d.loadReviewResolved()[Z.person.id + '#different'], 'and back again');
@@ -6182,7 +6183,7 @@ test('Z384 Change answer: one tap where a question has two answers; any other op
   assert.ok(d.FinMerge.fixesFor('KO')['income|2025-12-31|revenue']);
   d.press('Change answer', Z.disagree.id); assert.deepStrictEqual(d.q(), [Z.disagree.id]); assert.strictEqual(d.ReviewLog.state.view, 'open'); assert.deepStrictEqual(JSON.parse(JSON.stringify(d.FinMerge.fixesFor('KO'))), {});
   d.ReviewLog.go('answered'); d.press('Change answer', 'holder:TV:x'); assert.deepStrictEqual(d.q(), ['holder:TV:x', Z.disagree.id]);
-  const f = d.DataReview.state.roles['holder:TV:x']; assert.ok(f.open && f.role === 'Chairman' && f.status === 'current' && f.from === '1997' && f.source === 'https://www.forbes.com/x/' && f.counts === 'yes', JSON.stringify(f));
+  const f = d.DataReview.state.roles['holder:TV:x']; assert.ok(f.role === 'Chairman' && f.status === 'current' && f.from === '1997' && f.source === 'https://www.forbes.com/x/' && f.counts === 'yes', JSON.stringify(f));
   assert.ok(/value="1997"/.test(d.html()), 'the form shows what was typed');
 });
 
@@ -6248,15 +6249,15 @@ test('Z384 what an answer changed is undone, kind by kind; a value you changed a
   assert.strictEqual(d.loadReviewQueue().find(x => x.id === Z.thesis2.id).thesisId, t.id);
 });
 
-test('Z384 answered before the card was kept: names bring the question back, a data check asks again, and one that can\'t come back has no button', () => {
+test('Z384 answered before the card was kept: a new ticker comes back from its id, a data check asks again, and one that can\'t come back has no button', () => {
   const at = '2026-12-30T18:00:00.000Z', ids = { 'person:DGX:davis+davis-james': 1, 'person:DGX:davis+davis-james#same': 1, 'holder:TV:slim-carlos': 1, 'holder:TV:slim-carlos#no': 1, 'newticker:CTAS': 1, 'newticker:CTAS#yes': 1, 'fin:T:missing:77': 1, 'wrap:stale-cpi:2026-12-20': 1, 'rev-news-1798650000000': 1 };
   const d = undoDevice({ resolved: Object.fromEntries(Object.keys(ids).map(k => [k, at])) }); d.ReviewLog.go('answered'); const h = d.html(), row = id => { const i = h.indexOf(`data-rvl="${id}"`), j = h.indexOf('rvl-row', i); return h.slice(i, j < 0 ? undefined : j); };
-  assert.ok(/Change to different people/.test(row('person:DGX:davis+davis-james')) && /Change to management/.test(row('holder:TV:slim-carlos')) && /Change to declined/.test(row('newticker:CTAS')));
+  assert.ok(/Change to different people/.test(row('person:DGX:davis+davis-james')) && /Change to yes, has a role/.test(row('holder:TV:slim-carlos')) && /Change to declined/.test(row('newticker:CTAS')));
   assert.ok(/Put back in Review</.test(row('fin:T:missing:77')) && !/Change/.test(row('fin:T:missing:77')) && /returns with the next data check/.test(row('fin:T:missing:77')));
-  assert.ok(!/<button/.test(row('wrap:stale-cpi:2026-12-20')) && /That day&#39;s check is over|That day's check is over/.test(row('wrap:stale-cpi:2026-12-20')) && !/<button/.test(row('rev-news-1798650000000')) && /So it can't go back to Review/.test(row('rev-news-1798650000000')));
+  assert.ok(!/<button/.test(row('wrap:stale-cpi:2026-12-20')) && /That day&#39;s check is over|That day's check is over/.test(row('wrap:stale-cpi:2026-12-20')) && !/<button/.test(row('rev-news-1798650000000')) && /Missing: the question, your answer, a way back\./.test(row('rev-news-1798650000000')));
   d.press('Put back in Review', 'person:DGX'); d.press('Put back in Review', 'holder:TV'); d.press('Put back in Review', 'newticker:CTAS'); d.press('Put back in Review', 'fin:T');
-  assert.deepStrictEqual(d.q(), ['newticker:CTAS', 'holder:TV:slim-carlos', 'person:DGX:davis+davis-james']); assert.deepStrictEqual(Object.keys(d.loadReviewResolved()).sort(), ['rev-news-1798650000000', 'wrap:stale-cpi:2026-12-20']);
-  d.ReviewLog.go('open'); const o = d.html(); assert.ok(/DataReview\.person\('person:DGX:davis\+davis-james','same'\)/.test(o) && /Slim Carlos/.test(o) && /NewTickers\.answer\('newticker:CTAS','yes'\)/.test(o), 'cards with their buttons');
+  assert.deepStrictEqual(d.q(), ['newticker:CTAS'], 'z388: no card from an id, whose words are sorted A to Z: the next data check asks with the names as they are written'); assert.deepStrictEqual(Object.keys(d.loadReviewResolved()).sort(), ['rev-news-1798650000000', 'wrap:stale-cpi:2026-12-20']);
+  d.ReviewLog.go('open'); const o = d.html(); assert.ok(!/Slim Carlos|Davis James/.test(h + o) && /returns with the next data check/.test(row('person:DGX:davis+davis-james')) && /sorted A to Z, not in the order they're written: davis · davis, james</.test(row('person:DGX:davis+davis-james')) && /NewTickers\.answer\('newticker:CTAS','yes'\)/.test(o), 'cards with their buttons');
   assert.strictEqual(d.ReviewLog.absorb(), 0, 'and no date-only row comes back');
   // a record z369 kept without the card: the fields it filled, open to fill again
   const e = undoDevice({ queue: [Object.assign({}, Z369.missing, { id: 'fin:T:missing:78' })] }); e.tick(); e.DataReview.suggested('fin:T:missing:78', 0); const l = e.log(); delete l[0].c; e.store['valuatio.reviewHistory.v1'] = JSON.stringify(l); e.store['valuatio.reviewQueue.v1'] = '[]';
@@ -6301,9 +6302,9 @@ test('Z384 the owner only: a visitor has no button, and calling the undo by hand
   d.owner = true; d.ReviewUndo.back(Z.person.id, '2026-01-01T00:00:00.000Z'); d.ReviewUndo.back('person:X:a+b', at); assert.strictEqual(JSON.stringify(d.store), before, 'nothing that is not on the list');
 });
 
-test('Z384 the kept cards stay small: a month and a fixed room, dropped before any answer, the same whichever list is joined first', () => {
+test('Z384 the kept cards stay small: a fixed room (z388: no longer only a month), dropped before any answer, the same whichever list is joined first', () => {
   const Z = Z369, d = undoDevice({}), L = d.ReviewLog, day = n => new Date(Date.parse('2026-12-30T19:00:00Z') - n * 864e5).toISOString(), rec = (i, n) => ({ id: 'person:T' + i + ':a+b', at: day(n), k: 'person', v: 'yes', a: 'same', w: 'Same person', q: 'q' + i, c: { detail: 'x'.repeat(2000) } });
-  const a = Array.from({ length: 120 }, (_, i) => rec(i, i / 10)), b = Array.from({ length: 120 }, (_, i) => rec(i + 60, (i + 60) / 10)).concat(rec(999, 31));
+  const a = Array.from({ length: 120 }, (_, i) => rec(i, i / 10)), b = Array.from({ length: 120 }, (_, i) => rec(i + 60, (i + 60) / 10)).concat(rec(999, 401));
   const one = L.merge(a, b), two = L.merge(b, a); assert.strictEqual(JSON.stringify(one), JSON.stringify(two)); assert.strictEqual(one.length, 181);
   assert.ok(!one[0].c && one[one.length - 1].c && one.filter(r => r.c).length < 150 && one.every(r => r.w === 'Same person')); assert.strictEqual(JSON.stringify(L.merge(one, a)), JSON.stringify(one), 'settled');
   L.save(one); assert.ok(d.store['valuatio.reviewHistory.v1'].length <= 300000 && L.load().every(r => r.q && !r.s), 'on the device the cards go first, the records stay whole');
@@ -6323,10 +6324,439 @@ test('Z384 the company page lets go of a role that was put back or changed befor
 test('Z384 wiring - after what it wraps, the versions raised, nothing sent by the module itself', () => {
   const ix = src('index.html'), at = f => ix.indexOf(`src="${f}?v=`), s = src('reviewundo.js');
   assert.ok(['app.js', 'reviewlog.js', 'finmerge.js', 'datareview.js', 'newtickers.js'].every(f => at(f) > 0 && at(f) < at('reviewundo.js')));
-  assert.ok(ix.includes('<script src="reviewundo.js?v=20260615z384"></script>') && ix.includes('src="reviewlog.js?v=20260615z384"') && ix.includes('src="secfilings.js?v=20260615z384"'));
+  assert.ok(/<script src="reviewundo\.js\?v=20260615z(38[4-9]|39\d|[4-9]\d\d)"><\/script>/.test(ix) && /src="reviewlog\.js\?v=20260615z(38[4-9]|39\d|[4-9]\d\d)"/.test(ix) && /src="secfilings\.js\?v=20260615z(38[4-9]|39\d|[4-9]\d\d)"/.test(ix));
   for (const f of ['loadReviewResolved', '_xtKeepHistory', 'renderReviewHub', 'loadArticleFixes', 'loadLeadershipOverrides', '_thesesLive', 'setOverride']) assert.ok(new RegExp(`\\n(async )?function ${f}\\(`).test(src('app.js')) && s.includes(f), f);
   for (const f of ['revertLeadershipEdit', 'revertNewsFix', 'newsReportRemove', 'restoreNewsArticle']) assert.ok(src('app.js').includes(`window.${f} = function`) && s.includes(f + ':'), f);
   assert.ok(!/fetch\(|supabase|XMLHttp/i.test(s.replace(/^\s*\/\/.*$/gm, '')));
+});
+
+// ------------------------------------------------------------------------------------------------ Z393 ---
+// The whole Review list: TRAPP2-ANALYTICS writes two files since z392 (open.json, errors first, and rest.json, every other card).
+const feedCard = (i, o) => Object.assign({ id: `fin:T${i}:missing:1`, source: 'Financials audit', area: 'Financials', kind: 'missing', sev: 'watch', ticker: `T${i}`, label: `T${i}: 1 financial field missing`, detail: 'x'.repeat(600), fields: [{ stmt: 'income', period: '2025-12-31', field: 'revenue', label: 'Revenue' }] }, o);
+function feedDevice(files, o) {                 // a device whose raw.githubusercontent holds these files
+  const d = undoDevice(o), other = d.fetch;
+  d.asked = [];
+  d.fetch = async (u, x) => {
+    const m = /data\/review\/(\w+)\.json/.exec(u);
+    if (!m) return other(u, x);
+    d.asked.push(m[1]);
+    const f = files[m[1]];
+    return f ? { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(f)) } : { ok: false, status: 404 };
+  };
+  d.stored = () => JSON.parse(d.store['valuatio.reviewQueue.v1'] || '[]');
+  return d;
+}
+const feedFile = (items, o) => Object.assign({ _schema: 'valuatio-review-feed/v1', build: 'z392', generatedAt: '2026-12-30T18:00:00Z', items, counts: { open: items.length } }, o);
+
+test('Z393 Review reads both files: every card, none twice, and this browser stores none of them', async () => {
+  const first = Array.from({ length: 500 }, (_, i) => feedCard(i, i < 47 ? { sev: 'error' } : null)), rest = [feedCard(499)].concat(Array.from({ length: 434 }, (_, i) => feedCard(1000 + i)));
+  const files = { open: feedFile(first, { counts: { open: 500, rest: 434 } }), rest: feedFile(rest, { held: { fin: [{ t: 'ZZ', n: 1, why: 'x' }] } }) };
+  const d = feedDevice(files, { queue: [Z369.edit, feedCard(7, { feed: true }), feedCard(5000, { feed: true })] }), R = d.DataReview;      // an item of your own, and two cards an older version stored
+  await R.sync(true);
+  assert.deepStrictEqual(d.asked.sort(), ['open', 'rest']);
+  assert.strictEqual(d.q().length, 935); assert.strictEqual(new Set(d.q()).size, 935);
+  assert.ok(!d.q().includes('fin:T5000:missing:1'), 'cleared at the source: gone, and not marked as decided'); assert.deepStrictEqual(Object.keys(d.loadReviewResolved()), []);
+  assert.deepStrictEqual(d.stored().map(x => x.id), [Z369.edit.id], 'only your own item is stored');
+  assert.strictEqual(R.state.feed.held.fin[0].t, 'ZZ');
+  // an answer on a card of the second file: decided, recorded whole, and nothing else moves
+  d.tick(); R.done('fin:T1200:missing:1');
+  assert.strictEqual(d.q().length, 934); assert.deepStrictEqual(Object.keys(d.loadReviewResolved()), ['fin:T1200:missing:1']);
+  assert.ok(d.log()[0].q.startsWith('T1200') && d.stored().length === 1);
+  await R.sync(true); assert.strictEqual(d.q().length, 934, 'the next read leaves it answered');
+  // put back: it's in Review again, stored until the pipelines ask it themselves
+  d.ReviewLog.go('answered'); d.press('Put back in Review', 'fin:T1200:missing:1');
+  assert.ok(d.q()[0] === 'fin:T1200:missing:1' && d.q().length === 935 && d.stored().length === 2);
+  await R.sync(true); d.html(); assert.ok(d.q().length === 935 && new Set(d.q()).size === 935 && d.stored().length === 2);
+  files.rest.items = files.rest.items.filter(x => x.ticker !== 'T1200'); d.tick(3 * 864e5); await R.sync(true); d.html();
+  assert.ok(!d.q().includes('fin:T1200:missing:1') && d.stored().length === 1, 'days later the source has cleared it: gone here too');
+});
+
+test('Z393 a value you entered leaves its card at once and stays away until the audit has read it; another device\'s items join without storing the feed', async () => {
+  const two = feedCard(1, { fields: [{ stmt: 'income', period: '2025-12-31', field: 'revenue', label: 'Revenue' }, { stmt: 'income', period: '2025-12-31', field: 'grossProfit', label: 'Gross profit' }] });
+  const d = feedDevice({ open: feedFile([two, feedCard(2)]) }, { inputs: { 'drv-fin_T1_missing_1-0': '32.2B' }, gh: { text: JSON.stringify({ reviewQueue: [Z369.edit] }), n: 1 } }), R = d.DataReview;
+  await R.sync(true); assert.strictEqual(R.state.short, null, 'no second file yet, and none was promised: nothing to say');
+  const left = () => { const c = [...d.loadReviewQueue()].find(x => x.ticker === 'T1'); return c && [...c.fields].map(f => f.field); };
+  R.save(two.id); assert.deepStrictEqual(left(), ['grossProfit']);
+  await R.sync(true); assert.deepStrictEqual(left(), ['grossProfit'], 'the feed still lists it: not asked again');
+  d.load(); assert.deepStrictEqual(d.q().sort(), [Z369.edit.id, 'fin:T1:missing:1', 'fin:T2:missing:1'].sort()); assert.deepStrictEqual(d.stored().map(x => x.id), [Z369.edit.id]);
+  d.tick(4 * 864e5); await R.sync(true); assert.deepStrictEqual(left(), ['revenue', 'grossProfit'], 'the audit still misses it days later: it shows again');
+});
+
+test('Z393 an edit made while more than 500 cards are open leaves every one of them open (a cut at 500 marked the rest as decided)', async () => {
+  const d = feedDevice({ open: feedFile(Array.from({ length: 700 }, (_, i) => feedCard(i))) });
+  await d.DataReview.sync(true);
+  d.recordFieldEdit('GE', 'sector', 'Industrials', { queueReview: true, source: 'editor' });
+  assert.deepStrictEqual(Object.keys(d.loadReviewResolved()), []);
+  assert.strictEqual(d.q().filter(x => x.startsWith('fin:')).length, 700);
+});
+
+test('Z393 the second file is missing though the first one promises more: Review says so; a visitor\'s browser reads and keeps nothing', async () => {
+  const d = feedDevice({ open: feedFile([feedCard(1)], { counts: { open: 1, rest: 247 } }) });
+  await d.DataReview.sync(true);
+  assert.ok(d.html().includes("247 more cards are in a second file that didn't load (404), so press Re-read"), d.html().slice(0, 1500));
+  const v = feedDevice({ open: feedFile([feedCard(1)]) }, { owner: false, queue: [feedCard(3, { feed: true }), Z369.post] });
+  assert.deepStrictEqual(v.stored().map(x => x.id), ['post-1'], 'what older versions stored is cleared');
+  await v.DataReview.sync(true); v.html();
+  assert.deepStrictEqual(v.asked, []); assert.deepStrictEqual(v.q(), ['post-1']);
+});
+
+// ------------------------------------------------------------------------------------------------ Z388 ---
+// Answers that were saved without their question. A device as undoDevice() makes it plus reviewfind.js, and a GitHub that has a past:
+// XTRAPP's file and the data checks' feed as they were at each save ({ at, cards }), read through its commits.
+function findDevice(o = {}) {
+  const d = undoDevice(o), vm = require('vm'), past = { XTRAPP: [], 'TRAPP2-ANALYTICS': [], rest: [], same: [], holders: [] }, was = d.fetch;
+  d.past = past; d.asks = []; d.tombMap = {}; d.recordXtrappTombstone = (...x) => { d.tombs.push(x.join(':')); d.tombMap[x.join(':')] = d.Date.now(); }; d.loadXtrappTombstones = () => d.tombMap;
+  d._gcXtrappTombstones = x => x; d.loadThesisTombstones = () => d.deadTheses; d.deadTheses = {}; d._thesisTombstone = id => { d.deadTheses[id] = new Date(d.Date.now()).toISOString(); }; d.postList = []; d.loadPosts = () => d.postList;
+  d.acceptPost = (p, s) => d.postList.unshift({ text: p.text, sentiment: s, acceptedAt: new Date(d.Date.now()).toISOString() });
+  d.fetch = async (u, x = {}) => {
+    const m = /repos\/[^/]+\/([\w-]+)\/(commits|contents)(?:\/[^?]*)?\?(.*)$/.exec(u); if (!m || !/until|ref=/.test(m[3]) || (/ref=main/.test(m[3]) && !/decisions\.json/.test(u))) return was(u, x);
+    if (/decisions\.json/.test(u)) { const j = (d.decided || {})[/holders/.test(u) ? 'holder' : 'person']; return j ? { ok: true, status: 200, json: async () => j } : { ok: false, status: 404 }; }
+    if (d.offline) throw new Error('offline'); d.asks.push(`${m[1]} ${m[2]}`); const q = new URLSearchParams(m[3]), U = decodeURIComponent(u), list = /rest\.json/.test(U) ? past.rest : /same_person/.test(U) ? past.same : /sec\/holders/.test(U) ? past.holders : past[m[1]];
+    if (m[1] === 'XTRAPP' && !(x.headers && x.headers.Authorization)) return { ok: false, status: 404 };
+    const out = m[2] === 'commits' ? list.filter(c => Date.parse(c.at) <= Date.parse(q.get('until'))).sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, +q.get('per_page')).map(c => ({ sha: 'c' + c.at, commit: { committer: { date: c.at } } }))
+      : (c => (m[1] === 'XTRAPP' ? { reviewQueue: c.cards } : { items: c.cards }))(list.find(c => 'c' + c.at === q.get('ref')));
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(out)) };
+  };
+  d.saved = (repo, at, cards) => past[repo].push({ at, cards: JSON.parse(JSON.stringify(cards)) });
+  // a tab opened before z369: the same buttons, no history - an answer leaves its id and a time
+  d.oldTab = fn => { const L = d.ReviewLog; d.ReviewLog = undefined; try { return fn(); } finally { d.ReviewLog = L; } };
+  vm.runInContext(src('reviewfind.js'), d);
+  return d;
+}
+const text = h => h.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
+const FED = new Set(['person', 'holder', 'missing', 'manual', 'disagree', 'symbols', 'ledger', 'wrap', 'fin', 'newticker', 'company']);
+// one card of every kind Review knows, and the press that answers it
+const Z388 = (() => {
+  const Z = Z369, on = (c, x) => Object.assign({}, c, x), dc = (kind, id, x) => on({ id, type: 'dataCheck', feed: true, kind, source: 'Market Wrap', ticker: 'T', label: `${kind} to look at`, detail: 'why it is here' }, x), opt = (a, b) => [{ label: 'Yes', action: a }, { label: 'No', action: b }];
+  return {
+    person: [Z.person, (d, c) => d.DataReview.person(c.id, 'same'), 'yes|Same person'], holder: [Z.holder, (d, c) => d.DataReview.holder(c.id, 'no'), 'no|No role'],
+    newticker: [Z376.adsk, (d, c) => d.NewTickers.answer(c.id, 'yes'), 'yes|Accepted'], missing: [on(Z.missing, { feed: true, fields: Z.missing.fields.slice(0, 1) }), (d, c) => d.DataReview.suggested(c.id, 0), 'yes|Used the suggested value'],
+    manual: [on(Z.manual, { feed: true }), (d, c) => d.DataReview.useSec(c.id), "chg|Used the SEC's"], disagree: [on(Z.disagree, { feed: true }), (d, c) => d.DataReview.useYahoo(c.id), "chg|Used Yahoo's"],
+    symbols: [dc('symbols', 'symbols:TRAPP2-2:01ab', { book: 'TRAPP2-2', lines: [{ line: 3, symbol: 'X', suggest: 'Y' }] }), (d, c) => d.DataReview.done(c.id), 'seen|Marked reviewed'], ledger: [dc('ledger', 'ledger:GE-2026-10-29-x'), (d, c) => d.DataReview.done(c.id), 'seen|Marked reviewed'],
+    wrap: [Z.wrap, (d, c) => d.DataReview.done(c.id), 'seen|Marked reviewed'], fin: [dc('fin', 'fin:JNJ:stale:x', { source: 'Financials audit', area: 'Financials' }), (d, c) => d.DataReview.done(c.id), 'seen|Marked reviewed'], company: [dc('company', 'company:PXD:2026-05-03'), (d, c) => d.DataReview.done(c.id), 'seen|Marked reviewed'],
+    xchk: [dc('xchk', 'xchk:MU:eps:2026-11-30', { feed: false, source: 'Your Google Sheet' }), (d, c) => d.DataReview.done(c.id), 'seen|Marked reviewed'],
+    news: [Z.news2, (d, c) => d.reviewNewsFix(c.id), 'chg|Ticker fixed to F'], newsFix: [Z.fix, (d, c) => d.reviewGenericOption(c.id, 1), 'no|Revert'],
+    newsRemoved: [{ id: 'rev-newsRemoved-1798650000011', type: 'newsRemoved', key: 'https://x/11', ticker: 'GM', label: 'Removed article (GM): GM', detail: 'Source: AP', options: opt('confirmNewsRemoval', 'restoreNewsArticle') }, (d, c) => d.reviewGenericOption(c.id, 0), 'yes|'],
+    newsReport: [{ id: 'rev-newsReport-1798650000012', type: 'newsReport', key: 'https://x/12', ticker: 'GM', label: 'Reported article: GM', options: opt('newsReportKeep', 'newsReportRemove') }, (d, c) => d.reviewGenericOption(c.id, 1), 'no|'],
+    leadershipEdit: [{ id: 'rev-leadershipEdit-1798650000013', type: 'leadershipEdit', key: 'GM:Mary Barra', ticker: 'GM', label: 'Leadership edit (GM): Mary Barra', options: opt('approveLeadershipEdit', 'revertLeadershipEdit') }, (d, c) => d.reviewGenericOption(c.id, 0), 'yes|'],
+    thesis: [on(Z.thesis, { id: 'rev-thesis-1798650000014' }), (d, c) => d.reviewThesisFlip(c.id), 'chg|Direction flipped to below'], fieldEdit: [Z.edit, (d, c) => d.reviewFieldEditReject(c.id), 'no|Reverted to the source'],
+    sentiment: [on(Z.post, { id: 'rev-sentiment-1798650000015' }), (d, c) => d.reviewConfirm(c.id, 'bearish'), 'chg|Bearish, where the model read bullish'], ticker: [on(Z.which, { id: 'rev-ticker-1798650000016', primaryTicker: 'META' }), (d, c) => d.reviewConfirm(c.id, 'bullish'), 'yes|Bullish'],
+    grade: [Z.grade, (d, c) => d.reviewDismiss(c.id, 'ok'), 'yes|'],
+  };
+})();
+function seed(d) {                             // what stands behind the cards: the article a fix is on, a person, a thesis, an edit, a value of yours
+  d.saveArticleFixes({ 'https://x/9': { verdict: 'fixed', tickers: ['GM'], ts: Date.parse('2026-12-30T18:00:00Z') } }); d.saveArticleStates({ 'https://x/11': { status: 'dismissed', ts: 1 } });
+  d.saveLeadershipOverrides({ people: { 'mary-barra': { slug: 'mary-barra', name: 'Mary Barra' } } }); d.state.probability.theses = [{ id: 't1', ticker: 'MU', strike: 200, direction: 'above', targetDate: '2027-06-30T00:00:00Z', sourceText: 'MU 200 by June', snapshots: [] }];
+  d.setOverride('BRK-B', 'sector', 'Financials', { source: 'editor' }); d.FinMerge.setFix('AVGO', 'income|2026-10-31|revenue', { value: 5.1e10 });
+}
+
+test('Z388 answers of every kind given in an old tab come back whole: the question from the saved copies, the answer from what the press wrote, and a way back', async () => {
+  const cards = Object.values(Z388).map(x => x[0]), d = findDevice({ queue: cards, inputs: { 'newsfix-rev-news-1798650000001': 'f' } }); seed(d);
+  d.saved('XTRAPP', '2026-12-30T18:59:30Z', cards.filter(c => !c.feed)); d.saved('TRAPP2-ANALYTICS', '2026-12-30T18:45:00Z', cards.filter(c => c.feed));
+  d.oldTab(() => { for (const [c, press] of Object.values(Z388)) { d.tick(); press(d, c); } }); d.tick();
+  assert.strictEqual(d.log().length, 0, 'the old tab kept nothing but ids and times'); assert.strictEqual(d.loadReviewQueue().length, 0);
+  d.ReviewLog.go('answered'); assert.strictEqual(d.log().filter(r => r.old).length, cards.length);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await d.ReviewFind.run())), { back: cards.length, not: 0 });
+  assert.deepStrictEqual(d.asks.reduce((c, a) => Object.assign(c, { [a]: (c[a] || 0) + 1 }), {}), { 'XTRAPP commits': 1, 'XTRAPP contents': 1, 'TRAPP2-ANALYTICS commits': 1, 'TRAPP2-ANALYTICS contents': 1 }, 'one saved copy serves them all');
+  const log = d.log(), GUESS = { newsRemoved: 'yes', newsReport: 'no', leadershipEdit: 'yes', grade: 'seen' };
+  for (const [k, [c, , said]] of Object.entries(Z388)) {
+    const r = log.find(x => x.id === c.id); assert.ok(r && r.k === k && !r.old && r.q && r.c && r.got, k);
+    if (GUESS[k]) assert.strictEqual(r.v, GUESS[k], k); else assert.ok(`${r.v}|${r.w}`.startsWith(said), `${k}: ${r.v}|${r.w}`);
+    assert.deepStrictEqual(plainCard(d.ReviewLog.card(r)), plainCard(k === 'newticker' ? Object.assign({}, c, { stories: c.stories.slice(0, 1) }) : c), k + ': the card as it was');
+    assert.deepStrictEqual([...d.ReviewLog.lacks(r)], [], k);
+  }
+  assert.strictEqual(d.ReviewLog.faults().length, 0);
+  const h = text(d.html()); assert.ok(h.includes(`${cards.length} older answers had been saved with only the time. ${cards.length} are back in full: `) && /1 News ticker/.test(h) && !/Answer not saved/.test(h) && /Your answer, worked out: The edit stayed \(approved or skipped\)/.test(h) && /News ticker · FORD/.test(h));
+  // the news answer goes back: the ticker fix it made is gone, the question is open again
+  assert.ok(d.loadArticleFixes()['https://x/2']); await d.press('Put back in Review', Z369.news2.id); assert.ok(!d.loadArticleFixes()['https://x/2'] && d.q()[0] === Z369.news2.id && d.tombs.includes('fix:https://x/2'));
+  assert.strictEqual(await d.ReviewFind.run(), null, 'nothing left to look for: GitHub is not asked again'); assert.strictEqual(d.asks.length, 4);
+});
+
+test('Z388 a row in no saved copy says why and what to do; a news answer still comes back from its ticker fix, but never from a guess', async () => {
+  const Z = Z369, late = Object.assign({}, Z.news, { id: 'rev-news-1798657215000' }), fp = Object.assign({}, Z.edit, { id: 'rev-fieldedit-GE-1798657215001', ticker: 'GE' }), d = findDevice({ queue: [late, fp, Z.news3] });
+  d.saved('XTRAPP', '2026-12-30T18:59:30Z', [Z.news3]); d.tick();                                            // the other two were asked after the last save
+  d.oldTab(() => { d.reviewNewsConfirm(late.id); d.tick(); d.reviewDismiss(fp.id, 'keep'); d.tick(); d.reviewDismiss(Z.news3.id); }); d.tick(); d.ReviewLog.go('answered');
+  assert.ok(/3 answered items are missing the question, your answer or a way back/.test(text(d.ReviewLog.top())));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await d.ReviewFind.run())), { back: 2, not: 1 });
+  const r = id => d.log().find(x => x.id === id); assert.deepStrictEqual([r(late.id).got.q, r(late.id).w, r(late.id).q, r(late.id).ref.article], ['fix', 'All correct: AAPL', 'Apple opens a store', 'https://x/1']);
+  assert.deepStrictEqual([r(Z.news3.id).v, r(Z.news3.id).w, r(Z.news3.id).got.a], ['seen', 'Skipped', 'skip'], 'worked out: any other button would have saved a fix');
+  const f = JSON.parse(JSON.stringify(d.ReviewLog.faults())); assert.deepStrictEqual(f.map(x => [x.id, x.kind, x.t, x.lacks.join(), x.why]), [[fp.id, 'Field edit', 'GE', 'the question,your answer,a way back', 'It was asked and answered between two saves, so no saved copy has the question.']]);
+  d.ReviewLog.showFaults(); const h = d.html(); assert.ok(/To fix · 1/.test(h) && /ReviewFind\.again\(\)/.test(h) && /ReviewFind\.company\('GE'\)/.test(h) && (h.match(/rvl-row/g) || []).length === 1);
+  d.ReviewLog.go('open'); assert.ok(/1 answered item is missing the question/.test(text(d.html())), 'and Review says so on top');
+  assert.strictEqual(await d.ReviewFind.run(), null, 'not looked for again by itself'); d.saved('XTRAPP', '2026-12-30T19:00:59Z', [fp]); await d.ReviewFind.run(true); assert.ok(r(fp.id).c && !r(fp.id).miss, 'Look again finds what is there now');
+  // checked by you: no fault any more, the record stays
+  const e = findDevice({ queue: [fp] }); e.tick(); e.oldTab(() => e.reviewDismiss(fp.id)); e.ReviewLog.go('answered'); await e.ReviewFind.run(); assert.strictEqual(e.ReviewLog.faults().length, 1); e.ReviewFind.checked(fp.id, e.log()[0].at); assert.ok(!e.ReviewLog.faults().length && e.log().length === 1 && /You marked this as checked/.test(e.html()));
+  // two fixes within the same second, no card: not matched
+  const g = findDevice({ resolved: { 'rev-news-1798657215000': '2026-12-30T19:00:00.500Z' } }); g.saveArticleFixes({ a: { verdict: 'bad', tickers: [], headline: 'A', ts: Date.parse('2026-12-30T19:00:00.200Z') }, b: { verdict: 'fixed', tickers: ['B'], headline: 'B', ts: Date.parse('2026-12-30T19:00:00.400Z') } }); g.ReviewLog.go('answered'); await g.ReviewFind.run(); assert.ok(!g.log()[0].got && g.ReviewLog.faults().length === 1);
+});
+
+test('Z388 from now on: every kind of question Review knows keeps the question, the answer and a way back when it is answered', () => {
+  const kinds = [...(/const KIND = \{([\s\S]*?)\};/.exec(src('reviewlog.js'))[1]).matchAll(/(\w+): ['"]/g)].map(m => m[1]).sort(); assert.deepStrictEqual(Object.keys(Z388).sort(), kinds, 'a new kind needs its line in this test');
+  const cards = Object.values(Z388).map(x => x[0]), d = findDevice({ queue: cards, inputs: { 'newsfix-rev-news-1798650000001': 'f' } }); seed(d);
+  for (const [c, press] of Object.values(Z388)) { d.tick(); press(d, c); }
+  const log = d.log(); assert.strictEqual(log.length, cards.length);
+  for (const [k, [c]] of Object.entries(Z388)) { const r = log.find(x => x.id === c.id); assert.ok(r.k === k && r.q && r.w && r.v && r.v !== 'none' && r.c && !r.old, k); assert.deepStrictEqual([...d.ReviewLog.lacks(r)], [], k); assert.strictEqual(d.ReviewUndo.way(r, r), 'now', k); }
+  assert.deepStrictEqual([d.ReviewLog.faults().length, d.asks.length], [0, 0]); assert.ok(!/older answer|To fix/.test((d.ReviewLog.go('answered'), d.html())));
+  // and if one ever doesn't, it shows
+  d.ReviewLog.add({ id: 'post-9', k: 'sentiment', v: 'yes', a: 'bullish', w: 'Bullish' }); assert.deepStrictEqual(JSON.parse(JSON.stringify(d.ReviewLog.faults())).map(f => f.lacks[0]), ['the question']); assert.ok(/To fix · 1/.test(d.html()));
+  d.owner = false; d.ReviewLog.go('open'); assert.ok(!d.ReviewLog.faults().length && !/rvl-|To fix/.test(d.html()), 'the owner only');
+});
+
+test('Z388 a data check that was in the feed\'s second file is found there', async () => {
+  const Z = Z369, d = findDevice({ queue: [Z.person, Z.person2, Z.holder] }); d.saved('TRAPP2-ANALYTICS', '2026-12-30T18:45:00Z', [Z.person]); d.saved('rest', '2026-12-30T18:45:00Z', [Z.person2]); d.tick();
+  d.oldTab(() => { d.DataReview.person(Z.person.id, 'same'); d.DataReview.person(Z.person2.id, 'different'); d.DataReview.holder(Z.holder.id, 'yes'); }); d.ReviewLog.go('answered'); assert.deepStrictEqual(JSON.parse(JSON.stringify(await d.ReviewFind.run())), { back: 2, not: 1 });
+  const r = id => d.log().find(x => x.id === id); assert.deepStrictEqual([r(Z.person.id).q, r(Z.person2.id).q, r(Z.person2.id).w, r(Z.person2.id).got.q], [Z.person.label, Z.person2.label, 'Different people', 'feed']);
+  assert.ok(r(Z.holder.id).miss && r(Z.holder.id).w === 'Has a role' && !r(Z.holder.id).q); assert.deepStrictEqual(JSON.parse(JSON.stringify(d.ReviewLog.faults())).map(f => [f.id, f.lacks.join()]), [[Z.holder.id, 'the names as the filings write them']], 'in no file: your answer shows, and the missing name is something to fix');
+});
+
+test('Z388 a name is never shown in the order of its id: the names, the roles and the reason come from the feed, from the SEC data\'s own lists, or from the answers kept there', async () => {
+  const at = '2026-12-30T19:27:39.137Z', P = 'person:ULCC:stedke+stedke-trevor', P2 = 'person:DGX:davis+davis-james', H = 'holder:TV:azcarraga-emilio', H2 = 'holder:TV:slim-carlos', H3 = 'holder:TV:nobody', ids = { [P]: 'same', [P2]: 'different', [H]: 'yes', [H2]: 'no', [H3]: 'no' };
+  const d = findDevice({ resolved: Object.fromEntries(Object.entries(ids).flatMap(([i, a]) => [[i, at], [`${i}#${a}`, at]])) }), role = (title, source, asOf) => ({ title, source, asOf, start: null, status: 'reported' });
+  // z384 stored the id's order as if it were the name; that wording goes, on this device and from another one
+  d.store['valuatio.reviewHistory.v1'] = JSON.stringify([{ id: P, at, k: 'person', t: 'ULCC', q: "ULCC: one person or two? Stedke and Stedke Trevor (the names as the item's id spells them)", old: 1, v: 'yes', a: 'same', w: 'Same person' }]);
+  d.saved('same', '2026-12-30T12:23:19Z', [{ id: P, ticker: 'ULCC', a: { name: 'Stedke', roles: [role('Senior Vice President of Operations', '10-Q', '2026-08-07')] }, b: { name: 'Trevor J. Stedke', roles: [role('Sr. Vice President, Operations', 'Form 4', '2026-11-06')] }, why: 'one is written with the last name only', both: [] }]);
+  d.saved('holders', '2026-12-30T12:23:19Z', [{ id: H, ticker: 'TV', name: 'Emilio Azcarraga', kind: '13D', date: '2026-06-03', pct: 22.3, basis: 'filing' }]);
+  d.decided = { person: { decisions: { DGX: { 'davis+davis-james': { answer: 'different', names: ['J. E. Davis', 'James E. Davis'] } } } }, holder: { decisions: { TV: { nobody: { answer: 'no' } } }, earlier: [{ ticker: 'TV', key: 'slim-carlos', name: 'Carlos Slim', answer: 'yes' }] } };
+  d.ReviewLog.go('answered'); let h = text(d.html()); assert.ok(!/Stedke Trevor|Slim Carlos/.test(h) && !d.log().some(x => x.q));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await d.ReviewFind.run())), { back: 4, not: 1 }); const r = id => d.log().find(x => x.id === id);
+  assert.deepStrictEqual([P, P2, H, H2].map(i => [r(i).q, r(i).w, r(i).got.q]), [["ULCC: one person or two? 'Stedke' and 'Trevor J. Stedke'", 'Same person', 'sec'], ["DGX: one person or two? 'J. E. Davis' and 'James E. Davis'", 'Different people', 'decided'],
+    ['Does Emilio Azcarraga have a role at TV, and what is it? (13D 2026-06-03, 22.3%, by the filing)', 'Has a role', 'sec'], ['Does Carlos Slim have a role at TV, and what is it?', 'No role', 'decided']]);
+  h = text(d.html()); assert.ok(/'Stedke' - Senior Vice President of Operations \(10-Q, as of 2026-08-07\) · 'Trevor J\. Stedke' - Sr\. Vice President, Operations \(Form 4, as of 2026-11-06\)/.test(h) && /Why it was asked: one is written with the last name only\./.test(h) && /the names from the answers the SEC data keeps, your answer was kept/.test(h));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(d.ReviewLog.faults())).map(f => [f.id, f.lacks.join()]), [[H3, 'the names as the filings write them']]); assert.ok(/The item's id only has the words of the name, sorted A to Z, not in the order they're written: nobody/.test(h));
+  await d.press('Put back in Review', P); assert.deepStrictEqual([d.loadReviewQueue()[0].id, d.loadReviewQueue()[0].names], [P, ['Stedke', 'Trevor J. Stedke']]);
+});
+
+test('Z388 answers spread over months: what one go can\'t reach is looked for the next time, never called not found', async () => {
+  const id = i => `person:T${i}:a+a-b`, at = i => new Date(Date.parse('2026-09-01T12:00:00Z') + i * 864e5).toISOString(), N = 50, d = findDevice({ resolved: Object.fromEntries(Array.from({ length: N }, (_, i) => [[id(i), at(i)], [id(i) + '#same', at(i)]]).flat()) });
+  for (let i = -40; i < N; i++) d.saved('same', at(i - 0.5), Array.from({ length: N }, (_, j) => ({ id: id(j), ticker: 'T' + j, a: { name: 'A' }, b: { name: 'Bo A' }, why: 'x', both: [] })).slice(Math.max(0, i)));
+  d.ReviewLog.go('answered'); const n = []; for (let i = 0; i < 4; i++) { d.asks.length = 0; const r = await d.ReviewFind.run(); if (!r) break; n.push([r.back, r.not]); assert.ok(d.asks.length <= 60); }
+  assert.deepStrictEqual([n.reduce((s, x) => s + x[0], 0), n.reduce((s, x) => s + x[1], 0)], [N, 0]); assert.ok(d.log().every(r => /'A' and 'Bo A'/.test(r.q)));
+});
+
+test('Z388 an old tab on another device: its bare answers are made whole here, and its save can\'t drop the answers this device keeps', async () => {
+  const Z = Z369, gh = {}, a = findDevice({ gh, queue: [Z.news, Z.news2, Z.person] }), b = findDevice({ gh, queue: [Z.news, Z.news2, Z.person] }); a.saved('XTRAPP', '2026-12-30T18:59:30Z', [Z.news, Z.news2]);
+  a.tick(); a.reviewNewsConfirm(Z.news.id); await a.pushXtrappToGitHub({ auto: true });
+  b.tick(120000); b.oldTab(() => b.reviewNewsBad(Z.news2.id)); const f = JSON.parse(gh.text); delete f.reviewHistory; Object.assign(f.reviewResolved, b.loadReviewResolved()); gh.text = JSON.stringify(f); gh.n++;   // what z368 wrote: no reviewHistory
+  a.tick(240000); a.load(); a.saveArticleFixes(Object.assign(a.loadArticleFixes(), b.loadArticleFixes())); assert.deepStrictEqual(a.log().map(r => [r.id, !!r.old]), [[Z.news.id, false], [Z.news2.id, true]]);
+  await a.ReviewFind.run(); assert.deepStrictEqual(a.log().map(r => r.w), ['All correct: AAPL', 'Bad article, hidden from future pulls']); await a.pushXtrappToGitHub({ auto: true });
+  const c = findDevice({ gh }); c.load(); assert.deepStrictEqual(c.log().map(r => [r.q, r.v, !!r.c]), [['Apple opens a store', 'yes', true], ['Ford recalls trucks', 'no', true]], 'a third device has both, whole, without asking'); assert.strictEqual(c.asks.length, 0);
+});
+
+test('Z388 a card this device let go is fetched when you put it back; if it can\'t be read, nothing is changed and it says so', async () => {
+  const Z = Z369, d = findDevice({ queue: [Z.edit, Z.post] }); d.saved('XTRAPP', '2026-12-30T18:59:30Z', [Z.edit, Z.post]); d.setOverride('BRK-B', 'sector', 'Financials', { source: 'editor' }); d.tick(); d.reviewFieldEditReject(Z.edit.id);
+  const l = d.log(); delete l[0].c; d.store['valuatio.reviewHistory.v1'] = JSON.stringify(l); const r = d.log()[0]; assert.strictEqual(d.ReviewUndo.way(r, r), 'find'); assert.strictEqual(d.ReviewLog.faults().length, 0);
+  d.offline = true; d.ReviewLog.go('answered'); await d.press('Put back in Review', Z.edit.id); assert.ok(/couldn't be read, so nothing was changed/.test(text(d.html())) && !d.getOverride('BRK-B', 'sector') && d.q().length === 1);
+  d.offline = false; await d.press('Put back in Review', Z.edit.id); assert.deepStrictEqual([d.getOverride('BRK-B', 'sector').value || d.getOverride('BRK-B', 'sector'), d.q()[0]], ['Financials', Z.edit.id]);
+});
+
+test('Z388 a waiting question can\'t leave Review unanswered: one manual edit with over 500 waiting, and two cards made in the same millisecond', () => {
+  const lots = Array.from({ length: 928 }, (_, i) => ({ id: 'rev-news-' + (1798650000000 + i), type: 'news', headline: 'h' + i, articleKey: 'https://y/' + i })), d = findDevice({ queue: lots }); d.recordFieldEdit('GE', 'ceo', 'Larry Culp', { oldValue: 'X' });
+  assert.strictEqual(d.loadReviewQueue().length, 929); assert.deepStrictEqual([Object.keys(d.loadReviewResolved()).length, d.log().length], [0, 0]);
+  const vm = require('vm'), e = findDevice({}); e.getArticleFix = () => null; vm.runInContext(['_reviewNewId', 'queueArticleForReview', 'flagForReview'].map(n => extract(n)).join('\n'), e);
+  for (let i = 0; i < 3; i++) { e.queueArticleForReview({ url: 'https://z/' + i, headline: 'n' + i }); e.flagForReview('newsReport', { key: 'k' + i }); } const ids = e.loadReviewQueue().map(x => x.id); assert.ok(ids.length === 6 && new Set(ids).size === 6 && ids.every(i => /^rev-(news|newsReport)-\d{13}$/.test(i)));
+  e.tick(); e.reviewNewsBad(ids.find(i => /news-/.test(i))); assert.strictEqual(e.loadReviewQueue().length, 5, 'one answer takes one card');
+});
+
+test('Z388 a tab older than the site says so in Review, the owner\'s only; GitHub refusing the token is said too', async () => {
+  const d = findDevice({ queue: [Z369.news] }), page = v => `<script src="app.js?v=${v}"></script>\n<script src="reviewlog.js?v=${v}"></script>`; let live = 'z1', n = 0; const was = d.fetch; d.fetch = async (u, o) => (/^index\.html/.test(u) ? (n++, { ok: true, text: async () => page(live) }) : was(u, o));
+  d.document.querySelectorAll = s => (s === 'script[src]' ? ['app.js?v=z1', 'reviewlog.js?v=z1', 'other.js?v=9'].map(x => ({ getAttribute: () => x })) : []); d.tick(1e6);
+  assert.strictEqual(await d.ReviewFind.newer(), false); live = 'z2'; assert.strictEqual(await d.ReviewFind.newer(), false, 'at most every 15 minutes'); d.tick(1e6); assert.strictEqual(await d.ReviewFind.newer(), true); assert.strictEqual(n, 2);
+  assert.ok(/A newer Valuatio is out\. Reload this tab/.test(d.html())); d.owner = false; assert.ok(!/newer Valuatio/.test(d.html()));
+  const e = findDevice({ queue: [Z369.edit], token: '' }); e.tick(); e.oldTab(() => e.reviewDismiss(Z369.edit.id)); e.ReviewLog.go('answered'); await e.ReviewFind.run(); assert.ok(/no GitHub token/.test(e.html()) && !e.log()[0].miss, 'it stays to be looked for');
+});
+
+// ------------------------------------------------------------------------------------------------ z396 ---
+// Collin 12-30: "I would rather this ask if he has a role in the company and what is it? This is too bland. 'Management' seems to not
+// include a chairman or exec role." Same ids, same '#yes' / '#no', same score; TRAPP2-ANALYTICS people_review.py has the same list.
+const KIDD = { id: 'holder:USBC:gregory-kidd-robert', type: 'dataCheck', feed: true, source: 'SEC filings', area: 'Leadership', kind: 'holder', sev: 'watch', ticker: 'USBC', name: 'Robert Gregory Kidd',
+  form: '13D', date: '2025-09-19', acc: '0001161697-25-000327', pct: 92.18, label: 'USBC: is Robert Gregory Kidd management? (13D 2025-09-19, 92.2% of the shares)' };
+
+test('Z396 the holder card asks what role the person has: the roles are on the card, one tap is still enough', () => {
+  const h = holderHub({ queue: [KIDD] }), c = h.D.card(KIDD), txt = c.replace(/<[^>]*>/g, ' ');
+  assert.ok(c.includes('Does Robert Gregory Kidd have a role at USBC, and what is it?'), c);
+  assert.ok(!/management/i.test(txt.replace(/management score/g, '')), 'management only names the score: ' + txt);
+  for (const r of ['Chairman', 'Executive chairman', 'Vice chairman', 'Lead independent director', 'Director', 'CEO', 'Co-CEO', 'CFO', 'COO', 'CTO (technology)', 'CIO (information)', 'Chief accounting officer', 'Chief legal officer', 'Chief commercial officer',
+    'Chief compliance officer', 'Chief human resources officer', 'President', 'Executive vice president', 'Senior vice president', 'General counsel', 'Treasurer', 'Secretary', 'Chief of staff', 'Founder', 'Family member', 'Controlling holder', 'In your own words'])
+    assert.ok(c.includes(`>${r}</option>`), r);
+  assert.deepStrictEqual([...c.matchAll(/<optgroup label="([^"]*)"/g)].map(m => m[1]), ['The board', 'Chief officers', 'Executives', 'Ties to the company']);
+  assert.deepStrictEqual([...c.matchAll(/<button[^>]*>([^<]*)</g)].map(m => m[1]), ['Yes, role not known', 'No role'], 'one tap answers it');
+  assert.ok(c.includes('With a role now: the 92.2% counts as held by USBC&#39;s own officers and directors: +3 in USBC&#39;s management score from 1%, +6 from 5%.'), c);
+  assert.ok(!Object.keys(h.D.state.roles).length, 'drawing 365 cards keeps nothing for the ones you never touched');
+  h.D.holder(KIDD.id, 'yes');
+  const r = h.log()[0]; assert.ok(h.resolved()[KIDD.id + '#yes'] && r.a === 'yes' && r.w === 'Has a role' && !r.more, JSON.stringify(r));
+  assert.strictEqual(r.q, 'Does Robert Gregory Kidd have a role at USBC, and what is it? (13D 2025-09-19, 92.2% of the shares)', 'the history asks it the same way, also from a feed built before');
+  assert.ok(/Has a role/.test(h.sb.flashed) && !/management(?! score)/i.test(h.sb.flashed), h.sb.flashed);
+});
+
+test('Z396 what counts in the score is as before: an office held now counts, a former one or a tie does not, a founder and your own words are asked', () => {
+  const R = holderHub().D._role.ROLES, all = Object.keys(R), no = all.filter(r => R[r] === false), asks = all.filter(r => R[r] == null);
+  assert.deepStrictEqual([all.length, no, asks], [36, ['Family member', 'Controlling holder'], ['Founder']]);
+  for (const role of all.filter(r => R[r] === true)) for (const status of ['', 'current', 'former']) {
+    const h = holderHub({ queue: [KIDD] }); h.D.role(KIDD.id, 'role', role); if (status) h.D.role(KIDD.id, 'status', status); h.D.saveRole(KIDD.id);
+    assert.ok(h.resolved()[`${KIDD.id}#${status === 'former' ? 'no' : 'yes'}`] && h.log()[0].more.role === role, role + status);
+  }
+  const h = holderHub({ queue: [KIDD] }); h.D.role(KIDD.id, 'role', 'own'); h.D.role(KIDD.id, 'own', 'Senior adviser');
+  assert.ok(h.D.card(KIDD).includes('Helps run it, or on the board now?')); h.D.saveRole(KIDD.id); assert.strictEqual(h.queue().length, 1);
+  h.D.openRole(KIDD.id, false); assert.ok(h.D.card(KIDD).includes('Yes, role not known') && !h.D.state.roles[KIDD.id], 'Cancel brings back the one-tap answers');
+});
+
+test('Z396 answered before: the rows read the new question and answer, what is stored keeps its words and codes', () => {
+  const at = m => `2026-12-30T19:0${m}:00.000Z`, q = (t, n) => `${t}: is ${n} management? (13D 2026-06-03, 9.4% of the shares)`;
+  const log = [{ id: 'holder:TV:a-b', at: at(1), k: 'holder', t: 'TV', q: q('TV', 'A. B'), v: 'no', a: 'no', w: 'Outside holder' }, { id: 'holder:TV:a-b', at: at(2), k: 'holder', t: 'TV', q: q('TV', 'A. B'), v: 'yes', a: 'yes', w: 'Management', ref: { names: ['A. B'] } },
+    { id: 'holder:BRK-B:c-d', at: at(3), k: 'holder', t: 'BRK-B', q: q('BRK-B', 'C. D'), v: 'no', a: 'no', w: 'Not counted as management', more: { role: 'CEO', status: 'former' } }, { id: 'person:TV:x+y', at: at(4), k: 'person', t: 'TV', q: "TV: one person or two? 'X' and 'Y'", v: 'yes', a: 'same', w: 'Same person' }];
+  const d = undoDevice({ resolved: { 'holder:DELL:dell-michael': at(0), 'holder:DELL:dell-michael#no': at(0) } }); d.store['valuatio.reviewHistory.v1'] = JSON.stringify(log); d.ReviewLog.go('answered');
+  const h = d.html(), row = id => { const i = h.indexOf(`data-rvl="${id}"`), j = h.indexOf('rvl-row', i); return h.slice(i, j < 0 ? undefined : j); }, said = id => /Your answer: <b[^>]*>([^<]*)</.exec(row(id))[1];
+  assert.ok(row('holder:TV:a-b').includes('Does A. B have a role at TV, and what is it? (13D 2026-06-03, 9.4% of the shares)') && row('holder:TV:a-b').includes('Before that: No role'), row('holder:TV:a-b'));
+  assert.ok(row('holder:BRK-B:c-d').includes('Does C. D have a role at BRK-B, and what is it?') && row('holder:BRK-B:c-d').includes('Role: CEO (former)'));
+  assert.deepStrictEqual(['holder:TV:a-b', 'holder:BRK-B:c-d', 'holder:DELL:dell-michael', 'person:TV:x+y'].map(said), ['Has a role', 'Not counted in the score', 'No role', 'Same person']);
+  const list = h.slice(h.indexOf('id="rvl-list"')); assert.ok(/Role at the company/.test(list) && !/management|outside holder/i.test(list.replace(/<[^>]*>/g, ' ')), list.replace(/<[^>]*>/g, ' '));
+  assert.deepStrictEqual(d.log().filter(r => !r.old).map(r => [r.q, r.a, r.w]), log.map(r => [r.q, r.a, r.w]), 'nothing stored was rewritten');
+  d.ReviewLog.search('has a role'); const s = d.html(); assert.ok(s.includes('data-rvl="holder:TV:a-b"') && !s.includes('data-rvl="holder:BRK-B:c-d"'), 'the search finds the words that are shown'); d.ReviewLog.search('');
+  // changed or put back from an old row: the new record and the card ask it the new way, with the same codes
+  d.press('Change to no role', 'holder:TV:a-b'); const n = d.log().filter(r => r.id === 'holder:TV:a-b').slice(-1)[0]; assert.deepStrictEqual([n.q, n.v, n.a, n.w], ['Does A. B have a role at TV, and what is it? (13D 2026-06-03, 9.4% of the shares)', 'no', 'no', 'No role']); assert.ok(d.loadReviewResolved()['holder:TV:a-b#no']);
+  d.press('Put back in Review', 'holder:TV:a-b'); d.ReviewLog.go('open'); const o = d.html(); assert.ok(o.includes('Does A. B have a role at TV, and what is it?') && o.includes('>Yes, role not known<') && !/management\?/.test(o));
+});
+
+test('Z388 wiring - after reviewundo.js, the versions raised, and XTRAPP is only read', () => {
+  const ix = src('index.html'), at = f => ix.indexOf(`src="${f}?v=`), s = src('reviewfind.js'), code = s.replace(/^\s*\/\/.*$/gm, '');
+  assert.ok(at('reviewfind.js') > at('reviewundo.js') && at('reviewundo.js') > at('reviewlog.js')); for (const f of ['app', 'reviewlog', 'reviewundo', 'reviewfind']) assert.ok(new RegExp(`src="${f}\\.js\\?v=20260615z(38[89]|39\\d|[4-9]\\d\\d)"`).test(ix), f);
+  assert.ok(!/method\s*:|PUT|POST|PATCH|DELETE/.test(code), 'only reads'); assert.ok((code.match(/\bfetch\(/g) || []).length === 3);
+  for (const f of ['loadArticleFixes', 'loadXtrappTombstones', 'loadThesisTombstones', 'loadOverrides', 'loadPosts', 'getGitHubToken', 'openTickerInValuation']) assert.ok(new RegExp(`\\nfunction ${f}\\(`).test(src('app.js')) && s.includes(f), f);
+});
+
+// ------------------------------------------------------------------------------------------------ Z398 ---
+// Review's counts (Collin's picture, 12-30: To decide 1,441, All 500, and 941 items in no category) and the admin page.
+const catCounts = h => { const m = [.../id="drv-cats"[\s\S]*?<\/div>/.exec(h)[0].matchAll(/filter\('(\w+)'\)">([^<]*?) · ([\d,]+)</g)]; return Object.fromEntries(m.map(x => [x[1], +x[3].replace(/,/g, '')])); };
+const guessCards = k => Array.from({ length: k }, (_, i) => Object.assign({}, [Z369.news, Z369.post, Z369.which, Z369.thesis, Z369.edit, Z369.fix, Z369.grade][i < 900 ? 0 : i % 7], { id: `rev-guess-${1798650000000 + i}`, articleKey: 'https://x/' + i }));
+
+test('Z398 To decide, All and the categories: one number, every item in exactly one category - after an answer, a put-back, a filter and Show more', async () => {
+  const kinds = [{ kind: 'holder', source: 'SEC filings', name: 'A B', pct: 9, fields: undefined }, { kind: 'person', source: 'SEC filings', names: ['A B', 'A C B'], fields: undefined }, { kind: 'newticker', source: 'News', name: 'New Co', fields: undefined }, { kind: 'ledger', source: 'Bot ledger audit', fields: undefined }, null, { kind: 'identity', fields: undefined }, { kind: 'something new', fields: undefined }];
+  const items = Array.from({ length: 500 }, (_, i) => feedCard(i, kinds[i % kinds.length] && Object.assign({}, kinds[i % kinds.length], { id: kinds[i % kinds.length].kind === 'newticker' ? `newticker:T${i}` : `${kinds[i % kinds.length].kind}:T${i}:x` })));
+  const d = feedDevice({ open: feedFile(items) }, { queue: guessCards(941) }), R = d.DataReview;
+  await R.sync(true);
+  const check = (want, why) => {
+    const h = d.html(), c = catCounts(h), { all, ...rest } = c;
+    assert.strictEqual(all, want, why); assert.strictEqual(+/id="rvl-n-open">([\d,]+)</.exec(h)[1].replace(/,/g, ''), want, why + ': To decide');
+    assert.strictEqual(Object.values(rest).reduce((a, b) => a + b, 0), want, why + ': the categories add up ' + JSON.stringify(c)); assert.strictEqual(d.q().length, want, why);
+    return { h, c };
+  };
+  let { h, c } = check(1441, 'at first');
+  assert.ok(c.other > 60 && c.art >= 900 && c.role === 72 && c.person === 72 && c.news === 72, 'a kind nobody named yet is counted too: ' + JSON.stringify(c));
+  assert.ok((h.match(/data-rev="/g) || []).length < 80, 'twenty of each at a time, not 1,441');
+  // a category shows its own items, all of them reachable, and the other numbers stay
+  for (const k of Object.keys(c).filter(k => k !== 'all')) {
+    R.filter(k); const one = check(1441, k);
+    assert.deepStrictEqual(one.c, c, k);
+    for (let i = 0; i < 60; i++) { R.more(); R.moreP(); }
+    const shown = (d.html().match(/class="company-card[^>]*data-rev="/g) || []).length;
+    assert.strictEqual(shown, c[k], `${k}: every one of its items, no other's`);
+  }
+  R.filter('role'); R.holder('holder:T0:x', 'yes'); ({ c } = check(1440, 'after an answer')); assert.strictEqual(c.role, 71);
+  R.filter('all'); d.ReviewLog.go('answered'); d.press('Put back in Review', 'holder:T0:x'); d.ReviewLog.go('open'); ({ c } = check(1441, 'after a put-back')); assert.strictEqual(c.role, 72);
+  // the last item of a category answered while it is on: it stays, at 0
+  const bots = c.bot; d.saveReviewQueue([...d.loadReviewQueue()].filter(q => R.catOf(q) !== 'bot')); R.filter('bot'); assert.strictEqual(check(1441 - bots, 'an emptied category').c.bot, 0);
+});
+
+test('Z398 one holder with two filings is one question: the newest filing asks it, whichever comes first, and the older stake stays on it', async () => {
+  const h = (date, form, pct, t) => ({ id: `holder:${t}:prem-watsa`, type: 'dataCheck', area: 'Leadership', kind: 'holder', sev: 'watch', ticker: t, name: 'Prem Watsa', pct, form, date, label: `${t}: ${form}`, detail: '' });
+  const d = feedDevice({ open: feedFile([h('2026-12-23', '13D', 11.491, 'UA'), h('2025-12-22', '13G', 7.09, 'UA'), h('2025-12-22', '13G', 7.09, 'UAA'), h('2026-12-23', '13D', 11.491, 'UAA'), h('2026-05-27', '13G', 10.4, 'PSBD'), h('2026-05-27', '13G', 10.4, 'PSBD')]) });
+  await d.DataReview.sync(true);
+  const q = JSON.parse(JSON.stringify(d.loadReviewQueue()));
+  assert.deepStrictEqual(q.map(x => [x.ticker, x.form, x.pct, (x.older || []).map(o => o.pct)]), [['UA', '13D', 11.491, [7.09]], ['UAA', '13D', 11.491, [7.09]], ['PSBD', '13G', 10.4, []]]);
+  assert.strictEqual(catCounts(d.html()).all, 3);
+});
+
+test('Z398 a bulk button covers what it says and no more, with a category on or off', async () => {
+  const make = async () => { const d = feedDevice({ open: feedFile([feedCard(1), feedCard(2), feedCard(3, { id: 'holder:T3:x', kind: 'holder', source: 'SEC filings', name: 'A B', fields: undefined })]) }, { queue: [Z369.news, Z369.news2, Z369.thesis, Z369.post] }); await d.DataReview.sync(true); d.tick(); return d; };
+  const num = (h, re) => +(re.exec(h) || [])[1];
+  let d = await make(), said = ''; d.appConfirm = async m => { said = m; return true; };
+  assert.strictEqual(num(d.html(), /Auto-approve all \((\d+)\)/), 4); assert.strictEqual(num(d.html(), /Mark these (\d+) data checks reviewed/), 2);
+  d.DataReview.filter('art'); assert.strictEqual(num(d.html(), /Auto-approve these \((\d+)\)/), 2); assert.ok(!/data checks reviewed/.test(d.html()));
+  await d.reviewAutoApproveAll(); assert.ok(/all 2 pending/.test(said), said);
+  assert.deepStrictEqual(d.q().sort(), [Z369.thesis.id, Z369.post.id, 'fin:T1:missing:1', 'fin:T2:missing:1', 'holder:T3:x'].sort(), 'the two articles, nothing else');
+  d = await make(); d.DataReview.filter('miss'); assert.ok(!/Auto-approve/.test(d.html()));
+  await d.DataReview.doneShown(); assert.deepStrictEqual(d.q().sort(), [Z369.news.id, Z369.news2.id, Z369.thesis.id, Z369.post.id, 'holder:T3:x'].sort());
+  d = await make(); await d.DataReview.doneShown(); assert.strictEqual(d.q().length, 5, 'with All on: the two data checks its label counts, not the 4 guesses, not the question');
+  // what you put back is never swept up by the next bulk press
+  d.ReviewLog.go('answered'); await d.ReviewUndo.back('fin:T1:missing:1', d.at('fin:T1:missing:1')); d.ReviewLog.go('open');
+  assert.ok(!/data checks reviewed/.test(d.html())); await d.DataReview.doneShown(); assert.ok(d.q().includes('fin:T1:missing:1'));
+});
+
+const BAM = { id: 'fin:BAM:identity:2026-09-30', source: 'Financials audit', area: 'Financials', kind: 'identity', sev: 'error', ticker: 'BAM', co: 'Brookfield Asset Management Ltd.', period: '2026-09-30', label: 'BAM: assets 27,409,000,000 vs liabilities + equity 24,490,000,000 (5.1 % apart, 2026-09-30)', detail: "doesn't add up",
+  filing: { form: '10-Q', filed: '2026-11-09', period: '2026-09-30', url: 'https://www.sec.gov/Archives/edgar/data/1937926/bam-20260930.htm' }, parts: [['Total assets', 27409e6, 'Assets'], ['Total liabilities', 12680e6, 'Liabilities'], ["Shareholders' equity", 11810e6, 'derived'], ['Total equity, minority interest included', 11810e6, 'x'], ['Temporary equity', 1529e6, 'y'], ["The filing's own total of liabilities and equity", 27409e6, 'z']] };
+test('Z398 a balance sheet that does not add up is fixed on its card: the figures with their sources, saved like any fix, open until it balances, undone when put back', async () => {
+  const inputs = {}, d = feedDevice({ open: feedFile([BAM]) }, { inputs }), R = d.DataReview, dom = 'drv-fin_BAM_identity_2026-09-30-';
+  await R.sync(true); d.tick();
+  let h = R.card(d.loadReviewQueue()[0]);
+  assert.ok(h.includes('27.41B') && h.includes('>Assets<') && h.includes(`id="${dom}1"`) && h.includes('Assets less liabilities and equity: 1.39B (5.1% of assets)') && h.includes('Save figures'), h);
+  inputs[dom + '1'] = '13.0B'; R.saveParts(BAM.id);
+  const fix = k => { const x = d.FinMerge.loadFixes().BAM; return x && x[`balanceQuarterly|2026-09-30|${k}`]; };
+  assert.ok(fix('totalLiabilities').value === 13e9 && d.q().includes(BAM.id), 'saved, and still open: 3.9% apart'); assert.ok(R.card(d.loadReviewQueue()[0]).includes('yours, entered in Review'));
+  d.tick(); inputs[dom + '1'] = '14.07B'; R.saveParts(BAM.id);
+  assert.ok(!d.q().includes(BAM.id) && fix('totalLiabilities').value === 14.07e9 && d.log().find(r => r.id === BAM.id && !r.left).w === 'Entered Total liabilities: 14.07B');
+  d.ReviewLog.go('answered'); await d.ReviewUndo.back(BAM.id, d.at(BAM.id));
+  assert.ok(d.q().includes(BAM.id) && fix('totalLiabilities').del, 'put back: the figure is taken back too');
+});
+
+function fixDevice(o = {}) {                     // the admin page on a device: the feed's two files, a wrap with these checks
+  const d = feedDevice(o.files || {}, o), vm = require('vm');
+  d.navigator = {}; d.ValuatioWrap = { checks: () => (d.owner ? o.checks || [] : []), missing: () => o.missing || [] };
+  vm.runInContext(src('fixlist.js'), d);
+  return d;
+}
+test('Z398 Needs fixing: every company in full, each row with what is wrong, how it gets fixed and by whom; every count is its list\'s length', async () => {
+  const items = Array.from({ length: 32 }, (_, i) => feedCard(i, { sev: 'error', co: `Company ${i} Inc.`, mcap: 1e9 * (32 - i), fields: [{ stmt: 'incomeQuarterly', period: '2026-10-31', field: 'netIncome', label: 'net income', last: ['2026-08-01', 851299000] }, { stmt: 'incomeQuarterly', period: '2026-10-31', field: 'revenue', label: 'revenue' }] }))
+    .concat(BAM, { id: 'fin:CVX:disagree:1', source: 'Financials audit', kind: 'disagree', sev: 'watch', ticker: 'CVX', co: 'Chevron Corporation', label: 'CVX: cash & equivalents - SEC 7,285,000,000 vs Yahoo 6,293,000,000 (13.6 % apart)', detail: "the page shows the SEC's figure (Cash).", stmt: 'balance', period: '2025-12-31', field: 'cash', values: { sec: 7285e6, yahoo: 6293e6 } },
+      { id: 'symbols:TRAPP2:1', source: 'Symbol registry', kind: 'symbols', sev: 'watch', book: 'TRAPP2', label: '2 lines', lines: [{ line: 37, listed: 'SPX', why: "SPX isn't a symbol", suggest: 'change the line to ^GSPC' }, { line: 38, listed: 'VIX', why: "VIX isn't a symbol", suggest: 'change the line to ^VIX' }] },
+      { id: 'wrap:macro.quad:2026-12-30', source: 'Market Wrap', area: 'Macro', kind: 'wrap', sev: 'error', check: 'macro.quad', session: '2026-12-30', label: 'No quad file' }, Object.assign({}, Z369.holder, { co: 'Tesla, Inc.' }));
+  const held = { fin: [{ t: 'BMO', n: 'Bank of Montreal', why: "The company's own filing for this period isn't due yet.", fields: ['net income'] }], notPresented: [{ t: 'AEON', n: 'AEON Biopharma', fields: ['revenue'] }], listedDebt: [['AFGB', 'American Financial Group']], auditCut: 261, news: [['ZZZ', 'Zed Co', 3]] };
+  const checks = [{ id: 'fin.missing', sev: 'error', area: 'Financials', title: '32 companies', review: 'fin' }, { id: 'macro.quad', sev: 'error', area: 'Macro', title: 'No quad file', review: 'wrap:macro.quad:2026-12-30' }, { id: 'quant.live', sev: 'watch', area: 'Quant', title: 'Quant live: no signal' }, { id: 'health', sev: 'ok', area: 'Inputs', title: 'fine' }, { id: 'app.x', sev: 'error', area: 'App', title: 'done', reviewed: '2026-12-30T10:00:00Z' }];
+  const d = fixDevice({ files: { open: feedFile(items.slice(0, 20)), rest: feedFile(items.slice(20), { held }) }, checks, missing: ['data/fred/A.json', 'data/fred/B.json'], queue: [Z369.post] }), F = d.FixList;
+  await d.DataReview.sync(true);
+  const rows = [...F.rows()], of = g => rows.filter(r => r.g === g);
+  assert.deepStrictEqual(Object.fromEntries([...new Set(rows.map(r => r.g))].map(g => [g, of(g).length])), { checks: 2, missing: 32, identity: 1, disagree: 1, symbols: 2, files: 2, holder: 1, guess: 1, held: 1, later: 1, uncut: 1, absent: 1, debt: 1 });
+  assert.deepStrictEqual(of('checks').map(r => [r.say, r.who, r.card]), [['No quad file', 'laptop', 'wrap:macro.quad:2026-12-30'], ['Quant live: no signal', 'none', '']], 'a check that only counts the cards below is their list, one that is reviewed or fine is no row, and a check and its card are one row');
+  for (let i = 0; i < 32; i++) assert.ok(of('missing').some(r => r.t === 'T' + i && r.co === `Company ${i} Inc.`), 'T' + i);
+  assert.strictEqual(of('missing')[0].say, 'No net income or revenue for the quarter ending Oct 31, 2026.'); assert.deepStrictEqual([...of('missing')[0].nums[0]], ['Net income, last on file', 851299000, 'period ending Aug 1, 2026']);
+  assert.strictEqual(of('identity')[0].say, 'Assets and liabilities plus equity are 5.1% apart on the balance sheet of Sep 30, 2026.'); assert.strictEqual(of('disagree')[0].say, 'Cash & equivalents, year ending Dec 31, 2025: 13.6% apart.');
+  assert.ok(rows.every(r => r.say && ['you', 'run', 'laptop', 'build', 'none'].includes(r.who)), 'no row without words or without who');
+  assert.ok(!rows.some(r => /[…—]|undefined|null|NaN|\+\d+ more/.test([r.say, r.why, r.how, ...(r.nums || []).flat()].join(' '))), JSON.stringify(rows.find(r => /[…—]|undefined|null|NaN/.test([r.say, r.why, r.how].join(' ')))));
+  // the text holds every company, whatever is on screen; Copy report leaves the questions out by number and says where they are
+  const txt = F.text(rows), rep = F.report();
+  for (let i = 0; i < 32; i++) assert.ok(txt.includes(`T${i} · (Company ${i} Inc.)`) && rep.includes(`T${i} · (Company ${i} Inc.)`), 'T' + i);
+  assert.ok(!/ more\b(?! (is|are|card|was))|…/.test(rep.replace(/One more card|261 more cards were/g, '')) && rep.includes('QUESTIONS IN REVIEW (2)') && rep.includes('data/fred/B.json') && rep.includes('BMO · (Bank of Montreal)'), rep);
+  // search and the two filters
+  F.state.q = 'chevron'; assert.deepStrictEqual([...F.found()].map(r => r.t), ['CVX']); F.state.q = '';
+  F.filter('sev', 'error'); assert.strictEqual(F.found().length, 34); F.filter('who', 'laptop'); assert.deepStrictEqual([...F.found()].map(r => r.say), ['No quad file']);
+  F.filter('who', 'laptop'); F.filter('sev', 'error'); assert.strictEqual(F.found().length, rows.length);
+  assert.ok(/^EVERYTHING THAT NEEDS FIXING \(40; /.test(rep), 'errors, differences and what is worth a look; the 2 questions, 2 that wait and 3 that need nothing are not in it: ' + rep.slice(0, 80));
+  // answered in its row: the row is gone, and nothing else
+  d.tick(); d.DataReview.useYahoo('fin:CVX:disagree:1'); assert.ok(F.rows().length === rows.length - 1 && !F.rows().some(r => r.t === 'CVX'));
+});
+
+test('Z398 a check whose companies are not in the list says so, and that the next run brings them', async () => {
+  const d = fixDevice({ files: { open: feedFile([feedCard(1, { kind: 'person', name: 'A B' })]) }, checks: [{ id: 'fin.missing', sev: 'error', area: 'Financials', title: '31 companies are missing a core figure', fix: 'Enter it in Review.', review: 'fin' }] });
+  await d.DataReview.sync(true);
+  const r = [...d.FixList.rows()].find(x => x.g === 'checks');
+  assert.deepStrictEqual([r.sev, r.who], ['error', 'run']); assert.ok(/^None of its cards is in Review's list/.test(r.how), r.how);
+});
+
+test('Z398 a visitor: no page, no checks, no report, no list to read; the owner\'s words come back with the key', async () => {
+  const files = { open: feedFile([BAM]) }, d = fixDevice({ files, checks: [{ id: 'macro.quad', sev: 'error', area: 'Macro', title: 'No quad file' }], owner: false });
+  await d.DataReview.sync(true); d.FixList.go(); d.renderReviewHub();
+  assert.ok(d.asked.length === 0 && !d.FixList.state.on && /This page is for the site's owner\./.test(d.bodyEl.innerHTML) && !/BAM|Needs fixing|To decide/.test(d.bodyEl.innerHTML)); assert.strictEqual(d.FixList.report(), '');
+  d.owner = true; await d.DataReview.sync(true); assert.ok(d.FixList.rows().length === 2 && d.FixList.report().includes('Brookfield Asset Management Ltd.'));
+  // the Market Wrap: its checks and its report are the owner's
+  const vm = require('vm'), sb = { console, JSON, Math, Date, Number, String, Array, Object, Set, Map, Promise, Intl, isFinite, setTimeout: () => 0, setInterval: () => 0, navigator: {}, localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {} }, isOwnerDevice: () => sb.on, on: false, fetched: [],
+    document: { readyState: 'loading', addEventListener: () => {}, getElementById: () => null, querySelectorAll: () => [], hidden: false }, fetch: async u => { sb.fetched.push(u); return /wrap\/latest/.test(u) ? { ok: true, json: async () => ({ _schema: 'x', build: 'z392', generatedAt: '2026-12-30T21:00:00Z', session: { label: 'Dec 30', state: 'closed' }, checks: [{ id: 'fin.missing', sev: 'error', area: 'Financials', title: '32 companies are missing a core figure' }], review: { open: 5, reviewed: 1 }, periods: {} }) } : { ok: false }; } };
+  sb.window = sb; vm.createContext(sb); vm.runInContext(src('wrap.js'), sb);
+  const W = sb.ValuatioWrap; await W.read(true);
+  assert.ok(W.checks().length === 0 && W.report() === '' && W.missing().length === 0 && sb.fetched.length === 1, 'a visitor reads the wrap itself and none of what the checks compare: ' + sb.fetched);
+  sb.on = true; await W.read(true); assert.ok(W.checks().some(c => c.id === 'fin.missing') && /FRONTEND REPORT[\s\S]*32 companies are missing a core figure/.test(W.report()));
+  sb.FixList = { report: () => 'EVERY COMPANY' }; assert.ok(W.report().includes('EVERY COMPANY'));
+  const html = src('index.html'), css = /html:not\(\.is-owner\) \.owner-only \{ display: none !important; \}/;
+  assert.ok(css.test(html) && ['data-tab="review"', 'id="home-health"', 'id="debug-log-toggle"', 'id="stockbook-diag-btn"', 'id="macro-verify-btn"'].every(x => new RegExp(`<[^>]*class="[^"]*owner-only[^"]*"[^>]*${x}`).test(html)));
+  assert.ok(html.indexOf('src="fixlist.js?v=20260615z398"') > Math.max(...['wrap.js', 'datareview.js', 'newtickers.js', 'reviewundo.js', 'reviewfind.js'].map(f => html.indexOf(`src="${f}?v=`))));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
