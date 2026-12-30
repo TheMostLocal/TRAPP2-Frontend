@@ -2221,77 +2221,6 @@
     margin-top: 4px;
   }
 
-  /* Correlation matrix heatmap */
-  .corr-matrix-wrap {
-    overflow-x: auto;
-    background: var(--bg-card);
-    border: 1px solid var(--rule);
-    padding: 14px;
-  }
-  .corr-matrix-table {
-    border-collapse: collapse;
-    font-family: var(--mono);
-    font-size: 11px;
-    margin: 0 auto;
-  }
-  .corr-matrix-table th {
-    padding: 8px 10px;
-    color: var(--ink-dim);
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    font-size: 9px;
-    background: var(--bg-elev);
-    border: 1px solid var(--rule);
-    white-space: nowrap;
-  }
-  .corr-matrix-table thead th { vertical-align: bottom; min-width: 60px; }
-  .corr-matrix-table tbody th { text-align: right; min-width: 110px; }
-  .corr-matrix-table td {
-    padding: 12px 10px;
-    text-align: center;
-    color: #fff;
-    font-weight: 700;
-    font-size: 12px;
-    border: 1px solid #0a0a0a;
-    cursor: help;
-    transition: transform 0.08s;
-    min-width: 60px;
-  }
-  .corr-matrix-table td:hover {
-    transform: scale(1.06);
-    z-index: 5;
-    position: relative;
-    box-shadow: 0 0 0 1px var(--amber);
-  }
-  .corr-insights {
-    margin-top: 14px;
-    padding: 12px 16px;
-    background: var(--bg-card);
-    border: 1px solid var(--rule);
-  }
-  .corr-insights-label {
-    font-family: var(--mono);
-    font-size: 9px;
-    color: var(--ink-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.18em;
-    margin-bottom: 8px;
-  }
-  .corr-insight-row {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    padding: 6px 12px;
-    margin-bottom: 4px;
-    border-left: 2px solid;
-    background: var(--bg-elev);
-    font-family: var(--mono);
-    font-size: 11px;
-  }
-  .corr-insight-pair { color: var(--ink); flex: 1; min-width: 0; }
-  .corr-insight-rho { font-weight: 700; }
-  .corr-insight-interp { color: var(--ink-dim); font-size: 10px; }
 
   /* Yield curve hover tooltip */
   .yc-hover-line {
@@ -2328,276 +2257,6 @@
   .yc-tooltip .yct-tenor { color: var(--ink-dim); }
   .yc-tooltip .yct-value { color: var(--ink); font-weight: 600; }
 
-  .risk-hero {
-    padding: 56px 32px 40px;
-    background: linear-gradient(180deg, #0e0c0a 0%, var(--bg) 100%);
-    border-bottom: 1px solid var(--rule);
-  }
-  .risk-hero-content { max-width: 920px; margin: 0 auto; }
-  .risk-hero-eyebrow {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--amber);
-    letter-spacing: 0.32em;
-    text-transform: uppercase;
-    margin-bottom: 16px;
-  }
-  .risk-hero-title {
-    font-family: var(--serif);
-    font-style: italic;
-    font-size: 48px;
-    color: var(--ink);
-    line-height: 1.05;
-    margin: 0 0 20px;
-  }
-  .risk-hero-sub {
-    font-family: var(--mono);
-    font-size: 13px;
-    color: var(--ink-dim);
-    line-height: 1.7;
-    max-width: 720px;
-  }
-
-  .risk-section { padding: 24px 16px; }
-
-  .risk-chart-wrap {
-    background: #fafaf6;
-    border: 1px solid var(--rule);
-    padding: 24px 28px 20px;
-    margin: 8px 0;
-  }
-  .risk-chart-wrap svg { width: 100%; height: auto; display: block; }
-
-  /* Controls grid */
-  .risk-controls {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 16px;
-    padding: 8px 0;
-  }
-  .risk-ctrl {
-    background: var(--bg-card);
-    border: 1px solid var(--rule);
-    padding: 14px 16px;
-  }
-  .risk-ctrl label {
-    display: block;
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.18em;
-    margin-bottom: 10px;
-  }
-  .risk-ctrl-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  .risk-ctrl-row input[type=range] {
-    flex: 1;
-    accent-color: var(--amber);
-  }
-  .risk-ctrl-val {
-    font-family: var(--mono);
-    font-size: 13px;
-    color: var(--amber);
-    min-width: 60px;
-    text-align: right;
-    font-weight: 700;
-  }
-
-  /* Portfolio builder */
-  .risk-portfolio-toolbar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 14px;
-    flex-wrap: wrap;
-  }
-  .risk-leg-count {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--ink-dim);
-    margin-left: auto;
-    text-transform: uppercase;
-    letter-spacing: 0.18em;
-  }
-  .risk-legs-table-wrap {
-    background: var(--bg-card);
-    border: 1px solid var(--rule);
-    overflow-x: auto;
-  }
-  .risk-legs-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-family: var(--mono);
-    font-size: 12px;
-  }
-  .risk-legs-table th {
-    text-align: left;
-    background: var(--bg-elev);
-    padding: 10px 12px;
-    font-size: 9px;
-    color: var(--ink-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.18em;
-    border-bottom: 1px solid var(--rule);
-    font-weight: 500;
-  }
-  .risk-legs-table td {
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--rule);
-  }
-  .risk-legs-table input {
-    background: var(--bg);
-    border: 1px solid var(--rule);
-    color: var(--ink);
-    font-family: var(--mono);
-    font-size: 12px;
-    padding: 5px 8px;
-    width: 100%;
-  }
-  .risk-legs-table input:focus {
-    outline: none;
-    border-color: var(--amber);
-  }
-  .risk-legs-table input.risk-num { text-align: right; max-width: 90px; }
-  .risk-leg-num {
-    color: var(--amber);
-    font-weight: 700;
-  }
-  .risk-leg-remove {
-    background: transparent;
-    border: 1px solid var(--rule);
-    color: var(--ink-faint);
-    font-family: var(--mono);
-    font-size: 14px;
-    padding: 2px 8px;
-    cursor: pointer;
-    transition: all 0.12s;
-  }
-  .risk-leg-remove:hover {
-    color: var(--neg);
-    border-color: var(--neg);
-  }
-
-  /* Metrics grid */
-  .risk-metrics-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 4px;
-    background: var(--bg-card);
-    border: 1px solid var(--rule);
-  }
-  .risk-metric {
-    padding: 18px 20px;
-    background: var(--bg-card);
-    border-right: 1px solid var(--rule);
-  }
-  .risk-metric:last-child { border-right: none; }
-  .risk-metric-label {
-    font-family: var(--mono);
-    font-size: 9px;
-    color: var(--ink-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.18em;
-    margin-bottom: 8px;
-  }
-  .risk-metric-value {
-    font-family: var(--mono);
-    font-size: 22px;
-    color: var(--ink);
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-  }
-  .risk-metric-value.up { color: var(--pos); }
-  .risk-metric-value.down { color: var(--neg); }
-  .risk-metric-sub {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--ink-faint);
-    margin-top: 4px;
-  }
-
-  /* SVG chart styling — clean Dalio Principles look */
-  #holy-grail-svg .axis line,
-  #holy-grail-svg .axis path {
-    stroke: #1a1a1a;
-    stroke-width: 1.5;
-    fill: none;
-  }
-  #holy-grail-svg .grid line {
-    stroke: #d8d6cc;
-    stroke-width: 0.5;
-    stroke-dasharray: 2 3;
-  }
-  #holy-grail-svg .axis text {
-    font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
-    font-size: 11px;
-    fill: #1a1a1a;
-  }
-  #holy-grail-svg .axis-label {
-    font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 600;
-    fill: #1a1a1a;
-  }
-  #holy-grail-svg .chart-title {
-    font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
-    font-size: 18px;
-    font-weight: 700;
-    fill: #0a0a0a;
-  }
-  #holy-grail-svg .chart-subtitle {
-    font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
-    font-size: 11px;
-    font-style: italic;
-    fill: #555;
-  }
-  #holy-grail-svg .curve-uncorr {
-    stroke: #1a3a5e;
-    stroke-width: 2.5;
-    fill: none;
-  }
-  #holy-grail-svg .curve-corr {
-    stroke: #a85a3a;
-    stroke-width: 2;
-    stroke-dasharray: 5 4;
-    fill: none;
-  }
-  #holy-grail-svg .curve-portfolio {
-    stroke: var(--data-amber);
-    stroke-width: 2.5;
-    fill: none;
-  }
-  #holy-grail-svg .portfolio-marker {
-    fill: var(--data-amber);
-    stroke: #1a1a1a;
-    stroke-width: 1;
-  }
-  #holy-grail-svg .annotation-line {
-    stroke: #555;
-    stroke-width: 0.8;
-    stroke-dasharray: 3 3;
-    fill: none;
-  }
-  #holy-grail-svg .annotation-text {
-    font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
-    font-size: 10px;
-    fill: #1a1a1a;
-  }
-  #holy-grail-svg .legend-text {
-    font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
-    font-size: 11px;
-    fill: #1a1a1a;
-  }
-  #holy-grail-svg .callout {
-    font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
-    font-size: 10.5px;
-    font-weight: 600;
-    fill: #1a3a5e;
-  }
 
   /* ===== TAB NAVIGATION =====
      Designed to look refined like Bloomberg's terminal navigation but scale
@@ -7056,7 +6715,7 @@
   </button>
   <button class="tab-btn" data-tab="risk">
     <span class="tab-num">05</span>
-    <span class="tab-label">Risk Calculator</span>
+    <span class="tab-label">Risk</span>
   </button>
   <button class="tab-btn" data-tab="bonds">
     <span class="tab-num">06</span>
@@ -7954,120 +7613,9 @@
 
 </div><!-- /probability panel -->
 
-<!-- ================== RISK CALCULATOR (Holy Grail) ================== -->
+<!-- ================== RISK (z349: risk.js draws it) ================== -->
 <div class="tab-panel" data-panel="risk">
-
-  <div class="risk-hero">
-    <div class="risk-hero-content">
-      <div class="risk-hero-eyebrow">RAY DALIO · PRINCIPLES</div>
-      <h1 class="risk-hero-title">The Holy Grail of Investing</h1>
-      <p class="risk-hero-sub">
-        Adding 15-20 good, uncorrelated return streams reduces risk by ~80%
-        without reducing expected returns. The math: portfolio σ = √(Σ wᵢ² σᵢ² + 2Σ wᵢwⱼ σᵢσⱼ ρᵢⱼ).
-      </p>
-    </div>
-  </div>
-
-  <!-- The chart -->
-  <section class="section risk-section">
-    <div class="section-title">
-      Holy Grail Diversification Curve
-      <small>Risk reduction as you add uncorrelated bets</small>
-    </div>
-    <div class="risk-chart-wrap">
-      <svg id="holy-grail-svg" viewBox="0 0 900 460" preserveAspectRatio="xMidYMid meet"></svg>
-    </div>
-  </section>
-
-  <!-- Controls: tweak global parameters -->
-  <section class="section risk-section">
-    <div class="section-title">
-      Parameters
-      <small>Adjust assumptions and the chart updates live</small>
-    </div>
-    <div class="risk-controls">
-      <div class="risk-ctrl">
-        <label>Avg. Volatility per Bet</label>
-        <div class="risk-ctrl-row">
-          <input type="range" id="risk-vol" min="5" max="40" step="0.5" value="15">
-          <span class="risk-ctrl-val" id="risk-vol-val">15.0%</span>
-        </div>
-      </div>
-      <div class="risk-ctrl">
-        <label>Avg. Expected Return per Bet</label>
-        <div class="risk-ctrl-row">
-          <input type="range" id="risk-ret" min="0" max="25" step="0.5" value="10">
-          <span class="risk-ctrl-val" id="risk-ret-val">10.0%</span>
-        </div>
-      </div>
-      <div class="risk-ctrl">
-        <label>Risk-Free Rate (for Sharpe)</label>
-        <div class="risk-ctrl-row">
-          <input type="range" id="risk-rf" min="0" max="8" step="0.25" value="4">
-          <span class="risk-ctrl-val" id="risk-rf-val">4.0%</span>
-        </div>
-      </div>
-      <div class="risk-ctrl">
-        <label>Comparison Curve Correlation</label>
-        <div class="risk-ctrl-row">
-          <input type="range" id="risk-comp-corr" min="0" max="100" step="5" value="60">
-          <span class="risk-ctrl-val" id="risk-comp-corr-val">60%</span>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Portfolio Builder: 1-30 custom legs -->
-  <section class="section risk-section">
-    <div class="section-title">
-      Custom Portfolio Builder
-      <small>Add 1–30 return streams · the chart shows YOUR portfolio's actual risk</small>
-    </div>
-    <div class="risk-portfolio-toolbar">
-      <button class="btn" id="risk-add-leg">+ Add Leg</button>
-      <button class="btn btn-ghost" id="risk-import-stockbook" title="Pull tickers from Stock Book">Import from Stock Book</button>
-      <button class="btn btn-ghost" id="risk-clear-portfolio">Clear Portfolio</button>
-      <button class="btn btn-ghost" id="risk-load-presets" title="Classic Dalio examples">Load Presets</button>
-      <span class="risk-leg-count" id="risk-leg-count">0 legs</span>
-    </div>
-    <div class="risk-legs-table-wrap">
-      <table class="risk-legs-table" id="risk-legs-table">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>Name / Ticker</th>
-            <th>Expected Return %</th>
-            <th>Volatility %</th>
-            <th>Weight %</th>
-            <th>Avg. Corr w/ Others</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody id="risk-legs-body"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- Portfolio output -->
-  <section class="section risk-section">
-    <div class="section-title">
-      Portfolio Risk Metrics
-      <small>Computed from your custom legs above</small>
-    </div>
-    <div class="risk-metrics-grid" id="risk-metrics">
-      <!-- Filled by JS -->
-    </div>
-  </section>
-
-  <!-- Correlation Matrix -->
-  <section class="section risk-section" id="risk-corr-section" style="display:none">
-    <div class="section-title">
-      Pairwise Correlation Matrix
-      <small id="risk-corr-status">Measured from daily log returns over your sheet's price history</small>
-    </div>
-    <div id="risk-corr-matrix"></div>
-  </section>
-
+  <div id="risk-mount"></div>
 </div><!-- /risk panel -->
 
 <!-- ================== BONDS & TREASURIES ================== -->
@@ -9034,12 +8582,12 @@
 <script src="finmerge.js?v=20260615z221"></script>
 <!-- z314: the cash flow the DCF runs on - from the statements, dated and named, with the reason when there is none -->
 <script src="dcfcash.js?v=20260615z314"></script>
-<script src="app.js?v=20260615z345"></script>
+<script src="app.js?v=20260615z349"></script>
 <script>
   // z192: the app.js this page runs must be the build it was shipped with - else say so on screen (11-16 20:43 ET an
   // older app.js was committed over z191 and the app ran on it unnoticed). A stale cached copy shows the same bar.
   (function () {
-    var want = '20260615z345', got = window.APP_JS_BUILD;   // z223: = app.js APP_JS_BUILD = the ?v= above
+    var want = '20260615z349', got = window.APP_JS_BUILD;   // z223: = app.js APP_JS_BUILD = the ?v= above
     if (got === want) return;
     try { console.error('[valuatio] app.js build ' + (got || 'unknown (pre-z192)') + ' - this page expects ' + want); } catch (e) {}
     function show() {
@@ -9095,15 +8643,16 @@
 <!-- z202: market cap by the formula - price x the SEC's share count, checked against Yahoo (TRAPP2-ANALYTICS data/sec/shares.json) -->
 <script src="mcap.js?v=20260615z202"></script>
 <!-- z203: market statistics from our own daily closes - 52-week closing range, averages, volume, volatility, beta vs the S&P 500 (TRAPP2-ANALYTICS data/derived/market.json) -->
-<script src="derived.js?v=20260615z325"></script>
+<script src="derived.js?v=20260615z349"></script>
 <!-- z204: fundamentals as filed with the SEC (TTM, balance sheet, multiples at the live price), checked against Yahoo (TRAPP2-ANALYTICS data/derived/fundamentals.json) -->
 <script src="asfiled.js?v=20260615z240"></script>
 <script src="shortint.js?v=20260615z325"></script>
-<script src="navgroups.js?v=20260615z316"></script>
+<script src="navgroups.js?v=20260615z349"></script>
 <script src="feedback.js?v=20260615z335"></script>
 <script src="newsread.js?v=20260615z336"></script>
 <script src="botinsights.js?v=20260615z337"></script>
 <script src="regimequad.js?v=20260615z343"></script>
+<script src="risk.js?v=20260615z349"></script>   <!-- z349: the Risk tab - every book on one risk scale, worked out from its real holdings -->
 <script src="bondmath.js?v=20260615z339"></script>   <!-- z339: what each Treasury on the curve pays and is worth, per $1,000 -->   <!-- z338: one read of the macro picture - the quad and the regime engine on the same axes -->   <!-- z337: Bot Training Insights - the edge, working / not, attribution, conviction, proposals for the bot -->   <!-- z336: the news store in the feed - Unread / All, times checked, targets word for word, topics, buzz -->   <!-- z335: the admin feedback loop (the owner only) -->
 <!-- z216: Market Wrap - the paper / note button next to the bell: daily, weekly, monthly wraps + the data checks and the copyable frontend report (TRAPP2-ANALYTICS data/wrap/latest.json) -->
 <script src="wrapyear.js?v=20260615z317"></script>
