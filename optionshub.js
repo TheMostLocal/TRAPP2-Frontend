@@ -142,7 +142,8 @@
 
   const pct1 = v => v == null ? '—' : (v * 100).toFixed(1) + '%';
   const pts = v => v == null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)} pts`;
-  const when = t => { if (!t) return '—'; const d = new Date(t); return isFinite(d) ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'; };
+  const when = t => { if (!t) return '—'; const d = new Date(t); if (!isFinite(d)) return '—';   // z343 (SR-201): in ET, and saying so
+    try { return d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET'; } catch (e) { return d.toLocaleString(); } };
   function cell(r, k) {
     switch (k) {
       case 'ticker': return `<button type="button" data-oh-x="${esc(r.ticker)}" title="Its contracts: unusual and most traded by style" style="background:none;border:none;color:var(--ink-dim);cursor:pointer;padding:0 4px 0 0;font-size:10px">${S.open.has(r.ticker) ? '▾' : '▸'}</button><a href="#" data-oh-open="${esc(r.ticker)}" style="color:var(--amber);font-weight:700;text-decoration:none;border-bottom:1px dotted var(--amber)">${esc(r.ticker)}</a>`;
