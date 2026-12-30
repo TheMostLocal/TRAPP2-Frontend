@@ -50,7 +50,7 @@
     watch: { icon: '•', label: 'WATCH', color: 'var(--ink-dim)' },
   };
   const ORDER = { error: 0, stale: 1, divergence: 2, watch: 3 };
-  const st = { feed: null, at: 0, busy: false, filter: 'all', limit: 20, err: '', roles: {} };   // z370 roles: what is typed on an open holder card, kept when the hub redraws
+  const st = { feed: null, at: 0, busy: false, filter: 'all', limit: 20, limitP: 20, err: '', roles: {} };   // z370 roles: what is typed on an open holder card, kept when the hub redraws
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = v => (typeof v === 'number' && isFinite(v) ? v : null);
@@ -154,8 +154,23 @@
 
   // ---------------------------------------------------------------- what a bulk fill can take ----
   const ASKED = new Set(['person', 'holder', 'newticker']);  // z276: questions that need their answer, never a bare '✓ Reviewed'
-  const areaOf = q => q.source === 'Market Wrap' ? 'wrap' : q.source === 'Financials audit' ? 'fin' : q.source === 'SEC filings' ? 'sec'
-    : q.source === 'Bot ledger audit' ? 'bot' : q.source === 'Symbol registry' ? 'sym' : q.source === 'News' ? 'news' : 'local';   // z265: + People, Bot ledger; z268: + Lists
+  // z398: Review's categories (owner 12-30: "its says 1,441 to decide on but only 500 in ALL ... We can add more categories"). Every item that waits,
+  // the data checks and the model's own guesses alike, is in exactly one: the first that fits. So the categories add up to All, and All is To decide.
+  const CATS = [
+    ['miss', 'Missing figures', ['missing']], ['bal', 'Balance sheets', ['identity']], ['late', 'Behind a filing', ['stale']], ['diff', 'Sources differ', ['disagree', 'ratio', 'manual', 'xchk']],
+    ['wrap', 'Site checks', ['wrap']], ['bot', 'Bot trades', ['ledger']], ['sym', 'Ticker lists', ['symbols']], ['role', 'Role at the company', ['holder']], ['person', 'One person or two', ['person']], ['news', 'New tickers', ['newticker']],
+    ['art', 'News articles', ['news']], ['artfix', 'News fixes', ['newsFix', 'newsRemoved', 'newsReport']], ['edit', 'Edits', ['fieldEdit', 'leadershipEdit']], ['thesis', 'Price calls', ['thesis']], ['post', 'Posts', ['sentiment', 'ticker']], ['other', 'Other', []],
+  ];
+  const CAT = Object.fromEntries(CATS.flatMap(c => c[2].map(k => [k, c[0]])));
+  const catOf = q => CAT[q.type === 'dataCheck' ? q.kind || (q.source === 'Market Wrap' ? 'wrap' : '') : q.type] || 'other';
+  const inFilter = q => st.filter === 'all' || catOf(q) === st.filter;
+  const some = k => k.toLocaleString('en-US');
+  function chips(queue) {                       // on top of everything that waits; a category with nothing in it isn't shown
+    const n = {};
+    for (const q of queue) n[catOf(q)] = (n[catOf(q)] || 0) + 1;
+    const chip = (k, label, c) => `<button class="seg-btn ${st.filter === k ? 'active' : ''}" style="font-size:9.5px" aria-pressed="${st.filter === k}" onclick="DataReview.filter('${k}')">${label} · ${some(c)}</button>`;
+    return `<div class="seg-control" id="drv-cats" style="margin:0 0 14px;flex-wrap:wrap">${chip('all', 'All', queue.length)}${CATS.filter(c => n[c[0]] || st.filter === c[0]).map(c => chip(c[0], c[1], n[c[0]] || 0)).join('')}</div>`;
+  }
   const sugIdx = q => (q && q.kind === 'missing' ? (q.fields || []) : []).reduce((a, f, i) => (f && f.suggested && num(f.suggested.value) != null ? a.concat(i) : a), []);
   const yahooOk = q => !!(q && q.kind === 'disagree' && q.values && num(q.values.yahoo) != null && q.stmt && q.period && q.field && q.ticker);
   const bulkCounts = list => (list || []).reduce((n, q) => ({ sug: n.sug + sugIdx(q).length, yahoo: n.yahoo + (yahooOk(q) ? 1 : 0) }), { sug: 0, yahoo: 0 });
@@ -183,6 +198,51 @@
           </div></div>`;
     }).join('');
   }
+  // z398: a balance sheet that doesn't add up - every part with its source, and a box for the right figure. It is saved like any other fix
+  // (finmerge.js; a balance sheet is one instant, so either key fixes the year and the quarter) and the card closes once the sheet balances.
+  const PART = { 'Total assets': 'totalAssets', 'Total liabilities': 'totalLiabilities', "Shareholders' equity": 'totalStockholdersEquity', 'Total equity, minority interest included': 'totalEquity', 'Temporary equity': 'temporaryEquity',
+    "The filing's own total of liabilities and equity": 'totalLiabilitiesAndStockholdersEquity', 'Current assets': 'totalCurrentAssets' };
+  function gapOf(parts) {                       // assets less liabilities, equity and temporary equity, as fin_audit.py adds them -> { gap, pct } or null
+    const v = Object.fromEntries(parts.map(p => [PART[p[0]], num(p[1])])), A = v.totalAssets, E = v.totalEquity != null ? v.totalEquity : v.totalStockholdersEquity;
+    if (A == null || A <= 0 || v.totalLiabilities == null || E == null) return null;
+    const gap = A - v.totalLiabilities - E - (v.temporaryEquity || 0);
+    return { gap, pct: Math.abs(gap) / A * 100 };
+  }
+  function partRows(q) {
+    const g = gapOf(q.parts);
+    return `<div style="margin:4px 0">${q.parts.map((p, i) => `<div class="drv-field" style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;padding:6px 0;border-top:1px dashed var(--rule)">
+          <div style="font-family:var(--mono);font-size:10.5px;color:var(--ink);min-width:0;overflow-wrap:anywhere">${esc(p[0])} <b>${esc(fmtV(p[1]))}</b><div style="font-size:9.5px;color:var(--ink-faint)">${esc(p[2] || '')}</div></div>
+          ${PART[p[0]] ? `<input id="${domId(q.id)}-${i}" inputmode="decimal" placeholder="right figure" aria-label="${esc(p[0])}, the right figure" style="width:120px;background:var(--bg);border:1px solid var(--rule);color:var(--ink);font-family:var(--mono);font-size:10px;padding:4px 6px;border-radius:3px">` : ''}</div>`).join('')}
+      ${g ? `<div style="font-family:var(--mono);font-size:10.5px;color:var(--amber);padding:7px 0 0;border-top:1px solid var(--rule)">Assets less liabilities and equity: ${esc(fmtV(g.gap))} (${g.pct.toFixed(1)}% of assets)</div>` : ''}</div>`;
+  }
+  function saveParts(id) {
+    const q = find(id);
+    if (!q || !Array.isArray(q.parts) || !q.period || !window.FinMerge || !owner()) return;
+    const parts = q.parts.map(p => p.slice()), typed = [], keys = []; let bad = 0;
+    parts.forEach((p, i) => {
+      const el = document.getElementById(`${domId(id)}-${i}`), v = PART[p[0]] ? parseVal(el ? el.value : '') : null;
+      if (v == null) return;
+      if (!isFinite(v)) { bad++; if (el) el.style.borderColor = 'var(--neg)'; return; }
+      const key = `balanceQuarterly|${q.period}|${PART[p[0]]}`;
+      window.FinMerge.setFix(q.ticker, key, { value: v, note: 'entered in Review' });
+      p[1] = v; p[2] = 'yours, entered in Review'; keys.push(key); typed.push(`${p[0]}: ${fmtV(v)}`);
+    });
+    if (bad) flash(`${bad} value${bad === 1 ? '' : 's'} not understood - use a number like 32.2B or 1,234`, 'error');
+    if (!typed.length) { if (!bad) flash('Enter the right figure beside the one that is wrong', 'error'); return; }
+    const g = gapOf(parts), w = 'Entered ' + typed.join(' · ');
+    if (g && g.pct > 2) {                       // still apart: saved, and the card stays open with what is left
+      try { if (window.ReviewLog) window.ReviewLog.part(q, { v: 'chg', a: 'value', w: `${w}. Still ${g.pct.toFixed(1)}% apart`, ref: { fix: keys }, left: 1 }); } catch (e) {}
+      const all = rawQ(), cur = all.find(x => x && x.id === id);
+      if (cur) { cur.parts = parts; writeQ(all); }
+      parts.forEach((p, i) => { const el = document.getElementById(`${domId(id)}-${i}`); if (el) el.value = ''; });
+      refreshHub();
+      flash(`${q.ticker}: saved, but the sheet is still ${g.pct.toFixed(1)}% apart`, 'error');
+      return;
+    }
+    say(id, 'chg', 'value', w, { fix: keys });
+    decide(id);
+    flash(`${q.ticker}: saved, and the balance sheet adds up`);
+  }
   function card(q) {
     if (q.kind === 'newticker' && window.NewTickers) return window.NewTickers.card(q);   // z376: newtickers.js
     const s = SEV[q.sev] || SEV.watch;
@@ -193,6 +253,9 @@
       actions.push(btn('Save values', `DataReview.save('${id}')`, 'pos'));
       const nSug = sugIdx(q).length;
       if (nSug > 1) actions.push(btn(`Use all ${nSug} suggested`, `DataReview.suggestedAll('${id}')`, 'ghost'));
+    } else if (q.kind === 'identity' && Array.isArray(q.parts) && q.parts.length && q.period) {
+      body = partRows(q);
+      actions.push(btn('Save figures', `DataReview.saveParts('${id}')`, 'pos'));
     } else if (q.kind === 'person' && Array.isArray(q.names) && q.names.length === 2) {
       // z265: one company's two people who could be one ('J. E. Davis' / 'James E. Davis' at DGX) - asked, not guessed
       body = `<div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin:4px 0">${esc(q.names[0])} <span style="color:var(--ink-faint)">·</span> ${esc(q.names[1])}${q.why ? ` <span style="color:var(--ink-faint);font-size:9.5px">(${esc(q.why)})</span>` : ''}</div>`;
@@ -213,7 +276,7 @@
     }
     if (fin) actions.push(btn('Open financials', `DataReview.open('${id}')`, 'ghost'));
     if (q.source === 'Market Wrap') actions.push(btn('Open in Market Wrap', `DataReview.wrap()`, 'ghost'));
-    if (!ASKED.has(q.kind) && !actions.some(a => a.includes('DataReview.done'))) actions.push(btn('✓ Reviewed', `DataReview.done('${id}')`, q.kind === 'missing' ? 'ghost' : 'pos'));
+    if (!ASKED.has(q.kind) && !actions.some(a => a.includes('DataReview.done'))) actions.push(btn('✓ Reviewed', `DataReview.done('${id}')`, actions.some(a => /save(Parts)?\('/.test(a)) ? 'ghost' : 'pos'));
     return `<div class="company-card drv-card" style="border-left:3px solid ${s.color};margin:0 0 10px" data-rev="${esc(q.id)}">
       ${header(q)}
       <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(q.label || 'Data check')}</div>
@@ -387,32 +450,30 @@
   function section(items) {
     if (!st.feed && !st.busy && Date.now() - st.at > 60000) { st.at = Date.now(); sync(false); }
     const list = (items || []).slice().sort((a, b) => (ORDER[a.sev] ?? 9) - (ORDER[b.sev] ?? 9) || (b.mcap || 0) - (a.mcap || 0));
-    const n = { all: list.length, fin: 0, wrap: 0, sec: 0, bot: 0, sym: 0, news: 0, local: 0 }, sev = {};
-    list.forEach(q => { n[areaOf(q)]++; sev[q.sev] = (sev[q.sev] || 0) + 1; });
-    const shown = list.filter(q => st.filter === 'all' || areaOf(q) === st.filter);
+    const shown = list.filter(inFilter), sev = {};
+    shown.forEach(q => { sev[q.sev] = (sev[q.sev] || 0) + 1; });
     const page = shown.slice(0, st.limit);
-    const bulk = bulkCounts(shown);
-    const nDone = shown.filter(q => !ASKED.has(q.kind)).length;           // z265 / z276: a question needs its answer, not 'reviewed'
-    const chip = (k, label) => `<button class="seg-btn ${st.filter === k ? 'active' : ''}" style="font-size:9.5px" onclick="DataReview.filter('${k}')">${label} · ${n[k]}</button>`;
+    const bulk = bulkCounts(shown.filter(q => !q.back));                    // z398: what you put back is answered one by one, never by a bulk press
+    const nDone = shown.filter(q => !ASKED.has(q.kind) && !q.back).length;           // z265 / z276: a question needs its answer, not 'reviewed'
     const f = st.feed;
     if (!f && !st.err && !st.busy && owner()) sync(false);                  // z393: opened before the first read, so read now; it draws again when done
     const meta = f ? `feed built ${esc(new Date(f.generatedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))} ET · ${f.counts && f.counts.reviewed ? f.counts.reviewed + ' already reviewed' : ''}${st.short ? ` · <span style="color:var(--neg)">${st.short.n} more cards are in a second file that didn't load (${esc(st.short.why)}), so press Re-read</span>` : ''}` : esc(st.err || 'reading the feed…');
     return `<div style="margin-bottom:20px" id="drv-section">
       <div class="regime-section-title" style="padding-left:0;padding-right:0;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <span>DATA CHECKS · ${list.length}${sev.error ? ` · <span style="color:var(--red, var(--neg))">${sev.error} error</span>` : ''}${sev.stale ? ` · <span style="color:var(--amber)">${sev.stale} stale</span>` : ''}</span>
+        <span>${st.filter === 'all' ? 'DATA CHECKS' : esc((CATS.find(c => c[0] === st.filter) || [])[1] || '').toUpperCase()} · ${some(shown.length)}${sev.error ? ` · <span style="color:var(--red, var(--neg))">${sev.error} error</span>` : ''}${sev.stale ? ` · <span style="color:var(--amber)">${sev.stale} stale</span>` : ''}</span>
         <span style="display:flex;gap:6px;flex-wrap:wrap">
           ${btn('↻ Re-read', 'DataReview.sync(true)', 'ghost')}
           ${bulk.sug ? btn(`Use all suggested · ${bulk.sug}`, 'DataReview.suggestedShown()', 'ghost') : ''}
           ${bulk.yahoo ? btn(`Use all Yahoo · ${bulk.yahoo}`, 'DataReview.useYahooShown()', 'ghost') : ''}
           ${st.filter === 'news' && window.NewTickers ? window.NewTickers.bulkButtons() : ''}
-          ${nDone ? btn(`✓ Mark these ${nDone} reviewed`, 'DataReview.doneShown()', 'ghost') : ''}
+          ${nDone ? btn(`✓ Mark these ${some(nDone)} data checks reviewed`, 'DataReview.doneShown()', 'ghost') : ''}
         </span>
       </div>
       <div class="gt-section-sub">What the Market Wrap and the financial statements audit found that a person should look at - missing figures, statements behind the latest 10-Q / 10-K, sources that disagree, inputs past their schedule. Enter a value from the filing or mark it not applicable: it rides in XTRAPP and every page and pipeline uses it. ${meta}</div>
-      ${list.length ? `<div class="seg-control" style="margin:0 0 10px;flex-wrap:wrap">${chip('all', 'All')}${chip('fin', 'Financials')}${chip('wrap', 'Market Wrap')}${n.sec ? chip('sec', 'People') : ''}${n.bot ? chip('bot', 'Bot ledger') : ''}${n.sym ? chip('sym', 'Lists') : ''}${n.news ? chip('news', 'New tickers') : ''}${n.local ? chip('local', 'This browser') : ''}</div>` : `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">${f ? 'No open data checks.' : st.err ? 'The cards could not be read.' : 'Reading the cards…'}</div></div>`}
+      ${shown.length ? '' : `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">${f ? 'No open data checks.' : st.err ? 'The cards could not be read.' : 'Reading the cards…'}</div></div>`}
       ${window.NewTickers ? window.NewTickers.toAdd() : ''}
       ${page.map(card).join('')}
-      ${shown.length > page.length ? `<div style="text-align:center">${btn(`Show ${Math.min(20, shown.length - page.length)} more of ${shown.length - page.length}`, 'DataReview.more()', 'ghost')}</div>` : ''}
+      ${shown.length > page.length ? `<div style="text-align:center">${btn(`Show ${Math.min(20, shown.length - page.length)} more of ${some(shown.length - page.length)}`, 'DataReview.more()', 'ghost')}</div>` : ''}
     </div>`;
   }
 
@@ -488,7 +549,7 @@
     const n = fillSuggested(q);
     if (n) flash(`${q.ticker}: ${n} suggested value${n === 1 ? '' : 's'} saved${(q.fields || []).length > n ? ` - ${(q.fields || []).length - n} without a suggestion still open` : ''}`);
   }
-  const shownQ = () => { const res = resolved(); return rawQ().filter(q => q && q.type === 'dataCheck' && !res[q.id] && (st.filter === 'all' || areaOf(q) === st.filter)); };
+  const shownQ = () => { const res = resolved(); return rawQ().filter(q => q && q.type === 'dataCheck' && !res[q.id] && !q.back && inFilter(q)); };
   async function suggestedShown() {
     const cards = shownQ().filter(q => sugIdx(q).length);
     const total = cards.reduce((s, q) => s + sugIdx(q).length, 0);
@@ -574,7 +635,7 @@
   }
   async function doneShown() {
     const res = resolved();
-    const ids = rawQ().filter(q => q && q.type === 'dataCheck' && !ASKED.has(q.kind) && !res[q.id] && (st.filter === 'all' || areaOf(q) === st.filter)).map(q => q.id);
+    const ids = rawQ().filter(q => q && q.type === 'dataCheck' && !ASKED.has(q.kind) && !res[q.id] && !q.back && inFilter(q)).map(q => q.id);
     if (!ids.length) return;
     const ok = typeof appConfirm === 'function' ? await appConfirm(`Mark these ${ids.length} data checks reviewed? They leave Review on every device and stay down until the problem changes.`) : true;
     if (!ok) return;
@@ -633,13 +694,13 @@
     cmp('revenue', 'Revenue (TTM)', ttm.revenue, sheetNumber(row, 'revenue', 'revenuettm'), 0.05, `sum of the 4 quarters to ${ttm.through || '?'} (SEC filings)`);
     cmp('shares', 'Shares', num(q0.weightedAverageShsOutDil) != null ? q0.weightedAverageShsOutDil : q0.weightedAverageShsOut, sheetNumber(row, 'shares', 'sharesoutstanding'), 0.10,
       `diluted average shares, quarter to ${q0.date || '?'} (SEC filings)`);
-    if (items.length) {
+    if (items.length && owner()) {
       const res = resolved(), q = rawQ(), have = new Set(q.map(x => x && x.id));
       let added = 0;
       for (const it of items) if (!res[it.id] && !have.has(it.id)) { q.push(it); added++; }
       if (added) { writeQ(q); refreshHub(); }
     }
-    const html = lines.length ? `<div class="financials-meta" style="display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline"><span style="color:var(--amber);letter-spacing:.08em">CROSS-CHECK · YOUR GOOGLE SHEET</span>${lines.join('<span style="color:var(--ink-faint)">·</span>')}${items.length ? '<span style="color:var(--ink-faint)">gaps went to Review</span>' : ''}</div>` : '';
+    const html = lines.length ? `<div class="financials-meta" style="display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline"><span style="color:var(--amber);letter-spacing:.08em">CROSS-CHECK · YOUR GOOGLE SHEET</span>${lines.join('<span style="color:var(--ink-faint)">·</span>')}${items.length && owner() ? '<span style="color:var(--ink-faint)">gaps went to Review</span>' : ''}</div>` : '';
     return { html, items };
   }
 
@@ -649,8 +710,9 @@
     setTimeout(() => sync(false), 6000);                       // after the app's own first loads
     setInterval(() => { if (!document.hidden) sync(false); }, 15 * 60000);
   }
-  window.DataReview = { VER, sync, apply, withFeed, store: writeQ, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, holder, openRole, role, saveRole, _role: { ROLES, publicDay, publicLink, publicTitle, publicLine, counted, effect, roleError }, useSec, copyList, listText,
-    filter: k => { st.filter = k; st.limit = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
+  window.DataReview = { VER, sync, apply, withFeed, store: writeQ, chips, catOf, inFilter, section, card, crossCheck, parseVal, save, saveParts, gapOf, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, holder, openRole, role, saveRole, _role: { ROLES, publicDay, publicLink, publicTitle, publicLine, counted, effect, roleError }, useSec, copyList, listText,
+    filter: k => { st.filter = k; st.limit = st.limitP = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
+    moreP: () => { st.limitP += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
     more: () => { st.limit += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); }, state: st };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

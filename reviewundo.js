@@ -115,7 +115,7 @@
   function effect(r, i, it) {
     const ref = i.ref || r.ref || {}, a = r.a, T = i.t || r.t || '', was = ref.was || {}, upTo = Date.parse(r.at) + (r.items ? 120000 : 3000);
     const FM = window.FinMerge, fixAt = k => ((FM && FM.loadFixes()[String(T).toUpperCase()]) || {})[k];
-    if (r.k === 'missing' || (r.k === 'disagree' && a === 'yahoo')) {
+    if (r.k === 'missing' || (r.k === 'fin' && a === 'value') || (r.k === 'disagree' && a === 'yahoo')) {
       let kept = 0;
       for (const k of ref.fix || []) { const f = fixAt(k); if (!f || f.del) continue; if (Date.parse(f.setAt) <= upTo) FM.clearFix(T, k); else kept++; }
       return kept ? `${n(kept, 'value')} you changed later stayed.` : (r.k === 'missing' && !(ref.fix || []).length && r.old ? 'A value you entered stays until you change it.' : '');

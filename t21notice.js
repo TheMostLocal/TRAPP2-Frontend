@@ -45,7 +45,9 @@
     return { level: ageMin > limit ? 'stale' : 'ok', ageMin: Math.round(ageMin), at, live, limit };
   }
 
+  const visitor = () => typeof isOwnerDevice === 'function' && !isOwnerDevice();    // z398: a visitor reads how old the data are, not which machine to look at
   function text(a) {
+    if (visitor()) return a.level === 'down' ? 'Some macro and currency figures can\'t be read right now, so older ones may show.' : `Some macro and currency figures were last updated ${ago(a.ageMin)} ago (${et(a.at)}).`;
     const what = 'the macro tab (quad, regime certainty, Fed monitor), the live S&P tape and FX for the currencies only TRAPP2-1 carries'
       + ' may be out of date until it is back; FX takes the ECB\'s fixing wherever that is newer. The other books are current.';
     if (a.level === 'down') return `TRAPP2-1 can't be read right now - the macro book runs on the local runner and publishes to its mirror. Meanwhile ${what}`;
@@ -54,7 +56,7 @@
 
   function html(a) {
     return `<div id="t21-notice" role="status" data-level="${esc(a.level)}" style="margin:6px 12px 0;padding:7px 10px;border:1px solid var(--rule);border-left:3px solid var(--amber);border-radius:4px;font-family:var(--mono);font-size:10.5px;line-height:1.5;color:var(--ink-dim);display:flex;gap:10px;align-items:flex-start">
-      <span style="color:var(--amber);font-weight:700;white-space:nowrap">⚠ TRAPP2-1</span>
+      <span style="color:var(--amber);font-weight:700;white-space:nowrap">⚠ ${visitor() ? 'Older data' : 'TRAPP2-1'}</span>
       <span style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(text(a))}</span>
       <button class="btn btn-ghost" style="font-size:9.5px;white-space:nowrap" onclick="T21Notice.hide()">Hide</button>
     </div>`;

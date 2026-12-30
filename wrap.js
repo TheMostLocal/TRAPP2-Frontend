@@ -30,6 +30,10 @@
 //  it), at most every 15 minutes (and once in 6 hours to show it's alive). The scheduled triage run reads it with the
 //  wrap, Review and the bot's ledger audit and files what it found and fixed in TRAPP2-FIRM reports/.
 //  z317 - YEARLY: the calendar year to date against the S&P 500, last year's final results under it (wrapyear.js draws it).
+//  z398 - THE CHECKS ARE THE OWNER'S (owner 12-30: "This is the admin seeing this ... for a regular user again we wont see these things").
+//  Checks, the badge, Copy report, Share, what a browser reads and the notes that point to them show on the owner's devices only
+//  (isOwnerDevice, app.js); a visitor's drawer holds the markets, the read and the books, and makes none of the reads behind the checks.
+//  On the owner's device Copy report names every company in full with what it is missing (fixlist.js report()), and Checks opens that page.
 //  The button's badge counts errors + stale inputs (red when there is an error). Public files only; stores one
 //  preference (the last tab) and when the report was last sent in localStorage.
 // ============================================================
@@ -38,7 +42,7 @@
   if (typeof window === 'undefined' || window.__valuatioWrap) return;
   window.__valuatioWrap = true;
 
-  const VER = 'z317';
+  const VER = 'z398';
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const TAB_KEY = 'valuatio.wrap.tab';
   const TABS = [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['yearly', 'Yearly'], ['checks', 'Checks']];
@@ -54,6 +58,7 @@
   const GROUPS = [['index', 'Indices'], ['vol', 'Volatility'], ['rates', 'Rates'], ['credit', 'Credit'], ['fx', 'Dollar'],
     ['commodity', 'Commodities'], ['crypto', 'Crypto']];
 
+  const owner = () => { try { return typeof isOwnerDevice === 'function' && isOwnerDevice() === true; } catch (e) { return false; } };   // z398
   const st = { wrap: null, wrapAt: 0, wrapErr: '', probe: null, tab: 'daily', busy: false, sent: null };
 
   // ---------------------------------------------------------------- helpers ----
@@ -132,6 +137,7 @@
   }
 
   async function probe() {
+    if (!owner()) return st.probe = null;
     const b10 = Math.floor(Date.now() / 600000), b1 = Math.floor(Date.now() / 60000);
     const [quad, cert, trends, health, live, runner] = await Promise.all([
       getJSON(`${RAW()}/TRAPP2-1/main/data/macro/quad.json?_=${b10}`),
@@ -228,8 +234,9 @@
     else if (!m.on) add('app.mirror', 'watch', 'App', 'The TRAPP2-1 mirror is switched OFF in this browser (localStorage valuatio.t21mirror)');
     else if (m.stats.missing) {
       const mp = (m.stats.missingPaths || []).map(x => String(x).replace(/^data\//, ''));     // z229: which ones
-      add('app.mirror', 'watch', 'App', `${m.stats.missing} TRAPP2-1 file(s) were on neither the mirror nor GitHub this visit`
-        + (mp.length ? `: ${mp.slice(0, 12).join(', ')}${mp.length > 12 ? ` +${mp.length - 12} more` : ''}` : ''),
+      const k = mp.length || m.stats.missing;                       // z398: each file once, so the number is the list's
+      add('app.mirror', 'watch', 'App', `${k} TRAPP2-1 file${k === 1 ? ' was' : 's were'} on neither the mirror nor GitHub this visit`
+        + (mp.length ? `: ${mp.join(', ')}` : ''),
         'The local runner publishes these to the mirror; a file it never publishes (or a path the app asks for that no longer exists) misses every visit.');
     }
     // z251: which FX rates this browser converts foreign listings with - TRAPP2-1's rates.json (every 15 min while the
@@ -255,6 +262,7 @@
   }
 
   function allChecks() {
+    if (!owner()) return [];
     const w = st.wrap;
     const list = ((w && w.checks) || []).concat(clientChecks(w, st.probe));
     return list.sort((a, b) => (ORDER[a.sev] ?? 9) - (ORDER[b.sev] ?? 9));
@@ -263,6 +271,10 @@
   // z220: what still needs a person - a check decided in Review (c.reviewed) is shown, not counted
   const openCounts = list => counts(list.filter(c => !c.reviewed));
   const reviewedLabel = c => c.reviewed ? `reviewed ${fmtET(c.reviewed)}` : '';
+  function goFix() {                            // z398: the page that lists everything, one row each
+    close();
+    if (window.FixList) window.FixList.open(); else goReview();
+  }
   function goReview() {
     close();
     try { if (typeof switchTab === 'function') switchTab('review'); } catch (e) {}
@@ -270,7 +282,8 @@
   }
 
   // ---------------------------------------------------------------- the report ----
-  function report() {
+  function report(brief) {                      // brief: without the page's list of every company (z398) - what goes to XTRAPP, where the run reads the audit itself
+    if (!owner()) return '';
     const w = st.wrap, p = st.probe, L = [];
     const now = new Date();
     L.push(`VALUATIO · FRONTEND REPORT · ${now.toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })} ET`);
@@ -291,6 +304,7 @@
         if (c.fix) L.push('   Fix: ' + c.fix);
       }
     });
+    if (!brief && window.FixList) { try { const all = window.FixList.report(); if (all) L.push('', all); } catch (e) { console.warn('[wrap] the list of fixes:', e.message); } }
     if (p) { L.push('', 'WHAT THIS BROWSER READS (' + fmtET(p.at) + ')'); browserLines(p).forEach(x => L.push(x)); }
     if (w) {
       L.push('', 'WHAT THE PIPELINE READ (wrap ' + fmtET(w.generatedAt) + ')');
@@ -345,10 +359,11 @@
              checks: list.map(c => ({ id: c.id, sev: c.sev, area: c.area, client: !!c.client, title: c.title, detail: c.detail || '',
                                       fix: c.fix || '', review: c.review || null, reviewed: c.reviewed || null })),
              mirror: mi ? { on: !!p.mirror.on, mirror: mi.mirror, github: mi.github, missing: mi.missing, missingPaths: (mi.missingPaths || []).slice(0, 60) } : null,
-             text: report() };
+             text: report(true) };
   }
   const sigOf = d => JSON.stringify([d.wrap && d.wrap.generatedAt, d.checks.map(c => [c.id, c.sev, c.title])]);
   async function sendReport(reason) {
+    if (!owner()) return false;
     const tok = tokenHere(), api = typeof GH_API_REPOS !== 'undefined' ? GH_API_REPOS : '';
     if (!tok || !api) { st.sent = { ok: false, why: 'no GitHub token for XTRAPP on this device - Settings → GitHub token sends it' }; return false; }
     if (!st.wrap) return false;
@@ -361,7 +376,8 @@
     const body = sha => JSON.stringify({ message: `frontend report ${d.at} (${reason})`, content: btoa(unescape(encodeURIComponent(JSON.stringify(d)))),
                                          ...(sha ? { sha } : {}) });
     try {
-      let r = last.sha ? await fetch(url, { method: 'PUT', headers, body: body(last.sha), keepalive: reason === 'hidden' }) : null;
+      const first = last.sha ? body(last.sha) : '';                 // z398: a browser refuses a keepalive request over 64 KB, and the lists are whole now
+      let r = first ? await fetch(url, { method: 'PUT', headers, body: first, keepalive: reason === 'hidden' && first.length < 60000 }) : null;
       if (!r || r.status === 409 || r.status === 422) {          // no sha yet, or another device wrote it since: read it, then write
         const cur = await fetch(url, { headers, cache: 'no-store' });
         const sha = cur.ok ? (await cur.json()).sha : undefined;
@@ -379,6 +395,7 @@
     }
   }
   async function autoSend(reason) {
+    if (!owner()) return;
     if (document.hidden && reason !== 'hidden') return;
     try { if (reason !== 'hidden') { await loadWrap(false); if (!st.probe || Date.now() - Date.parse(st.probe.at) > 1800000) await probe(); } } catch (e) {}
     await sendReport(reason);
@@ -425,7 +442,7 @@
       const w = num(r.chg) == null ? 0 : Math.round(Math.abs(r.chg) / max * 100);
       h += `<div class="n">${esc(r.name)} <span class="wrap-faint">${esc(r.sym)}</span></div><div class="b"><span style="width:${w}%;background:${col(r.chg)}"></span></div><div class="c">${fmtChg(r)}</div>`;
     });
-    return h + '</div>' + (miss.length ? `<div class="wrap-note">n/a: ${miss.map(r => esc(r.sym)).join(', ')} - see Checks</div>` : '');
+    return h + '</div>' + (miss.length ? `<div class="wrap-note">n/a: ${miss.map(r => esc(r.sym)).join(', ')}${owner() ? ' - see Checks' : ''}</div>` : '');
   }
   function booksBlock(p) {
     const b = p.bot || {}, q = p.quant;
@@ -479,7 +496,7 @@
     if (sg) h += `<div class="wrap-sec"><div class="modal-label">Sectors</div>${sg}</div>`;
     h += `<div class="wrap-sec"><div class="modal-label">The read</div><ul class="wrap-list">${(p.bullets || []).map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>`;
     if ((p.notable || []).length) h += `<div class="wrap-sec"><div class="modal-label">Notable · Today's Trends</div><ul class="wrap-list">${p.notable.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>`;
-    h += `<div class="wrap-sec"><div class="modal-label">Your books</div>${booksBlock(p)}</div>`;
+    h += `<div class="wrap-sec"><div class="modal-label">${owner() ? 'Your books' : 'The paper books'}</div>${booksBlock(p)}</div>`;
     if (k === 'weekly') h += prevBlock((w.periods || {}).prevWeek, 'Last week');
     if (k === 'monthly') h += prevBlock((w.periods || {}).prevMonth, 'Last month');
     return h;
@@ -495,7 +512,8 @@
   function checksView() {
     const w = st.wrap, list = allChecks(), n = counts(list);
     const rvLine = (w && w.review) ? `<div class="wrap-note" style="color:var(--ink-dim)">Review: <strong>${w.review.open}</strong> open (every error / stale check + every Financials card) · ${w.review.reviewed} reviewed · <button class="btn btn-ghost wrap-review" type="button" data-review="1" style="padding:2px 8px;font-size:9.5px">Open Review →</button></div>` : '';
-    let h = `<div class="wrap-sec"><div class="wrap-chips">${['error', 'stale', 'divergence', 'watch', 'ok'].map(k => `<span class="wrap-chip" style="border-color:${SEV[k].color};color:${SEV[k].color}">${SEV[k].icon} ${n[k] || 0} ${k}</span>`).join('')}</div>`
+    const fix = window.FixList ? `<div style="margin:0 0 12px"><button class="btn wrap-fix" type="button" data-fix="1" style="font-size:10px">Open the full list, company by company →</button></div>` : '';
+    let h = `<div class="wrap-sec">${fix}<div class="wrap-chips">${['error', 'stale', 'divergence', 'watch', 'ok'].map(k => `<span class="wrap-chip" style="border-color:${SEV[k].color};color:${SEV[k].color}">${SEV[k].icon} ${n[k] || 0} ${k}</span>`).join('')}</div>`
       + '<div class="wrap-note">error = fix the data · stale = older than its schedule · divergence = two independent measures disagree (not an error) · watch = worth a look</div>'
       + rvLine + (st.probe ? '' : '<div class="wrap-note">Reading what this browser sees…</div>')
       + `<div class="wrap-note">${esc(sentLine())}</div>` + '</div>';
@@ -512,11 +530,19 @@
   }
   function emptyView() {
     return `<div class="wrap-sec"><div class="wrap-headline">No market wrap yet.</div><div class="wrap-small" style="margin-top:8px">${esc(st.wrapErr || 'Loading…')}</div>`
-      + '<div class="wrap-note">The Checks tab still shows what this browser reads, and Copy report still works.</div></div>';
+      + (owner() ? '<div class="wrap-note">The Checks tab still shows what this browser reads, and Copy report still works.</div>' : '') + '</div>';
+  }
+  function mine() {                             // z398: the owner's parts of the drawer, shown or hidden as this device is now
+    const on = owner();
+    ['wrap-copy', 'wrap-share'].forEach(id => { const e = $(id); if (e) e.style.display = on ? '' : 'none'; });
+    document.querySelectorAll('#wrap-tabs [data-tab="checks"]').forEach(b => { b.style.display = on ? '' : 'none'; });
+    if (!on && st.tab === 'checks') st.tab = 'daily';
+    return on;
   }
   function render() {
     const body = $('wrap-body');
     if (!body) return;
+    mine();
     document.querySelectorAll('#wrap-tabs .seg-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.tab === st.tab);
       b.setAttribute('aria-selected', b.dataset.tab === st.tab ? 'true' : 'false');
@@ -527,13 +553,16 @@
     const keep = body.scrollTop;
     body.innerHTML = st.tab === 'checks' ? checksView() : periodView(st.tab);
     body.querySelectorAll('[data-review]').forEach(b => b.addEventListener('click', goReview));   // z220
+    body.querySelectorAll('[data-fix]').forEach(b => b.addEventListener('click', goFix));
     body.scrollTop = st.tab === body.dataset.tab ? keep : 0;
     body.dataset.tab = st.tab;
   }
 
+  const TITLE = 'Market wrap · daily / weekly / monthly / yearly';
   function badge() {
     const b = $('wrap-badge');
     if (!b) return;
+    if (!owner()) { b.style.display = 'none'; const x = $('wrap-btn'); if (x) x.title = TITLE; return; }
     const list = ((st.wrap && st.wrap.checks) || []).concat(st.probe ? clientChecks(st.wrap, st.probe) : []);
     const n = openCounts(list), k = (n.error || 0) + (n.stale || 0);
     if (!k) { b.style.display = 'none'; return; }
@@ -542,7 +571,7 @@
     b.style.background = n.error ? 'var(--neg)' : 'var(--amber)';
     b.style.color = n.error ? '#fff' : 'var(--bg)';
     const btn = $('wrap-btn');
-    if (btn) btn.title = `Market wrap · daily / weekly / monthly / yearly · ${n.error || 0} error, ${n.stale || 0} stale, ${n.divergence || 0} divergence`;
+    if (btn) btn.title = `${TITLE} · ${n.error || 0} error, ${n.stale || 0} stale, ${n.divergence || 0} divergence`;
   }
 
   // ---------------------------------------------------------------- open / close ----
@@ -637,7 +666,7 @@
     btn.className = 'masthead-icon-btn';
     btn.id = 'wrap-btn';
     btn.type = 'button';
-    btn.title = 'Market wrap · daily / weekly / monthly / yearly · data checks';
+    btn.title = TITLE;
     btn.setAttribute('aria-label', 'Open the market wrap');
     btn.innerHTML = ICON + '<span class="notif-badge" id="wrap-badge" style="display:none">0</span>';
     notif.insertAdjacentElement('afterend', btn);
@@ -675,7 +704,7 @@
     $('wrap-refresh').addEventListener('click', () => refresh(true));
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && isOpen()) close(); });
     const saved = tabSaved();
-    if (TABS.some(t => t[0] === saved)) st.tab = saved;
+    if (TABS.some(t => t[0] === saved) && (saved !== 'checks' || owner())) st.tab = saved;
     return true;
   }
 
@@ -688,7 +717,10 @@
     setInterval(() => autoSend('hourly'), 3600000);
     document.addEventListener('visibilitychange', () => { if (document.hidden && st.wrap) sendReport('hidden'); });
   }
-  window.ValuatioWrap = { open, close, report: () => report(), refresh: () => refresh(true), send: () => sendReport('copy'),
-    openChecks: () => { st.tab = 'checks'; tabSave('checks'); return open(); } };   // z220: Review -> the report
+  // z398: for fixlist.js - the checks, the files this browser asked for and didn't get, and a read of both without opening the drawer
+  const read = async force => { await loadWrap(force); if (force || !st.probe || Date.now() - Date.parse(st.probe.at) > 600000) await probe(); badge(); return true; };
+  const missing = () => { const m = owner() && mirrorInfo(); return m && m.on ? (m.stats.missingPaths || []).map(String) : []; };
+  window.ValuatioWrap = { open, close, checks: allChecks, missing, read, report: () => report(), refresh: () => refresh(true), send: () => sendReport('copy'),
+    openChecks: () => { if (owner()) { st.tab = 'checks'; tabSave('checks'); } return open(); } };   // z220: Review -> the report
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

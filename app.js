@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z393';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z398';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -10568,6 +10568,7 @@ if (typeof window !== 'undefined') window.syncFedDecisionsFromFred = syncFedDeci
 async function renderDataHealth() {
   const host = document.getElementById('home-health');
   if (!host) return;
+  if (!isOwnerDevice()) { host.innerHTML = ''; return; }   // z398: which run is late is the owner's to fix
   let h = null;
   try { const r = await fetch(`${GH_RAW}/TRAPP2-ANALYTICS/main/data/health.json?_=${Math.floor(Date.now() / 60000)}`, { cache: 'no-cache' }); if (r.ok) h = await r.json(); } catch {}
   if (!h) { host.innerHTML = '<div class="home-section-title">Data health</div><div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">Waiting for TRAPP2-ANALYTICS → Data health (every 30 min).</div>'; return; }
@@ -36731,6 +36732,7 @@ function renderReviewHub() {
   if (typeof updateReviewBadge === 'function') { try { updateReviewBadge(); } catch {} }
   const body = document.getElementById('review-body');
   if (!body) return;
+  if (typeof isOwnerDevice === 'function' && !isOwnerDevice()) { body.innerHTML = '<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">This page is for the site\'s owner.</div></div>'; return; }   // z398
   if (window.ReviewLog && window.ReviewLog.show(body)) return;   // z369: the answered items are on screen (the owner's device only)
   const queue = loadReviewQueue();
   const lex = (typeof loadLexicon === 'function') ? loadLexicon() : { bull: {}, bear: {}, meta: {} };
@@ -36848,25 +36850,25 @@ function renderReviewHub() {
     </div>`;
 
   // z220: the Market Wrap's checks and the Financials audit's cards (data/review/open.json) + this browser's cross-checks
-  const dataSection = (window.DataReview) ? window.DataReview.section(dataItems) : '';
-  const modelQueue = queue.filter(q => q.type !== 'dataCheck');
+  // z398: the categories on top cover everything that waits, so All is To decide; a category shows its own items only
+  const DR = window.DataReview, inCat = q => !DR || !DR.inFilter || DR.inFilter(q), whole = !DR || DR.state.filter === 'all';
+  const dataShown = dataItems.filter(inCat), modelQueue = queue.filter(q => q.type !== 'dataCheck' && inCat(q));
+  const dataSection = DR && (whole || dataShown.length || !modelQueue.length) ? DR.section(dataShown) : '';
+  const modelCards = [[sentimentItems, itemCard], [tickerItems, itemCard], [newsItems, newsCard], [fieldEditItems, fieldEditCard], [thesisItems, thesisCard], [genericItems, genericCard]]
+    .flatMap(([xs, card]) => xs.filter(inCat).map(q => [q, card])), modelShown = modelCards.slice(0, DR ? DR.state.limitP : modelCards.length);   // 20 at a time: 900 cards at once held the page up
   const pendingSection = modelQueue.length ? `
     <div style="margin-bottom:20px">
       <div class="regime-section-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <span>PENDING REVIEW · ${modelQueue.length}</span>
+        <span>PENDING REVIEW · ${modelQueue.length.toLocaleString('en-US')}</span>
         <span style="display:flex;gap:6px">
           <button class="btn btn-ghost" style="font-size:9px;padding:3px 10px" onclick="reviewApproveSelected()" title="Approve only the items you've checked">✓ Approve selected</button>
-          <button class="btn" style="font-size:9px;background:var(--pos);padding:3px 10px" onclick="reviewAutoApproveAll()" title="Accept the system's current value for every pending item at once (data checks are decided one by one, in DATA CHECKS)">✓✓ Auto-approve all (${modelQueue.length})</button>
+          <button class="btn" style="font-size:9px;background:var(--pos);padding:3px 10px" onclick="reviewAutoApproveAll()" title="Accept the system's current value for the ${modelQueue.length} pending items of this list at once (data checks are decided one by one, in DATA CHECKS)">✓✓ Auto-approve ${whole ? 'all' : 'these'} (${modelQueue.length.toLocaleString('en-US')})</button>
         </span>
       </div>
       <div class="gt-section-sub">The system is unsure about these. Your call retrains the model so it recognizes the phrasing next time. Check one or more and "Approve selected", or "Auto-approve all" to accept every current value at once.</div>
-      ${sentimentItems.map(itemCard).join('')}
-      ${tickerItems.map(itemCard).join('')}
-      ${newsItems.map(newsCard).join('')}
-      ${fieldEditItems.map(fieldEditCard).join('')}
-      ${thesisItems.map(thesisCard).join('')}
-      ${genericItems.map(genericCard).join('')}
-    </div>` : `
+      ${modelShown.map(([q, card]) => card(q)).join('')}
+      ${modelCards.length > modelShown.length ? `<div style="text-align:center"><button class="btn btn-ghost" style="font-size:10px" onclick="DataReview.moreP()">Show ${Math.min(20, modelCards.length - modelShown.length)} more of ${(modelCards.length - modelShown.length).toLocaleString('en-US')}</button></div>` : ''}
+    </div>` : !whole ? '' : `
     <div class="company-card" style="margin-bottom:20px">
       <div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">Nothing pending review. Low-confidence imports from the Probability and Calls tabs, plus mis-tagged news articles, land here for your confirmation.</div>
     </div>`;
@@ -36911,7 +36913,7 @@ function renderReviewHub() {
       </div>
     </div>`;
 
-  body.innerHTML = (window.ReviewLog ? window.ReviewLog.tabs(queue.length) : '') + dataSection + pendingSection + lexSection + otherSection + `
+  body.innerHTML = (window.ReviewLog ? window.ReviewLog.tabs(queue.length) : '') + (DR && DR.chips ? DR.chips(queue) : '') + dataSection + pendingSection + lexSection + otherSection + `
     <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--rule)">
       <div class="regime-section-title">XTRAPP BACKEND</div>
       <div class="gt-section-sub">The lexicon + tracked posts persist to the XTRAPP repo (data/xtrapp_data.json), wiring into the app like the other data feeds. Export to commit, and the app reads it back on load.</div>
@@ -37064,7 +37066,9 @@ if (typeof window !== 'undefined') window.reviewApproveSelected = reviewApproveS
 async function reviewAutoApproveAll() {
   // z220: the data checks (missing / stale / disagreeing data) are decided one by one - accepting "the current value"
   // of a missing balance-sheet line would only hide it
-  const queue = loadReviewQueue().filter(q => q.type !== 'dataCheck');
+  // z398: with a category on, only its items - never more than the button says
+  const mine = q => q.type !== 'dataCheck' && (!window.DataReview || !window.DataReview.inFilter || window.DataReview.inFilter(q));
+  const queue = loadReviewQueue().filter(mine);
   if (!queue.length) return;
   if (typeof confirm === 'function' && !await appConfirm(`Auto-approve all ${queue.length} pending items, accepting the current value for each?`)) return;
   let approved = 0;
@@ -37073,8 +37077,8 @@ async function reviewAutoApproveAll() {
     if (_reviewApproveOne(q)) approved++;
   }
   // Belt-and-suspenders: clear anything that didn't self-remove (the data checks stay).
-  for (const q of loadReviewQueue()) if (q.type !== 'dataCheck') _reviewSay(q.id, 'yes', 'ok', q.primaryTicker ? `Approved as read: ${q.primaryTicker}` : 'Approved as shown');
-  saveReviewQueue(loadReviewQueue().filter(q => q.type === 'dataCheck'));
+  for (const q of loadReviewQueue()) if (mine(q)) _reviewSay(q.id, 'yes', 'ok', q.primaryTicker ? `Approved as read: ${q.primaryTicker}` : 'Approved as shown');
+  saveReviewQueue(loadReviewQueue().filter(q => !mine(q)));
   if (window.ReviewLog) window.ReviewLog.bulk(false);
   renderReviewHub();
   if (typeof flashStatus === 'function') flashStatus(`Auto-approved ${approved} review item(s) — model retrained, changes queued for XTRAPP`, 'success');
@@ -37573,6 +37577,24 @@ function isOwnerDevice() {
   return false;
 }
 if (typeof window !== 'undefined') window.isOwnerDevice = isOwnerDevice;
+// z398 (owner 12-30: "for a regular user again we wont see these things"): what only the owner needs - Review, the data health list, the debug log -
+// carries class="owner-only" in index.html and shows while <html> has class is-owner. Looked at again every few seconds, so a key saved or a
+// sign-out shows at once.
+let _ownerWas = null;
+function markOwnerDevice() {
+  const on = isOwnerDevice();
+  if (on === _ownerWas) return on;
+  const first = _ownerWas === null;
+  _ownerWas = on;
+  try { document.documentElement.classList.toggle('is-owner', on); } catch {}
+  if (!first) {
+    try { renderReviewHub(); } catch {}
+    try { renderDataHealth(); } catch {}
+    try { if (window.ValuatioWrap && window.ValuatioWrap.refresh) window.ValuatioWrap.refresh(); } catch {}
+  }
+  return on;
+}
+if (typeof document !== 'undefined' && document.documentElement) { setTimeout(markOwnerDevice, 0); setInterval(markOwnerDevice, 4000); }
 
 // ============================================================
 //   z239 SR-TOP - KEY-ONLY DATA (site review 12-21, addendum 11; STATUS §1r entry 22).

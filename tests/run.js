@@ -1509,8 +1509,9 @@ test('Z265 one person or two - the SEC leadership asks in Review (12-22: DGX lis
   assert.ok(!html.includes('✓ Reviewed'), 'no bare "reviewed" on a question');
   assert.ok(html.includes('J. E. Davis') && html.includes('(an initial)'));
   const sec = D.section(JSON.parse(store['valuatio.reviewQueue.v1']));
-  assert.ok(sec.includes('People · 1') && sec.includes('Bot ledger · 1') && !sec.includes('This browser'), 'People / Bot ledger chips, not "This browser"');
-  assert.ok(sec.includes('✓ Mark these 2 reviewed'), 'the bulk button leaves the question out');
+  const cats = D.chips(JSON.parse(store['valuatio.reviewQueue.v1']));      // z398: a category per kind
+  assert.ok(cats.includes('One person or two · 1') && cats.includes('Bot trades · 1') && !cats.includes('Other ·'), cats);
+  assert.ok(sec.includes('✓ Mark these 2 data checks reviewed'), 'the bulk button leaves the question out');
   D.person('person:DGX:davis+davis-james', 'same');
   assert.ok(resolved['person:DGX:davis+davis-james#same'] && dismissed[0] === 'person:DGX:davis+davis-james', 'the answer beside the decision (XTRAPP)');
   D.person('person:DGX:x+y', 'maybe');
@@ -1596,7 +1597,7 @@ test('Z268 dead symbols - the symbol registry: a book\'s tickers.txt lines in Re
   assert.ok(html.includes("DataReview.copyList('symbols:TRAPP2-2:0123456789ab')") && html.includes('>Copy the list<') && html.includes('✓ Reviewed'));
   assert.ok(html.includes('>acquired</span>') || html.includes(' acquired</span>'));
   const sec = D.section(JSON.parse(store['valuatio.reviewQueue.v1']));
-  assert.ok(sec.includes('Lists · 1') && !sec.includes('This browser'), 'a Lists chip');
+  assert.ok(sec.includes('DATA CHECKS · ') && D.chips(JSON.parse(store['valuatio.reviewQueue.v1'])).includes('Ticker lists · 1'), 'a Ticker lists chip');
   const txt = D.copyList(q.id);
   assert.ok(txt.startsWith('TRAPP2-2 data/tickers.txt - 2 lines (Valuatio symbol registry, 2026-12-23)'), txt);
   assert.ok(txt.includes('line 161: BK - change the line to BNY. BNY trades as BNY since 2026-05-21 [https://www.bny.com/x]'), txt);
@@ -1800,7 +1801,7 @@ test('Z270 a notice when TRAPP2-1 can\'t be read (build order #23, resilience 3)
   assert.ok(inserted.length === 1 && inserted[0][0] === 'afterend' && inserted[0][1].includes('⚠ TRAPP2-1') && inserted[0][1].includes('T21Notice.hide()'));
   N.hide();
   assert.ok(Object.values(sess._)[0].startsWith('stale|'), 'hidden for this state only');
-  assert.ok(src('index.html').includes('<script src="t21notice.js?v=20260615z270"></script>'));
+  assert.ok(src('index.html').includes('<script src="t21notice.js?v=20260615z398"></script>'));
 });
 
 
@@ -5813,7 +5814,7 @@ test('Z369 two devices keep both histories: a push joins what the file holds fir
 test('Z369 the Answered view: the owner\'s device only, newest first, accepted and declined apart, search and filters, no button that does nothing', async () => {
   const Z = Z369, fresh = o => { const d = reviewDevice(Object.assign({ queue: [Z.person, Z.person2, Z.post, Z.news3, Z.edit, Z.wrap] }, o)); d.DataReview.person(Z.person.id, 'same'); d.tick(); d.DataReview.person(Z.person2.id, 'different'); d.tick(); d.reviewConfirm('post-1', 'bullish'); d.tick(); d.reviewNewsBad(Z.news3.id); return d; };
   const v = fresh({ owner: false, token: '' });                              // a visitor: not one trace on the page, whatever is pressed
-  v.renderReviewHub(); assert.ok(/PENDING REVIEW/.test(v.bodyEl.innerHTML) && !/rvl|ReviewLog|Answered|ANSWERED/.test(v.bodyEl.innerHTML));
+  v.renderReviewHub(); assert.ok(/This page is for the site's owner\./.test(v.bodyEl.innerHTML) && !/PENDING REVIEW|data-rev/.test(v.bodyEl.innerHTML) && !/rvl|ReviewLog|Answered|ANSWERED/.test(v.bodyEl.innerHTML));
   v.ReviewLog.go('answered'); assert.ok(!/rvl|ReviewLog|Answered|ANSWERED/.test(v.bodyEl.innerHTML) && v.ReviewLog.tabs(3) === '');
   const d = fresh(), html = () => { d.bodyEl.innerHTML = ''; d.renderReviewHub(); return d.bodyEl.innerHTML; }, rows = h => [...h.matchAll(/<div class="company-card rvl-row" data-rvl="([^"]*)" data-at="[^"]*" data-answer="([^"]*)"/g)].map(m => m[1] + ' ' + m[2]);
   assert.ok(/To decide · <span id="rvl-n-open">2</.test(html()) && /Answered · <span id="rvl-n-answered">4</.test(html()) && /PENDING REVIEW/.test(html()), 'the switch sits on top of the hub');
@@ -5839,7 +5840,7 @@ test('Z369 the Answered view: the owner\'s device only, newest first, accepted a
   say('holder:TV:c', { role: 'Chairman', status: 'former', from: '1997' }); assert.ok(/Role: Chairman \(former\), from 1997</.test(html()), 'z370: "since" would say it still holds');
   assert.strictEqual(say('holder:TV:b', { source: 'javascript:alert(1)', status: 'maybe' }).more, undefined, 'a link only as https, current or former only');
   // signed out on the Answered view: the next draw is the plain hub
-  d.owner = false; assert.ok(!/rvl/.test(html()) && /Nothing pending review/.test(html()));
+  d.owner = false; assert.ok(!/rvl/.test(html()) && /This page is for the site's owner\./.test(html()));
 });
 
 test('Z369 the history stays small on a device: the oldest lose their details, never the answer or the date; XTRAPP keeps them whole; a full storage loses nothing', async () => {
@@ -6044,7 +6045,7 @@ test('Z376 a new ticker\'s card: the company, its size, how many stories, their 
   // the hub: its own chip, beside the other questions, never a bare 'reviewed'
   const D = d.DataReview, all = [Z.adsk, Z.ctas, Z.ivvx, Z369.person];
   h = D.section(all);
-  assert.ok(h.includes('New tickers · 3') && !h.includes('Accept all') && !h.includes('Mark these'), 'no bulk press before the filter is on');
+  assert.ok(D.chips(all).includes('New tickers · 3') && !h.includes('Accept all') && !h.includes('Mark these'), 'no bulk press before the filter is on');
   D.filter('news'); h = D.section(all);
   assert.ok(h.includes('✓ Accept all 3') && h.includes('✕ Decline all 3') && !h.includes('DGX'));
   d.tick(); N.answer(Z.adsk.id, 'yes'); d.tick(); N.answer(Z.ctas.id, 'no'); N.answer('newticker:NOPE', 'yes'); N.answer(Z.ivvx.id, 'maybe');
@@ -6537,6 +6538,124 @@ test('Z393 the second file is missing though the first one promises more: Review
   assert.deepStrictEqual(v.stored().map(x => x.id), ['post-1'], 'what older versions stored is cleared');
   await v.DataReview.sync(true); v.html();
   assert.deepStrictEqual(v.asked, []); assert.deepStrictEqual(v.q(), ['post-1']);
+});
+
+// ------------------------------------------------------------------------------------------------ Z398 ---
+// Review's counts (Collin's picture, 12-30: To decide 1,441, All 500, and 941 items in no category) and the admin page.
+const catCounts = h => { const m = [.../id="drv-cats"[\s\S]*?<\/div>/.exec(h)[0].matchAll(/filter\('(\w+)'\)">([^<]*?) · ([\d,]+)</g)]; return Object.fromEntries(m.map(x => [x[1], +x[3].replace(/,/g, '')])); };
+const guessCards = k => Array.from({ length: k }, (_, i) => Object.assign({}, [Z369.news, Z369.post, Z369.which, Z369.thesis, Z369.edit, Z369.fix, Z369.grade][i < 900 ? 0 : i % 7], { id: `rev-guess-${1798650000000 + i}`, articleKey: 'https://x/' + i }));
+
+test('Z398 To decide, All and the categories: one number, every item in exactly one category - after an answer, a put-back, a filter and Show more', async () => {
+  const kinds = [{ kind: 'holder', source: 'SEC filings', name: 'A B', pct: 9, fields: undefined }, { kind: 'person', source: 'SEC filings', names: ['A B', 'A C B'], fields: undefined }, { kind: 'newticker', source: 'News', name: 'New Co', fields: undefined }, { kind: 'ledger', source: 'Bot ledger audit', fields: undefined }, null, { kind: 'identity', fields: undefined }, { kind: 'something new', fields: undefined }];
+  const items = Array.from({ length: 500 }, (_, i) => feedCard(i, kinds[i % kinds.length] && Object.assign({}, kinds[i % kinds.length], { id: kinds[i % kinds.length].kind === 'newticker' ? `newticker:T${i}` : `${kinds[i % kinds.length].kind}:T${i}:x` })));
+  const d = feedDevice({ open: feedFile(items) }, { queue: guessCards(941) }), R = d.DataReview;
+  await R.sync(true);
+  const check = (want, why) => {
+    const h = d.html(), c = catCounts(h), { all, ...rest } = c;
+    assert.strictEqual(all, want, why); assert.strictEqual(+/id="rvl-n-open">([\d,]+)</.exec(h)[1].replace(/,/g, ''), want, why + ': To decide');
+    assert.strictEqual(Object.values(rest).reduce((a, b) => a + b, 0), want, why + ': the categories add up ' + JSON.stringify(c)); assert.strictEqual(d.q().length, want, why);
+    return { h, c };
+  };
+  let { h, c } = check(1441, 'at first');
+  assert.ok(c.other > 60 && c.art >= 900 && c.role === 72 && c.person === 72 && c.news === 72, 'a kind nobody named yet is counted too: ' + JSON.stringify(c));
+  assert.ok((h.match(/data-rev="/g) || []).length < 80, 'twenty of each at a time, not 1,441');
+  // a category shows its own items, all of them reachable, and the other numbers stay
+  for (const k of Object.keys(c).filter(k => k !== 'all')) {
+    R.filter(k); const one = check(1441, k);
+    assert.deepStrictEqual(one.c, c, k);
+    for (let i = 0; i < 60; i++) { R.more(); R.moreP(); }
+    const shown = (d.html().match(/class="company-card[^>]*data-rev="/g) || []).length;
+    assert.strictEqual(shown, c[k], `${k}: every one of its items, no other's`);
+  }
+  R.filter('role'); R.holder('holder:T0:x', 'yes'); ({ c } = check(1440, 'after an answer')); assert.strictEqual(c.role, 71);
+  R.filter('all'); d.ReviewLog.go('answered'); d.press('Put back in Review', 'holder:T0:x'); d.ReviewLog.go('open'); ({ c } = check(1441, 'after a put-back')); assert.strictEqual(c.role, 72);
+  // the last item of a category answered while it is on: it stays, at 0
+  const bots = c.bot; d.saveReviewQueue([...d.loadReviewQueue()].filter(q => R.catOf(q) !== 'bot')); R.filter('bot'); assert.strictEqual(check(1441 - bots, 'an emptied category').c.bot, 0);
+});
+
+test('Z398 a bulk button covers what it says and no more, with a category on or off', async () => {
+  const make = async () => { const d = feedDevice({ open: feedFile([feedCard(1), feedCard(2), feedCard(3, { id: 'holder:T3:x', kind: 'holder', source: 'SEC filings', name: 'A B', fields: undefined })]) }, { queue: [Z369.news, Z369.news2, Z369.thesis, Z369.post] }); await d.DataReview.sync(true); d.tick(); return d; };
+  const num = (h, re) => +(re.exec(h) || [])[1];
+  let d = await make(), said = ''; d.appConfirm = async m => { said = m; return true; };
+  assert.strictEqual(num(d.html(), /Auto-approve all \((\d+)\)/), 4); assert.strictEqual(num(d.html(), /Mark these (\d+) data checks reviewed/), 2);
+  d.DataReview.filter('art'); assert.strictEqual(num(d.html(), /Auto-approve these \((\d+)\)/), 2); assert.ok(!/data checks reviewed/.test(d.html()));
+  await d.reviewAutoApproveAll(); assert.ok(/all 2 pending/.test(said), said);
+  assert.deepStrictEqual(d.q().sort(), [Z369.thesis.id, Z369.post.id, 'fin:T1:missing:1', 'fin:T2:missing:1', 'holder:T3:x'].sort(), 'the two articles, nothing else');
+  d = await make(); d.DataReview.filter('miss'); assert.ok(!/Auto-approve/.test(d.html()));
+  await d.DataReview.doneShown(); assert.deepStrictEqual(d.q().sort(), [Z369.news.id, Z369.news2.id, Z369.thesis.id, Z369.post.id, 'holder:T3:x'].sort());
+  d = await make(); await d.DataReview.doneShown(); assert.strictEqual(d.q().length, 5, 'with All on: the two data checks its label counts, not the 4 guesses, not the question');
+  // what you put back is never swept up by the next bulk press
+  d.ReviewLog.go('answered'); await d.ReviewUndo.back('fin:T1:missing:1', d.at('fin:T1:missing:1')); d.ReviewLog.go('open');
+  assert.ok(!/data checks reviewed/.test(d.html())); await d.DataReview.doneShown(); assert.ok(d.q().includes('fin:T1:missing:1'));
+});
+
+const BAM = { id: 'fin:BAM:identity:2026-09-30', source: 'Financials audit', area: 'Financials', kind: 'identity', sev: 'error', ticker: 'BAM', co: 'Brookfield Asset Management Ltd.', period: '2026-09-30', label: 'BAM: assets 27,409,000,000 vs liabilities + equity 24,490,000,000 (5.1 % apart, 2026-09-30)', detail: "doesn't add up",
+  filing: { form: '10-Q', filed: '2026-11-09', period: '2026-09-30', url: 'https://www.sec.gov/Archives/edgar/data/1937926/bam-20260930.htm' }, parts: [['Total assets', 27409e6, 'Assets'], ['Total liabilities', 12680e6, 'Liabilities'], ["Shareholders' equity", 11810e6, 'derived'], ['Total equity, minority interest included', 11810e6, 'x'], ['Temporary equity', 1529e6, 'y'], ["The filing's own total of liabilities and equity", 27409e6, 'z']] };
+test('Z398 a balance sheet that does not add up is fixed on its card: the figures with their sources, saved like any fix, open until it balances, undone when put back', async () => {
+  const inputs = {}, d = feedDevice({ open: feedFile([BAM]) }, { inputs }), R = d.DataReview, dom = 'drv-fin_BAM_identity_2026-09-30-';
+  await R.sync(true); d.tick();
+  let h = R.card(d.loadReviewQueue()[0]);
+  assert.ok(h.includes('27.41B') && h.includes('>Assets<') && h.includes(`id="${dom}1"`) && h.includes('Assets less liabilities and equity: 1.39B (5.1% of assets)') && h.includes('Save figures'), h);
+  inputs[dom + '1'] = '13.0B'; R.saveParts(BAM.id);
+  const fix = k => { const x = d.FinMerge.loadFixes().BAM; return x && x[`balanceQuarterly|2026-09-30|${k}`]; };
+  assert.ok(fix('totalLiabilities').value === 13e9 && d.q().includes(BAM.id), 'saved, and still open: 3.9% apart'); assert.ok(R.card(d.loadReviewQueue()[0]).includes('yours, entered in Review'));
+  d.tick(); inputs[dom + '1'] = '14.07B'; R.saveParts(BAM.id);
+  assert.ok(!d.q().includes(BAM.id) && fix('totalLiabilities').value === 14.07e9 && d.log().find(r => r.id === BAM.id && !r.left).w === 'Entered Total liabilities: 14.07B');
+  d.ReviewLog.go('answered'); await d.ReviewUndo.back(BAM.id, d.at(BAM.id));
+  assert.ok(d.q().includes(BAM.id) && fix('totalLiabilities').del, 'put back: the figure is taken back too');
+});
+
+function fixDevice(o = {}) {                     // the admin page on a device: the feed's two files, a wrap with these checks
+  const d = feedDevice(o.files || {}, o), vm = require('vm');
+  d.navigator = {}; d.ValuatioWrap = { checks: () => (d.owner ? o.checks || [] : []), missing: () => o.missing || [] };
+  vm.runInContext(src('fixlist.js'), d);
+  return d;
+}
+test('Z398 Needs fixing: every company in full, each row with what is wrong, how it gets fixed and by whom; every count is its list\'s length', async () => {
+  const items = Array.from({ length: 32 }, (_, i) => feedCard(i, { sev: 'error', co: `Company ${i} Inc.`, mcap: 1e9 * (32 - i), fields: [{ stmt: 'incomeQuarterly', period: '2026-10-31', field: 'netIncome', label: 'net income', last: ['2026-08-01', 851299000] }, { stmt: 'incomeQuarterly', period: '2026-10-31', field: 'revenue', label: 'revenue' }] }))
+    .concat(BAM, { id: 'fin:CVX:disagree:1', source: 'Financials audit', kind: 'disagree', sev: 'watch', ticker: 'CVX', co: 'Chevron Corporation', label: 'CVX: cash & equivalents - SEC 7,285,000,000 vs Yahoo 6,293,000,000 (13.6 % apart)', detail: "the page shows the SEC's figure (Cash).", stmt: 'balance', period: '2025-12-31', field: 'cash', values: { sec: 7285e6, yahoo: 6293e6 } },
+      { id: 'symbols:TRAPP2:1', source: 'Symbol registry', kind: 'symbols', sev: 'watch', book: 'TRAPP2', label: '2 lines', lines: [{ line: 37, listed: 'SPX', why: "SPX isn't a symbol", suggest: 'change the line to ^GSPC' }, { line: 38, listed: 'VIX', why: "VIX isn't a symbol", suggest: 'change the line to ^VIX' }] },
+      { id: 'wrap:macro.quad:2026-12-30', source: 'Market Wrap', area: 'Macro', kind: 'wrap', sev: 'error', check: 'macro.quad', session: '2026-12-30', label: 'No quad file' }, Object.assign({}, Z369.holder, { co: 'Tesla, Inc.' }));
+  const held = { fin: [{ t: 'BMO', n: 'Bank of Montreal', why: "The company's own filing for this period isn't due yet.", fields: ['net income'] }], notPresented: [{ t: 'AEON', n: 'AEON Biopharma', fields: ['revenue'] }], listedDebt: [['AFGB', 'American Financial Group']], auditCut: 261, news: [['ZZZ', 'Zed Co', 3]] };
+  const checks = [{ id: 'fin.missing', sev: 'error', area: 'Financials', title: '32 companies', review: 'fin' }, { id: 'macro.quad', sev: 'error', area: 'Macro', title: 'No quad file', review: 'wrap:macro.quad:2026-12-30' }, { id: 'quant.live', sev: 'watch', area: 'Quant', title: 'Quant live: no signal' }, { id: 'health', sev: 'ok', area: 'Inputs', title: 'fine' }, { id: 'app.x', sev: 'error', area: 'App', title: 'done', reviewed: '2026-12-30T10:00:00Z' }];
+  const d = fixDevice({ files: { open: feedFile(items.slice(0, 20)), rest: feedFile(items.slice(20), { held }) }, checks, missing: ['data/fred/A.json', 'data/fred/B.json'], queue: [Z369.post] }), F = d.FixList;
+  await d.DataReview.sync(true);
+  const rows = [...F.rows()], of = g => rows.filter(r => r.g === g);
+  assert.deepStrictEqual(Object.fromEntries([...new Set(rows.map(r => r.g))].map(g => [g, of(g).length])), { checks: 2, missing: 32, identity: 1, disagree: 1, symbols: 2, files: 2, holder: 1, guess: 1, held: 1, later: 1, uncut: 1, absent: 1, debt: 1 });
+  assert.deepStrictEqual(of('checks').map(r => [r.say, r.who, r.card]), [['No quad file', 'laptop', 'wrap:macro.quad:2026-12-30'], ['Quant live: no signal', 'none', '']], 'a check that only counts the cards below is their list, one that is reviewed or fine is no row, and a check and its card are one row');
+  for (let i = 0; i < 32; i++) assert.ok(of('missing').some(r => r.t === 'T' + i && r.co === `Company ${i} Inc.`), 'T' + i);
+  assert.strictEqual(of('missing')[0].say, 'No net income or revenue for the quarter ending Oct 31, 2026.'); assert.deepStrictEqual([...of('missing')[0].nums[0]], ['Net income, last on file', 851299000, 'period ending Aug 1, 2026']);
+  assert.strictEqual(of('identity')[0].say, 'Assets and liabilities plus equity are 5.1% apart on the balance sheet of Sep 30, 2026.'); assert.strictEqual(of('disagree')[0].say, 'Cash & equivalents, year ending Dec 31, 2025: 13.6% apart.');
+  assert.ok(rows.every(r => r.say && ['you', 'run', 'laptop', 'build', 'none'].includes(r.who)), 'no row without words or without who');
+  assert.ok(!rows.some(r => /[…—]|undefined|null|NaN|\+\d+ more/.test([r.say, r.why, r.how, ...(r.nums || []).flat()].join(' '))), JSON.stringify(rows.find(r => /[…—]|undefined|null|NaN/.test([r.say, r.why, r.how].join(' ')))));
+  // the text holds every company, whatever is on screen; Copy report leaves the questions out by number and says where they are
+  const txt = F.text(rows), rep = F.report();
+  for (let i = 0; i < 32; i++) assert.ok(txt.includes(`T${i} · (Company ${i} Inc.)`) && rep.includes(`T${i} · (Company ${i} Inc.)`), 'T' + i);
+  assert.ok(!/ more\b(?! (is|are|card|was))|…/.test(rep.replace(/One more card|261 more cards were/g, '')) && rep.includes('QUESTIONS IN REVIEW (2)') && rep.includes('data/fred/B.json') && rep.includes('BMO · (Bank of Montreal)'), rep);
+  // search and the two filters
+  F.state.q = 'chevron'; assert.deepStrictEqual([...F.found()].map(r => r.t), ['CVX']); F.state.q = '';
+  F.filter('sev', 'error'); assert.strictEqual(F.found().length, 34); F.filter('who', 'laptop'); assert.deepStrictEqual([...F.found()].map(r => r.say), ['No quad file']);
+  F.filter('who', 'laptop'); F.filter('sev', 'error'); assert.strictEqual(F.found().length, rows.length);
+  // answered in its row: the row is gone, and nothing else
+  d.tick(); d.DataReview.useYahoo('fin:CVX:disagree:1'); assert.ok(F.rows().length === rows.length - 1 && !F.rows().some(r => r.t === 'CVX'));
+});
+
+test('Z398 a visitor: no page, no checks, no report, no list to read; the owner\'s words come back with the key', async () => {
+  const files = { open: feedFile([BAM]) }, d = fixDevice({ files, checks: [{ id: 'macro.quad', sev: 'error', area: 'Macro', title: 'No quad file' }], owner: false });
+  await d.DataReview.sync(true); d.FixList.go(); d.renderReviewHub();
+  assert.ok(d.asked.length === 0 && !d.FixList.state.on && /This page is for the site's owner\./.test(d.bodyEl.innerHTML) && !/BAM|Needs fixing|To decide/.test(d.bodyEl.innerHTML)); assert.strictEqual(d.FixList.report(), '');
+  d.owner = true; await d.DataReview.sync(true); assert.ok(d.FixList.rows().length === 2 && d.FixList.report().includes('Brookfield Asset Management Ltd.'));
+  // the Market Wrap: its checks and its report are the owner's
+  const vm = require('vm'), sb = { console, JSON, Math, Date, Number, String, Array, Object, Set, Map, Promise, Intl, isFinite, setTimeout: () => 0, setInterval: () => 0, navigator: {}, localStorage: { length: 0, key: () => null, getItem: () => null, setItem: () => {} }, isOwnerDevice: () => sb.on, on: false, fetched: [],
+    document: { readyState: 'loading', addEventListener: () => {}, getElementById: () => null, querySelectorAll: () => [], hidden: false }, fetch: async u => { sb.fetched.push(u); return /wrap\/latest/.test(u) ? { ok: true, json: async () => ({ _schema: 'x', build: 'z392', generatedAt: '2026-12-30T21:00:00Z', session: { label: 'Dec 30', state: 'closed' }, checks: [{ id: 'fin.missing', sev: 'error', area: 'Financials', title: '32 companies are missing a core figure' }], review: { open: 5, reviewed: 1 }, periods: {} }) } : { ok: false }; } };
+  sb.window = sb; vm.createContext(sb); vm.runInContext(src('wrap.js'), sb);
+  const W = sb.ValuatioWrap; await W.read(true);
+  assert.ok(W.checks().length === 0 && W.report() === '' && W.missing().length === 0 && sb.fetched.length === 1, 'a visitor reads the wrap itself and none of what the checks compare: ' + sb.fetched);
+  sb.on = true; await W.read(true); assert.ok(W.checks().some(c => c.id === 'fin.missing') && /FRONTEND REPORT[\s\S]*32 companies are missing a core figure/.test(W.report()));
+  sb.FixList = { report: () => 'EVERY COMPANY' }; assert.ok(W.report().includes('EVERY COMPANY'));
+  const html = src('index.html'), css = /html:not\(\.is-owner\) \.owner-only \{ display: none !important; \}/;
+  assert.ok(css.test(html) && ['data-tab="review"', 'id="home-health"', 'id="debug-log-toggle"', 'id="stockbook-diag-btn"', 'id="macro-verify-btn"'].every(x => new RegExp(`<[^>]*class="[^"]*owner-only[^"]*"[^>]*${x}`).test(html)));
+  assert.ok(html.indexOf('src="fixlist.js?v=20260615z398"') > Math.max(...['wrap.js', 'datareview.js', 'newtickers.js', 'reviewundo.js', 'reviewfind.js'].map(f => html.indexOf(`src="${f}?v=`))));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
