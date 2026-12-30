@@ -38039,7 +38039,7 @@ for (const _n of ['saveArticleFixes', 'saveOverrides', 'saveHumanGrades', 'saveL
 }
 async function checkXtrappAccess() {
   const token = localStorage.getItem(GH_TOKEN_KEY);
-  if (!token) return { ok: false, why: 'No GitHub token on this device (Review → Add token).' };
+  if (!token) return { ok: false, why: 'No GitHub token on this device (Home → Connections → Add token).' };
   try {
     const r = await fetch(XTRAPP_FILE_API.replace(/\/contents\/.*$/, ''), { headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' } });
     if (r.status === 401) return { ok: false, why: 'Token rejected (expired or revoked).' };
