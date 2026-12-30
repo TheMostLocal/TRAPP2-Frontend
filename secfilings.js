@@ -217,11 +217,12 @@
   // z370: the roles entered by hand for one company: the public file's, then this device's own answers it doesn't have yet
   function enteredRoles(tk, dec, log) {
     const pub = ((dec || {}).decisions || {})[tk] || {}, out = [], have = {};
-    for (const [key, r] of Object.entries(pub)) if (r && r.role && r.role.title) { have[key] = 1; out.push({ key, name: r.name, role: r.role, answer: r.answer, at: r.role.at || r.answeredAt }); }
+    for (const [key, r] of Object.entries(pub)) if (r && r.role && r.role.title) { have[key] = String(r.role.at || r.answeredAt || '~'); out.push({ key, name: r.name, role: r.role, answer: r.answer, at: r.role.at || r.answeredAt }); }
     const last = {};
     for (const r of Array.isArray(log) ? log : []) if (r && r.k === 'holder' && r.t === tk && r.id && !(last[r.id] && last[r.id].at > r.at)) last[r.id] = r;
     for (const r of Object.values(last)) {
-      const key = String(r.id).split(':').slice(2).join(':');
+      const key = String(r.id).split(':').slice(2).join(':'), i = have[key] && r.at > have[key] ? out.findIndex(x => x.key === key) : -1;
+      if (i >= 0 && !(r.a === out[i].answer && r.more && r.more.role === out[i].role.title)) { out.splice(i, 1); delete have[key]; }   // z384: put back or answered again since the last SEC run
       if (r.more && r.more.role && !have[key] && (r.a === 'yes' || r.a === 'no')) out.push({ key, name: ((r.ref || {}).names || [])[0], answer: r.a, at: r.at, waiting: true,
         role: { title: r.more.role, status: r.more.status, from: r.more.from, to: r.more.to, source: r.more.source } });
     }

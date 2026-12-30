@@ -5745,7 +5745,7 @@ test('Z369 one press for many items is marked in bulk, and an item that leaves w
   d = reviewDevice({ queue: [Z.post, Z.which, Z.edit, Z.thesis, Z.fix, Z.grade, Z.person, ...lots] });
   await d.reviewAutoApproveAll();
   assert.ok(d.log().length === 7 && d.log().every(r => r.how === 'bulk' && r.v === 'yes'), JSON.stringify(d.log().map(r => [r.k, r.v, r.w, r.how])));
-  const big = d.log().find(r => r.items); assert.ok(big.k === 'news' && big.items.length === 300 && big.w === 'All correct' && JSON.stringify(big).length < 30000);
+  const big = d.log().find(r => r.items); assert.ok(big.k === 'news' && big.items.length === 300 && big.w === 'All correct' && JSON.stringify(big.items.map(x => Object.assign({}, x, { c: undefined, ref: undefined }))).length < 30000);   // z384: + the card, short
   d.ReviewLog.go('answered'); let h = d.bodyEl.innerHTML;
   assert.ok(/Answered · <span id="rvl-n-answered">306</.test(h) && /<summary[^>]*>300 items in one press</.test(h) && /Accepted · 306/.test(h) && /The first 200 of 300/.test(h));
   d.bodyEl.innerHTML = ''; d.ReviewLog.search('t271 headline'); d.renderReviewHub(); h = d.bodyEl.innerHTML;
@@ -5830,9 +5830,9 @@ test('Z369 the Answered view: the owner\'s device only, newest first, accepted a
   const list = h => h.slice(h.indexOf('id="rvl-list"'));
   assert.ok(!/<button/.test(list(html())), 'no button on a row until there is one that works');
   d.ReviewLog.rowAction = r => (r.k === 'person' ? `<button>Undo ${r.a}</button>` : ''); assert.strictEqual((list(html()).match(/<button>Undo/g) || []).length, 2, 'the place for the undo (entry 168)'); d.ReviewLog.rowAction = null;
-  // answered twice: both stay, the older one says so; details beside an answer (a role, dates, a source) show when they are there
+  // answered twice: both stay in the history, the item shows once with the earlier answer under it (z384); details beside an answer (a role, dates, a source) show when they are there
   d.tick(); d.ReviewLog.add({ id: Z.person.id, k: 'person', t: 'DGX', q: 'x', v: 'no', a: 'different', w: 'Different people' });
-  assert.ok(rows(html()).filter(x => x.startsWith(Z.person.id)).length === 2 && (html().match(/You answered this again on Dec 30, 2026/g) || []).length === 1);
+  assert.ok(d.log().filter(r => r.id === Z.person.id).length === 2 && rows(html()).filter(x => x.startsWith(Z.person.id)).join() === Z.person.id + ' different' && (html().match(/Before that: Same person, Dec 30, 2026/g) || []).length === 1);
   const say = (id, more) => { d.localStorage.setItem('valuatio.reviewQueue.v1', JSON.stringify([Object.assign({}, Z.holder, { id })])); d.ReviewLog.say(id, { v: 'yes', a: 'yes', w: 'Management', more }); d.saveReviewQueue([]); return d.log().find(r => r.id === id); };
   assert.deepStrictEqual(JSON.parse(JSON.stringify(say('holder:TV:a', { role: ' Chairman ', status: 'current', from: 1997, source: 'https://www.forbes.com/profile/x/?a=1', note: '', other: 1 }).more)), { role: 'Chairman', status: 'current', from: '1997', source: 'https://www.forbes.com/profile/x/?a=1' });
   assert.ok(/Role: Chairman \(current\), since 1997 · source <a href="https:\/\/www\.forbes\.com\/profile\/x\/\?a=1"[^>]*>forbes\.com</.test(html()));
@@ -6014,7 +6014,7 @@ test('Z370 the leadership list: entered by Collin, in a part of its own, never i
   assert.ok(!S._leadersHtml('TV', d, null, []).includes('ENTERED BY') && !S._leadersHtml('TV', d, null).includes('ENTERED BY'), 'nothing entered, nothing shown');
   assert.ok(src('secfilings.js').includes("J('data/sec/holders/decisions.json', 30)") && src('secfilings.js').includes('isOwnerDevice() === true && window.ReviewLog'), 'this device\'s own answers only for the owner');
   const ix = src('index.html');
-  assert.ok(/<script src="datareview\.js\?v=20260615z\d+"><\/script>/.test(ix) && ix.includes('<script src="secfilings.js?v=20260615z370"></script>'));
+  assert.ok(/<script src="datareview\.js\?v=20260615z\d+"><\/script>/.test(ix) && /<script src="secfilings\.js\?v=20260615z(370|3[89]\d)"><\/script>/.test(ix));
 });
 
 // ------------------------------------------------------------------------------------------------ Z376 ---
@@ -6091,7 +6091,7 @@ test('Z376 accepted tickers wait on a card with the lines to paste, until the fi
   const f = reviewDevice({ resolved: { 'newticker:ADSK': at, 'newticker:ADSK#yes': at, 'newticker:CTAS': at, 'newticker:CTAS#no': at } }); f.ReviewLog.absorb();
   assert.deepStrictEqual(f.log().map(x => [x.t, x.k, x.v, x.w]).sort(), [['ADSK', 'newticker', 'yes', 'Accepted'], ['CTAS', 'newticker', 'no', 'Not for the app']]);
   const ix = src('index.html');
-  assert.ok(ix.indexOf('src="newtickers.js?v=20260615z376"') > ix.indexOf('src="datareview.js?v=20260615z376"') && ix.includes('src="reviewlog.js?v=20260615z376"'));
+  assert.ok(ix.indexOf('src="newtickers.js?v=20260615z376"') > ix.indexOf('src="datareview.js?v=20260615z376"') && /src="reviewlog\.js\?v=20260615z(376|3[89]\d)"/.test(ix));
 });
 
 test('Z377 seven books: every list of the data repos names TRAPP2-5 and TRAPP2-6, and a stock that moved is found in its new book', () => {
@@ -6115,6 +6115,210 @@ test('Z377 seven books: every list of the data repos names TRAPP2-5 and TRAPP2-6
   assert.ok(order.includes(`${raw}/TRAPP2-5/main/data/history/`) && order.includes(`${raw}/TRAPP2-6/main/data/history/`));
   assert.strictEqual(new Set(order).size, order.length, 'each once');
   assert.strictEqual(order.filter(b => !b.includes('/archive/')).length, 7);
+});
+
+// ------------------------------------------------------------------------------------------------ Z384 ---
+// The undo. A device as reviewDevice() makes it, with app.js's own stores (overrides, article fixes, leadership) and the option
+// actions behind the cards, then reviewundo.js on top, as index.html loads it.
+function undoDevice(o = {}) {
+  const d = reviewDevice(o), vm = require('vm'), app = src('app.js');
+  const line = n => { const m = new RegExp(`\\nconst ${n} = [^\\n]*`).exec(app); if (!m) throw new Error('no const ' + n); return m[0].trim().replace(/^const /, 'var '); };
+  const set = /\nconst VARIABLE_OVERRIDE_FIELDS = new Set\(\[[\s\S]*?\n\]\);/.exec(app)[0].trim().replace(/^const /, 'var ');
+  const fns = ['loadOverrides', 'saveOverrides', 'setOverride', 'getOverride', 'clearOverrideField', '_overrideActive', '_normalizeOverride', 'isVariableField', 'loadArticleFixes', 'saveArticleFixes', 'setArticleFix', 'loadArticleStates', 'saveArticleStates',
+    'slugifyName', 'loadLeadershipOverrides', 'saveLeadershipOverrides', 'deleteLeadershipPerson'].map(n => extract(n)).join('\n');
+  const a = app.indexOf("  window.newsReportRemove = function"), b = app.indexOf('  // News fix approve = accept', a), from = app.indexOf('// Names removed by the human editor'); assert.ok(a > 0 && b > a && from > 0);
+  const act = n => { const i = app.indexOf(`  window.${n} = function`), j = app.indexOf('\n  };', i); assert.ok(i > 0, n); return app.slice(i, j + 5); };
+  vm.runInContext(['OVERRIDES_STORAGE', 'VARIABLE_OVERRIDE_DEFAULT_MS', 'ARTICLE_FIXES_KEY', 'ARTICLE_STATE_KEY', 'LEADERSHIP_OVERRIDES_KEY'].map(line).concat(set, fns, ['newsReportRemove', 'revertNewsFix', 'restoreNewsArticle', 'revertLeadershipEdit'].map(act)).join('\n'), d);
+  d.tombs = []; d.recordXtrappTombstone = (...x) => d.tombs.push(x.join(':'));
+  d.deletedTheses = []; d._thesisTombstone = id => d.deletedTheses.push(id); d.saveTheses = l => { d.savedTheses = JSON.parse(JSON.stringify(l)); };
+  d.pushes = []; d._xtrappSoon = w => d.pushes.push(w); 
+  vm.runInContext(src('reviewundo.js'), d);
+  d.html = () => { d.bodyEl.innerHTML = ''; d.renderReviewHub(); return d.bodyEl.innerHTML; };
+  d.q = () => d.loadReviewQueue().map(x => x.id);
+  d.at = id => d.ReviewLog.rows().find(r => r.id === id || (r.items || []).some(x => x.id === id)).at;
+  d.shown = () => JSON.parse(JSON.stringify(d.ReviewLog.rows().map(r => [r.id, r.a || '', r.g || ''])));
+  d.press = (word, id) => { const h = d.html(), m = [...h.matchAll(/<button[^>]* onclick="ReviewUndo\.(\w+)\(([^"]*)\)"[^>]*>([^<]*)</g)].find(x => x[3].startsWith(word) && x[2].includes(id)); if (!m) throw new Error(`no button "${word}" for ${id}`);
+    const [i, at] = [...m[2].matchAll(/'([^']*)'/g)].map(x => x[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"')); d.tick(); return d.ReviewUndo[m[1]](i, at); };
+  return d;
+}
+const plainCard = c => { const o = JSON.parse(JSON.stringify(c)); for (const k of ['feed', 'feedAt', 'queuedAt', 'back', '_dedupe']) delete o[k]; return o; };
+
+test('Z384 an answer given by mistake goes back in Review: the same card on top, the answer no longer counts, and the next answer shows once', () => {
+  const Z = Z369, d = undoDevice({ queue: [Z.person, Z.person2, Z.wrap] }); d.tick();
+  d.DataReview.person(Z.person.id, 'same');
+  d.ReviewLog.go('answered'); assert.ok(/Answered · <span id="rvl-n-answered">1</.test(d.html()) && /Change to different people</.test(d.html()) && /Put back in Review</.test(d.html()));
+  d.press('Put back in Review', Z.person.id);
+  assert.deepStrictEqual(d.q(), [Z.person.id, Z.person2.id, Z.wrap.id]); assert.deepStrictEqual(plainCard(d.loadReviewQueue()[0]), plainCard(Z.person), 'the card as it was');
+  assert.ok(!Object.keys(d.loadReviewResolved()).some(k => k.startsWith(Z.person.id)) && !d.store['valuatio.reviewResolved.v1'].includes(Z.person.id), 'neither the decision nor #same is left');
+  assert.ok(d.pushes.includes('review'));
+  assert.ok(/↩ Put back[\s\S]*Back in Review, under To decide\.[\s\S]*Show it in Review</.test(d.html()), 'the row says so where it stood');
+  d.ReviewLog.answer('all'); let h = d.html(); assert.ok(/Nothing answered/.test(h) && /Answered · <span id="rvl-n-answered">0</.test(h) && /Put back · 1</.test(h) && /All · 0</.test(h) && /Accepted · 0</.test(h), 'not counted as answered');
+  d.ReviewLog.answer('back'); h = d.html(); assert.ok(/↩ Put back[\s\S]*Your answer was: <b[^>]*>Same person<[\s\S]*You put this back in Review on Dec 30, 2026/.test(h) && !/ReviewUndo\.(back|change)/.test(h.slice(h.indexOf('id="rvl-list"'))), 'once back, no button to press twice');
+  d.ReviewLog.go('open'); h = d.html(); assert.ok(h.indexOf('PUT BACK FROM ANSWERED · 1') > 0 && h.indexOf('PUT BACK FROM ANSWERED') < h.indexOf(Z.person2.id) && (h.match(new RegExp(`data-rev="${Z.person.id.replace(/\+/g, '\\+')}"`, 'g')) || []).length === 1, 'on top of the data checks, once');
+  d.tick(); d.DataReview.person(Z.person.id, 'different');
+  assert.deepStrictEqual(d.q(), [Z.person2.id, Z.wrap.id]);
+  const res = d.loadReviewResolved(); assert.ok(res[Z.person.id] && res[Z.person.id + '#different'] && !res[Z.person.id + '#same']);
+  d.ReviewLog.go('answered'); d.ReviewLog.answer('all'); h = d.html(); assert.deepStrictEqual(d.shown(), [[Z.person.id, 'different', '']]);
+  assert.ok(/Your answer: <b[^>]*>Different people<[\s\S]*Before that: Same person, Dec 30, 2026, 2:01 PM ET \(put back\)/.test(h) && !/Put back · /.test(h));
+  assert.strictEqual(d.log().length, 3, 'the history only grows: answer, undo, answer');
+});
+
+test('Z384 Change answer: one tap where a question has two answers; any other opens the card again, a holder with the role as it was typed', () => {
+  const Z = Z369, d = undoDevice({ queue: [Z.person, Z.holder, Z376.adsk, Z.disagree, Object.assign({}, Z.holder, { id: 'holder:TV:x', ticker: 'TV', name: 'X Y' })] }); d.tick();
+  d.DataReview.person(Z.person.id, 'same'); d.tick(); d.DataReview.holder(Z.holder.id, 'no'); d.tick(); d.DataReview.filter('news'); d.NewTickers.answer(Z376.adsk.id, 'no'); d.DataReview.filter('all'); d.tick(); d.DataReview.useYahoo(Z.disagree.id); d.tick();
+  d.DataReview.holder('holder:TV:x', 'yes', { role: 'Chairman', status: 'current', from: '1997', source: 'https://www.forbes.com/x/' });
+  d.ReviewLog.go('answered');
+  d.press('Change to different people', Z.person.id); d.press('Change to management', Z.holder.id); d.press('Change to accepted', Z376.adsk.id);
+  const res = d.loadReviewResolved(), keys = Object.keys(res).filter(k => k.includes('#')).sort();
+  assert.deepStrictEqual(keys, ['holder:TSLA:elon-musk#yes', 'holder:TV:x#yes', 'newticker:ADSK#yes', Z.person.id + '#different'].sort()); assert.ok([Z.person.id, Z.holder.id, Z376.adsk.id].every(id => res[id]), 'still answered, so not asked again');
+  assert.deepStrictEqual(d.q(), []); assert.deepStrictEqual(JSON.parse(JSON.stringify(d.NewTickers.accepted())), ['ADSK']);
+  const now = d.log().slice(-3); assert.deepStrictEqual(now.map(r => [r.k, r.v, r.a, r.w]), [['person', 'no', 'different', 'Different people'], ['holder', 'yes', 'yes', 'Management'], ['newticker', 'yes', 'yes', 'Accepted, goes in TRAPP2-3']]);
+  assert.ok(now[0].q === Z.person.label && now[0].ref.names.length === 2 && now[0].c, 'the new record is whole: it can be undone too');
+  let h = d.html(); assert.ok(/Your answer: <b[^>]*>Management<[\s\S]*Before that: Outside holder[\s\S]*Changed to management\. The management score follows at the next SEC run/.test(h));
+  const order = x => [...x.matchAll(/rvl-row" data-rvl="([^"]*)"/g)].map(m => m[1]).filter(id => [Z.person.id, Z.holder.id, Z.disagree.id].includes(id)); assert.deepStrictEqual(order(h), [Z.disagree.id, Z.holder.id, Z.person.id], 'a changed row stays where you pressed');
+  d.ReviewLog.answer('all'); h = d.html(); assert.ok(!/rvl-now/.test(h)); assert.strictEqual(order(h)[2], Z.disagree.id, 'and moves to the top on the next look');
+  d.press('Change to same person', Z.person.id); assert.ok(d.loadReviewResolved()[Z.person.id + '#same'] && !d.loadReviewResolved()[Z.person.id + '#different'], 'and back again');
+  // no second answer to swap in: the card is open again, on To decide; what the answer changed is undone
+  assert.ok(d.FinMerge.fixesFor('KO')['income|2025-12-31|revenue']);
+  d.press('Change answer', Z.disagree.id); assert.deepStrictEqual(d.q(), [Z.disagree.id]); assert.strictEqual(d.ReviewLog.state.view, 'open'); assert.deepStrictEqual(JSON.parse(JSON.stringify(d.FinMerge.fixesFor('KO'))), {});
+  d.ReviewLog.go('answered'); d.press('Change answer', 'holder:TV:x'); assert.deepStrictEqual(d.q(), ['holder:TV:x', Z.disagree.id]);
+  const f = d.DataReview.state.roles['holder:TV:x']; assert.ok(f.open && f.role === 'Chairman' && f.status === 'current' && f.from === '1997' && f.source === 'https://www.forbes.com/x/' && f.counts === 'yes', JSON.stringify(f));
+  assert.ok(/value="1997"/.test(d.html()), 'the form shows what was typed');
+});
+
+test('Z384 two devices: an undo on one takes the answer back on the other, whichever answered and whichever way it saves; an old copy can\'t bring it back', async () => {
+  const Z = Z369;
+  for (const push of ['pushXtrappToGitHub', '_ghCommit']) {
+    const gh = {}, save = d => (push === '_ghCommit' ? d._ghCommit({ repo: 'XTRAPP', path: 'data/xtrapp_data.json', branch: 'main' }, d._buildXtrappPayload(), 'x') : d.pushXtrappToGitHub({ auto: true }));
+    const A = undoDevice({ gh, queue: [Z.person, Z.news] }), B = undoDevice({ gh, queue: [Z.person] });
+    A.tick(); A.DataReview.person(Z.person.id, 'same'); A.reviewNewsBad(Z.news.id); await save(A);
+    B.tick(120000); B.load(); assert.deepStrictEqual(B.q(), [], push + ': B knows the answers');
+    B.ReviewLog.go('answered'); B.press('Put back in Review', Z.person.id); B.press('Put back in Review', Z.news.id); assert.deepStrictEqual(B.q().sort(), [Z.news.id, Z.person.id].sort());
+    await save(B);
+    let file = JSON.parse(gh.text); assert.ok(!Object.keys(file.reviewResolved).length && file.reviewHistory.length === 4 && file.reviewQueue.map(x => x.id).sort().join() === [Z.news.id, Z.person.id].sort().join(), JSON.stringify(file.reviewResolved));
+    assert.ok(A.loadReviewResolved()[Z.person.id]); A.tick(300000); A.load();
+    assert.ok(!A.loadReviewResolved()[Z.person.id] && !A.loadReviewResolved()[Z.person.id + '#same'], 'A answered it, and lets go'); assert.deepStrictEqual(A.q().sort(), [Z.news.id, Z.person.id].sort());
+    // A has not loaded since: its own push must not bring the answer back
+    const old = undoDevice({ gh, resolved: { [Z.person.id]: '2026-12-30T19:01:00.000Z', [Z.person.id + '#same']: '2026-12-30T19:01:00.000Z', 'person:X:a+b': '2026-12-30T18:00:00.000Z' } }); await save(old);
+    file = JSON.parse(gh.text); assert.deepStrictEqual(Object.keys(file.reviewResolved), ['person:X:a+b'], push); assert.strictEqual(old.loadReviewResolved()[Z.person.id], undefined);
+    A.tick(); A.DataReview.person(Z.person.id, 'different'); await save(A); B.tick(900000); B.load();
+    assert.ok(B.loadReviewResolved()[Z.person.id + '#different'] && !B.loadReviewResolved()[Z.person.id + '#same']); assert.deepStrictEqual(B.q(), [Z.news.id]);
+    // B, which never saw a third device's answer, pushes: that answer stays in reviewResolved (it used to be dropped)
+    const C = undoDevice({ gh, queue: [Z.holder] }); C.tick(960000); C.DataReview.holder(Z.holder.id, 'no'); await save(C); await save(B);
+    file = JSON.parse(gh.text); assert.ok(file.reviewResolved[Z.holder.id] && file.reviewResolved[Z.holder.id + '#no'] && file.reviewResolved[Z.person.id + '#different'], Object.keys(file.reviewResolved).join());
+  }
+});
+
+test('Z384 what an answer changed is undone, kind by kind; a value you changed again later stays', () => {
+  const Z = Z369, back = (d, id) => { d.ReviewLog.go('answered'); d.tick(); const r = d.press('Put back in Review', id); d.told = d.html(); d.ReviewLog.go('open'); return r; }, live = (d, t) => JSON.parse(JSON.stringify(d.FinMerge.fixesFor(t)));
+  let d = undoDevice({ queue: [Z.missing, Z.manual, Z.disagree2], inputs: { 'drv-fin_T_missing_77-1': '1.5B' } }); d.tick();
+  // a card answered in parts: one part back leaves the other answers alone, and only its field is open again
+  d.DataReview.suggested(Z.missing.id, 0); d.tick(); const first = d.log()[0].at;
+  d.DataReview.na(Z.missing.id, 1); d.tick(); d.DataReview.na(Z.missing.id, 0);
+  assert.strictEqual(Object.keys(live(d, 'T')).length, 3); assert.ok(d.loadReviewResolved()[Z.missing.id]);
+  d.ReviewUndo.back(Z.missing.id, first); assert.deepStrictEqual(Object.keys(live(d, 'T')).sort(), ['income|2025-12-31|grossProfit', 'income|2025-12-31|sellingExpenses']);
+  assert.deepStrictEqual(d.loadReviewQueue().find(x => x.id === Z.missing.id).fields.map(f => f.field), ['inventory']); assert.deepStrictEqual(d.shown().map(r => r[2]), ['', '', 'back']);
+  back(d, Z.missing.id); assert.strictEqual(d.loadReviewQueue().find(x => x.id === Z.missing.id).fields.length, 2, 'the next one joins the open card');
+  // yours against the SEC's: 'Use the SEC' puts yours back; 'Keep mine' changed nothing, so nothing moves
+  d.FinMerge.setFix('AVGO', Z.manual.fixKey, { value: 5.1e10 }); d.tick(); d.DataReview.useSec(Z.manual.id); assert.deepStrictEqual(live(d, 'AVGO'), {}); back(d, Z.manual.id); assert.strictEqual(live(d, 'AVGO')[Z.manual.fixKey].value, 5.1e10);
+  d.tick(); d.DataReview.done(Z.manual.id); back(d, Z.manual.id); assert.strictEqual(live(d, 'AVGO')[Z.manual.fixKey].value, 5.1e10);
+  // changed again since: left alone, and it says so
+  d.DataReview.useYahoo(Z.disagree2.id); d.tick(); d.FinMerge.setFix('PEP', 'income|2025-12-31|revenue', { value: 9.3e10 }); back(d, Z.disagree2.id); assert.strictEqual(live(d, 'PEP')['income|2025-12-31|revenue'].value, 9.3e10); assert.ok(/1 value you changed later stayed/.test(d.told));
+
+  d = undoDevice({ queue: [Z.edit, Z.news, Z.news2, Z.news3, Z.fix], inputs: { 'newsfix-rev-news-1798650000001': 'f' } }); d.tick();
+  d.setOverride('BRK-B', 'sector', 'Financials', { source: 'editor' }); d.reviewFieldEditReject(Z.edit.id); assert.strictEqual(d.getOverride('BRK-B', 'sector'), null); back(d, Z.edit.id); assert.strictEqual(d.getOverride('BRK-B', 'sector'), 'Financials');
+  d.tick(); d.reviewFieldEditReject(Z.edit.id); d.tick(); d.setOverride('BRK-B', 'sector', 'Insurance', { source: 'editor' }); back(d, Z.edit.id); assert.strictEqual(d.getOverride('BRK-B', 'sector'), 'Insurance');
+  d.reviewNewsBad(Z.news3.id); assert.strictEqual(d.loadArticleFixes()['https://x/3'].verdict, 'bad'); back(d, Z.news3.id); assert.ok(!d.loadArticleFixes()['https://x/3'] && d.tombs.includes('fix:https://x/3'), 'and its deletion travels');
+  d.setArticleFix({ url: 'https://x/2' }, 'corrected', ['F'], { headline: 'Better' }); d.tick(); d.reviewNewsBad(Z.news2.id); back(d, Z.news2.id); assert.ok(d.loadArticleFixes()['https://x/2'].fixHeadline === 'Better' && d.loadArticleFixes()['https://x/2'].verdict === 'corrected', 'the fix the answer had replaced');
+  d.reviewNewsConfirm(Z.news.id); d.tick(); d.setArticleFix({ url: 'https://x/1' }, 'corrected', ['MSFT']); back(d, Z.news.id); assert.deepStrictEqual([...d.loadArticleFixes()['https://x/1'].tickers], ['MSFT']); assert.ok(/you made to it later stayed/.test(d.told));
+  d.setArticleFix({ url: 'https://x/9' }, 'corrected', ['GM']); d.tick(); d.reviewGenericOption(Z.fix.id, 1); assert.ok(!d.loadArticleFixes()['https://x/9']); back(d, Z.fix.id); assert.deepStrictEqual([...d.loadArticleFixes()['https://x/9'].tickers], ['GM']);
+  assert.deepStrictEqual(d.loadReviewQueue().find(x => x.id === Z.fix.id).options, Z.fix.options, 'its buttons are back');
+
+  const lead = { id: 'rev-leadershipEdit-1', type: 'leadershipEdit', key: 'ANF:Fran Horowitz', ticker: 'ANF', label: 'Leadership edit: Fran Horowitz', options: [{ label: 'Approve edit', action: 'approveLeadershipEdit' }, { label: 'Revert', action: 'revertLeadershipEdit' }] };
+  const gone = { id: 'rev-newsRemoved-1', type: 'newsRemoved', key: 'https://x/7', label: 'Removed', options: [{ label: 'Restore', action: 'restoreNewsArticle' }] }, rep = { id: 'rev-newsReport-1', type: 'newsReport', key: 'https://x/6', label: 'Reported', options: [{ label: 'Remove', action: 'newsReportRemove' }] };
+  d = undoDevice({ queue: [lead, gone, rep, Z.thesis, Z.thesis2, Z.thesis3] }); d.tick();
+  d.saveLeadershipOverrides({ version: 1, people: { 'fran-horowitz': { slug: 'fran-horowitz', name: 'Fran Horowitz', positions: ['CEO'] } } }); d.reviewGenericOption(lead.id, 1); assert.deepStrictEqual(Object.keys(d.loadLeadershipOverrides().people), []);
+  back(d, lead.id); assert.deepStrictEqual(d.loadLeadershipOverrides().people['fran-horowitz'].positions, ['CEO']);
+  d.saveArticleStates({ 'https://x/7': { dismissed: true, ts: 1 } }); d.reviewGenericOption(gone.id, 0); back(d, gone.id); assert.ok(d.loadArticleStates()['https://x/7'].dismissed);
+  d.reviewGenericOption(rep.id, 0); assert.strictEqual(d.loadArticleFixes()['https://x/6'].verdict, 'bad'); back(d, rep.id); assert.ok(!d.loadArticleFixes()['https://x/6']);
+  d.state.probability.theses = [{ id: 't1', ticker: 'MU', direction: 'above', strike: 200 }, { id: 't2', ticker: 'MV', direction: 'above', strike: 50 }, { id: 't3', ticker: 'F', direction: 'above', strike: 9 }];
+  d.reviewThesisFlip(Z.thesis.id); assert.strictEqual(d.state.probability.theses[0].direction, 'below'); back(d, Z.thesis.id); assert.strictEqual(d.state.probability.theses[0].direction, 'above');
+  const q = d.loadReviewQueue(); q.find(x => x.id === Z.thesis2.id).thesis = { id: 't2', ticker: 'MV', direction: 'above', strike: 50, snapshots: [1, 2] }; d.store['valuatio.reviewQueue.v1'] = JSON.stringify(q);
+  d.reviewThesisDelete(Z.thesis2.id); assert.deepStrictEqual(d.deletedTheses, ['t2']); back(d, Z.thesis2.id); const t = d.state.probability.theses.find(x => x.ticker === 'MV'); assert.ok(t && t.id !== 't2' && t.strike === 50, 'a deletion wins everywhere, so it returns under a new id');
+  assert.strictEqual(d.loadReviewQueue().find(x => x.id === Z.thesis2.id).thesisId, t.id);
+});
+
+test('Z384 answered before the card was kept: names bring the question back, a data check asks again, and one that can\'t come back has no button', () => {
+  const at = '2026-12-30T18:00:00.000Z', ids = { 'person:DGX:davis+davis-james': 1, 'person:DGX:davis+davis-james#same': 1, 'holder:TV:slim-carlos': 1, 'holder:TV:slim-carlos#no': 1, 'newticker:CTAS': 1, 'newticker:CTAS#yes': 1, 'fin:T:missing:77': 1, 'wrap:stale-cpi:2026-12-20': 1, 'rev-news-1798650000000': 1 };
+  const d = undoDevice({ resolved: Object.fromEntries(Object.keys(ids).map(k => [k, at])) }); d.ReviewLog.go('answered'); const h = d.html(), row = id => { const i = h.indexOf(`data-rvl="${id}"`), j = h.indexOf('rvl-row', i); return h.slice(i, j < 0 ? undefined : j); };
+  assert.ok(/Change to different people/.test(row('person:DGX:davis+davis-james')) && /Change to management/.test(row('holder:TV:slim-carlos')) && /Change to declined/.test(row('newticker:CTAS')));
+  assert.ok(/Put back in Review</.test(row('fin:T:missing:77')) && !/Change/.test(row('fin:T:missing:77')) && /returns with the next data check/.test(row('fin:T:missing:77')));
+  assert.ok(!/<button/.test(row('wrap:stale-cpi:2026-12-20')) && /That day&#39;s check is over|That day's check is over/.test(row('wrap:stale-cpi:2026-12-20')) && !/<button/.test(row('rev-news-1798650000000')) && /So it can't go back to Review/.test(row('rev-news-1798650000000')));
+  d.press('Put back in Review', 'person:DGX'); d.press('Put back in Review', 'holder:TV'); d.press('Put back in Review', 'newticker:CTAS'); d.press('Put back in Review', 'fin:T');
+  assert.deepStrictEqual(d.q(), ['newticker:CTAS', 'holder:TV:slim-carlos', 'person:DGX:davis+davis-james']); assert.deepStrictEqual(Object.keys(d.loadReviewResolved()).sort(), ['rev-news-1798650000000', 'wrap:stale-cpi:2026-12-20']);
+  d.ReviewLog.go('open'); const o = d.html(); assert.ok(/DataReview\.person\('person:DGX:davis\+davis-james','same'\)/.test(o) && /Slim Carlos/.test(o) && /NewTickers\.answer\('newticker:CTAS','yes'\)/.test(o), 'cards with their buttons');
+  assert.strictEqual(d.ReviewLog.absorb(), 0, 'and no date-only row comes back');
+  // a record z369 kept without the card: the fields it filled, open to fill again
+  const e = undoDevice({ queue: [Object.assign({}, Z369.missing, { id: 'fin:T:missing:78' })] }); e.tick(); e.DataReview.suggested('fin:T:missing:78', 0); const l = e.log(); delete l[0].c; e.store['valuatio.reviewHistory.v1'] = JSON.stringify(l); e.store['valuatio.reviewQueue.v1'] = '[]';
+  e.ReviewLog.go('answered'); e.press('Put back in Review', 'fin:T:missing:78'); assert.deepStrictEqual(e.loadReviewQueue()[0].fields.map(f => [f.stmt, f.period, f.field, f.label]), [['balanceQuarterly', '2026-09-30', 'inventory', 'Inventory']]); e.ReviewLog.go('open'); assert.ok(/id="drv-fin_T_missing_78-0"/.test(e.html()));
+});
+
+test('Z384 a feed built before the undo can\'t take the card away again; one built after it takes over', () => {
+  const Z = Z369, d = undoDevice({ queue: [Z.person] }), feed = items => ({ generatedAt: '2026-12-30T19:30:00Z', items: JSON.parse(JSON.stringify(items)) }); d.tick();
+  d.DataReview.person(Z.person.id, 'same'); d.ReviewLog.go('answered'); d.press('Put back in Review', Z.person.id); d.ReviewLog.go('open');
+  d.DataReview.apply(feed([Z.wrap])); assert.ok(d.q().includes(Z.person.id));
+  d.DataReview.apply(feed([Z.person, Z.wrap])); assert.strictEqual(d.q().filter(x => x === Z.person.id).length, 1);      // the feed on screen still has it: now its card
+  d.DataReview.apply(feed([Z.wrap])); d.html(); assert.ok(d.q().includes(Z.person.id), 'a feed that was built from the old answer');
+  d.DataReview.person(Z.person.id, 'different'); d.html(); assert.ok(!d.q().includes(Z.person.id), 'answered: it stays away');
+  d.ReviewLog.go('answered'); d.press('Put back in Review', Z.person.id); d.ReviewLog.go('open'); d.DataReview.apply(feed([Z.person])); d.tick(3 * 864e5); d.DataReview.apply(feed([])); d.html(); assert.ok(!d.q().includes(Z.person.id), 'days later the feed decides');
+});
+
+test('Z384 a press over many items: one of them or all of them go back, the rest stay answered', async () => {
+  const Z = Z369, lots = Array.from({ length: 40 }, (_, i) => Object.assign({}, Z376.adsk, { id: 'newticker:T' + i, ticker: 'T' + i, name: 'Company ' + i })), d = undoDevice({ queue: lots }); d.tick();
+  d.DataReview.filter('news'); await d.NewTickers.answerAll('yes'); d.DataReview.filter('all'); assert.strictEqual(d.log().length, 1);
+  d.ReviewLog.go('answered'); assert.ok(/Put all 40 back in Review/.test(d.html()));
+  d.press('Put back in Review', 'newticker:T7'); assert.deepStrictEqual(d.q(), ['newticker:T7']); assert.strictEqual(d.loadReviewQueue()[0].name, 'Company 7');
+  let h = d.html(); assert.ok(/Accepted · 39</.test(h) && /Put back · 1</.test(h) && /39 items of 40 in one press/.test(h) && !d.NewTickers.accepted().includes('T7') && d.NewTickers.accepted().length === 39);
+  d.press('Change to declined', 'newticker:T8'); h = d.html(); assert.ok(/Accepted · 38</.test(h) && /Declined · 1</.test(h) && /Before that: Accepted, goes in TRAPP2-3/.test(h));
+  await d.press('Put all 38', 'newticker:'); assert.ok(d.q().length === 39 && !d.q().includes('newticker:T8')); assert.deepStrictEqual(JSON.parse(JSON.stringify(d.NewTickers.accepted())), []);
+  h = d.html(); assert.ok(/Accepted · 0</.test(h) && /Declined · 1</.test(h) && /Put back · 39</.test(h)); assert.strictEqual(d.log().length, 4);
+  d.appConfirm = async () => false; await d.NewTickers.answerAll('no'); assert.strictEqual(d.q().length, 39);
+});
+
+test('Z384 the owner only: a visitor has no button, and calling the undo by hand does nothing', async () => {
+  const Z = Z369, d = undoDevice({ queue: [Z.person, Z.wrap] }); d.tick(); d.DataReview.person(Z.person.id, 'same'); d.ReviewLog.go('answered'); assert.ok(/ReviewUndo\./.test(d.html()));
+  d.owner = false; const before = JSON.stringify(d.store), at = d.log()[0].at;
+  d.ReviewUndo.back(Z.person.id, at); d.ReviewUndo.change(Z.person.id, at); await d.ReviewUndo.backAll(Z.person.id, at);
+  assert.strictEqual(JSON.stringify(d.store), before); assert.ok(!/ReviewUndo|Put back|PUT BACK|rvl/.test(d.html()));
+  d.owner = true; d.ReviewUndo.back(Z.person.id, '2026-01-01T00:00:00.000Z'); d.ReviewUndo.back('person:X:a+b', at); assert.strictEqual(JSON.stringify(d.store), before, 'nothing that is not on the list');
+});
+
+test('Z384 the kept cards stay small: a month and a fixed room, dropped before any answer, the same whichever list is joined first', () => {
+  const Z = Z369, d = undoDevice({}), L = d.ReviewLog, day = n => new Date(Date.parse('2026-12-30T19:00:00Z') - n * 864e5).toISOString(), rec = (i, n) => ({ id: 'person:T' + i + ':a+b', at: day(n), k: 'person', v: 'yes', a: 'same', w: 'Same person', q: 'q' + i, c: { detail: 'x'.repeat(2000) } });
+  const a = Array.from({ length: 120 }, (_, i) => rec(i, i / 10)), b = Array.from({ length: 120 }, (_, i) => rec(i + 60, (i + 60) / 10)).concat(rec(999, 31));
+  const one = L.merge(a, b), two = L.merge(b, a); assert.strictEqual(JSON.stringify(one), JSON.stringify(two)); assert.strictEqual(one.length, 181);
+  assert.ok(!one[0].c && one[one.length - 1].c && one.filter(r => r.c).length < 150 && one.every(r => r.w === 'Same person')); assert.strictEqual(JSON.stringify(L.merge(one, a)), JSON.stringify(one), 'settled');
+  L.save(one); assert.ok(d.store['valuatio.reviewHistory.v1'].length <= 300000 && L.load().every(r => r.q && !r.s), 'on the device the cards go first, the records stay whole');
+  const big = Object.assign({}, Z.person, { detail: 'y'.repeat(4000) }), e = undoDevice({ queue: [big] }); e.tick(); e.DataReview.person(big.id, 'same'); assert.ok(!e.log()[0].c); e.ReviewLog.go('answered'); e.press('Put back in Review', big.id); assert.deepStrictEqual(e.q(), [big.id], 'too big to keep: rebuilt from its names');
+});
+
+test('Z384 the company page lets go of a role that was put back or changed before the next SEC run', () => {
+  const sb = { window: {}, document: { readyState: 'loading', addEventListener() {} }, console, setTimeout: () => 0, localStorage: { getItem: () => null } };
+  const vm = require('vm'); sb.window = sb; vm.createContext(sb); vm.runInContext(src('secfilings.js'), sb);
+  const at = '2026-12-30T20:00:00Z', later = '2026-12-30T21:00:00Z', dec = { decisions: { TV: { x: { answer: 'yes', name: 'X', answeredAt: at, role: { title: 'Chairman', at } }, y: { answer: 'yes', name: 'Y', answeredAt: at, role: { title: 'CEO', at } } } } };
+  const rows = log => JSON.parse(JSON.stringify(sb.SecFilings._enteredRoles('TV', dec, log).map(r => [r.name, r.role.title, !!r.waiting]))), rec = (a, t, more) => ({ id: 'holder:TV:x', k: 'holder', t: 'TV', a, at: t, more, ref: { names: ['X'] } });
+  assert.deepStrictEqual(rows([rec('yes', at, { role: 'Chairman' })]), [['X', 'Chairman', false], ['Y', 'CEO', false]]);
+  assert.deepStrictEqual(rows([rec('yes', at, { role: 'Chairman' }), rec('undo', later)]), [['Y', 'CEO', false]]); assert.deepStrictEqual(rows([rec('no', later)]), [['Y', 'CEO', false]]);
+  assert.deepStrictEqual(rows([rec('yes', later, { role: 'Founder' })]), [['X', 'Founder', true], ['Y', 'CEO', false]]);
+});
+
+test('Z384 wiring - after what it wraps, the versions raised, nothing sent by the module itself', () => {
+  const ix = src('index.html'), at = f => ix.indexOf(`src="${f}?v=`), s = src('reviewundo.js');
+  assert.ok(['app.js', 'reviewlog.js', 'finmerge.js', 'datareview.js', 'newtickers.js'].every(f => at(f) > 0 && at(f) < at('reviewundo.js')));
+  assert.ok(ix.includes('<script src="reviewundo.js?v=20260615z384"></script>') && ix.includes('src="reviewlog.js?v=20260615z384"') && ix.includes('src="secfilings.js?v=20260615z384"'));
+  for (const f of ['loadReviewResolved', '_xtKeepHistory', 'renderReviewHub', 'loadArticleFixes', 'loadLeadershipOverrides', '_thesesLive', 'setOverride']) assert.ok(new RegExp(`\\n(async )?function ${f}\\(`).test(src('app.js')) && s.includes(f), f);
+  for (const f of ['revertLeadershipEdit', 'revertNewsFix', 'newsReportRemove', 'restoreNewsArticle']) assert.ok(src('app.js').includes(`window.${f} = function`) && s.includes(f + ':'), f);
+  assert.ok(!/fetch\(|supabase|XMLHttp/i.test(s.replace(/^\s*\/\/.*$/gm, '')));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
