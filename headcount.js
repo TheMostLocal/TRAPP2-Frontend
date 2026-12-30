@@ -65,7 +65,8 @@
     const annual = m.cadence !== 'quarterly';
     const rpe = (m.revenuePerEmployee || []).slice(-12);
     // the headline uses the same basis as its year-over-year change: the reported series at the latest
-    // headcount date; the quote page's TTM revenue only when the reports don't line up
+    // headcount date; the quote page's TTM revenue only when the reports don't line up. z400 (SR-237): and it says which -
+    // BB's $549.10M is the year to 2026-02-28, not the trailing 12 months today ($635.90M)
     const rpeNow = (rpe.length && rpe[rpe.length - 1].date === last.date) ? rpe[rpe.length - 1] : (m.rpeNow || (rpe.length ? rpe[rpe.length - 1] : null));
     const rpeYoY = rpe.length >= 2 ? (() => { const a = rpe[rpe.length - 1], tgt = Date.parse(a.date) - 365 * 864e5; const b = rpe.slice(0, -1).reduce((best, r) => (Math.abs(Date.parse(r.date) - tgt) < Math.abs(Date.parse(best.date) - tgt) ? r : best)); return Math.abs(Date.parse(b.date) - tgt) < 80 * 864e5 ? (a.rpe / b.rpe - 1) * 100 : null; })() : null;
     const left = Array.isArray(doc.leftOut) ? doc.leftOut : [];   // z350: what the pipeline set aside (z348)
@@ -74,7 +75,7 @@
       const W = 640, H = 90, mx = Math.max(...rpe.map(r => r.rpe)), bw = (W - 60) / rpe.length;
       return `<svg viewBox="0 0 ${W} ${H + 14}" style="width:100%;height:auto;display:block;margin-top:4px" role="img" aria-label="Revenue per employee">
         <line x1="0" x2="${W - 56}" y1="${H}" y2="${H}" stroke="var(--rule)"/>
-        ${rpe.map((r, i) => { const h = (H - 6) * r.rpe / mx; return `<rect x="${(i * bw + bw * 0.15).toFixed(2)}" y="${(H - h).toFixed(2)}" width="${(bw * 0.7).toFixed(2)}" height="${h.toFixed(2)}" fill="var(--amber)" opacity="0.8"><title>${esc(r.date)}: ${money(r.rpe, m.currency)} (TTM ${money(r.revenue, m.currency)} ÷ ${fmtN(r.employees)})</title></rect><text x="${(i * bw + bw / 2).toFixed(2)}" y="${H + 11}" font-size="8" text-anchor="middle" fill="var(--ink-faint)" font-family="var(--mono)">${esc(annual ? r.date.slice(0, 4) : qlab(r.date))}</text>`; }).join('')}
+        ${rpe.map((r, i) => { const h = (H - 6) * r.rpe / mx; return `<rect x="${(i * bw + bw * 0.15).toFixed(2)}" y="${(H - h).toFixed(2)}" width="${(bw * 0.7).toFixed(2)}" height="${h.toFixed(2)}" fill="var(--amber)" opacity="0.8"><title>${esc(r.date)}: ${money(r.rpe, m.currency)} (12 months' revenue at that date, ${money(r.revenue, m.currency)} ÷ ${fmtN(r.employees)})</title></rect><text x="${(i * bw + bw / 2).toFixed(2)}" y="${H + 11}" font-size="8" text-anchor="middle" fill="var(--ink-faint)" font-family="var(--mono)">${esc(annual ? r.date.slice(0, 4) : qlab(r.date))}</text>`; }).join('')}
         <text x="${W - 50}" y="12" font-size="9" fill="var(--ink-faint)" font-family="var(--mono)">${money(mx, m.currency)}</text></svg>`;
     })() : '';
     sec.innerHTML = `<div class="company-card"><h4>Headcount <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· ${esc(tk)} · ${annual ? 'annual reports' : 'quarterly reports'} · ${esc(srcs)}</span></h4>
@@ -88,7 +89,7 @@
       ${left.length ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">left out as misreadings, because the reports on both sides disagree with them: ${left.slice(0, 4).map(p => `${fmtN(p.employees)} (${esc(p.date)}, ${esc(SRC[p.source] || p.source)})`).join(' · ')}${left.length > 4 ? ` · and ${left.length - 4} more` : ''}</div>` : ''}
       <div style="margin-top:12px;font-family:var(--mono);font-size:11px"><span style="color:var(--ink-faint);font-size:9px;letter-spacing:.08em">REVENUE PER EMPLOYEE</span>
         <div style="font-size:15px;font-weight:700;margin-top:2px">${rpeNow ? money(rpeNow.rpe, m.currency) : '—'}${rpeYoY != null ? ` <span style="font-size:11px;font-weight:400">${pct(rpeYoY)} vs a year earlier</span>` : ''}</div>
-        <div style="font-size:9px;color:var(--ink-faint)">${rpeNow ? `trailing-12-month revenue ${money(rpeNow.revenue, m.currency)} ÷ ${fmtN(rpeNow.employees)} employees${m.currency && m.currency !== 'USD' ? ' · ' + esc(m.currency) : ''}` : 'needs revenue and headcount for the same period'}</div></div>
+        <div style="font-size:9px;color:var(--ink-faint)">${rpeNow ? `${rpeNow === m.rpeNow ? 'trailing-12-month revenue on the quote page,' : `12 months' revenue at the headcount date${rpeNow.date ? ` (${esc(rpeNow.date)})` : ''},`} ${money(rpeNow.revenue, m.currency)} ÷ ${fmtN(rpeNow.employees)} employees${m.currency && m.currency !== 'USD' ? ' · ' + esc(m.currency) : ''}` : 'needs revenue and headcount for the same period'}</div></div>
       ${rpeBars}</div>`;
   }
 

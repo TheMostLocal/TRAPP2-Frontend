@@ -38,8 +38,10 @@
   const verdict = (act, est) => (act == null || est == null ? '' : act > est ? 'BEAT' : act < est ? 'MISS' : 'IN LINE');
   // z363 (SR-233): the surprise is measured on the estimate the row shows, as the verdict is. A row can hold one source's
   // estimate and another source's surprise (WFC 10-13: Finnhub's 1.8724 against 1.87 is a miss, Yahoo's +0.8 % was on its
-  // own estimate), which put +0.8 % beside MISS. The vendor's figure only when the row has no estimate to measure on.
-  const surp = (act, est, vendorPct) => (act != null && est != null && est !== 0 ? (act - est) / Math.abs(est) : vendorPct != null ? vendorPct / 100 : null);
+  // own estimate), which put +0.8 % beside MISS.
+  // z400 (SR-253): and no estimate, no surprise. BB's Jun 24, 2025 read '—, $0.02, 669.2%': 75 reports of 67 companies carry
+  // the vendor's % with no estimate to check it on. Nearly all are estimates within half a cent of zero, where a % means nothing
+  const surp = (act, est) => (act != null && est != null && est !== 0 ? (act - est) / Math.abs(est) : null);
   const gpct = v => (v == null || !isFinite(v) ? '—' : `<span style="color:${v < 0 ? 'var(--neg)' : 'var(--pos)'}">${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}%</span>`);
   const moreBtn = (key, shown, total) => (total > shown || S.more[key]) ? `<button class="btn btn-ghost" data-ern-more="${key}" style="font-size:10px;margin-top:6px">${S.more[key] ? 'Show fewer' : `Show all ${total.toLocaleString()}`}</button>` : '';
   async function getJSON(f) { const r = await fetch(BASE() + f + '?_=' + Math.floor(Date.now() / 300000), { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); return r.json(); }
@@ -190,7 +192,7 @@
       <section class="company-card" style="margin:0 0 12px"><h4>Latest results</h4>
         <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px"><button class="seg-btn ${!S.sector ? 'active' : ''}" data-ern-sec="" style="font-size:10px">All</button>${sectors.map(s => `<button class="seg-btn ${S.sector === s ? 'active' : ''}" data-ern-sec="${esc(s)}" style="font-size:10px">${esc(s)}</button>`).join('')}</div>
         ${res.length ? `<div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:720px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">Reported</th><th style="text-align:left">Ticker</th><th style="text-align:right">EPS est.</th><th style="text-align:right">EPS actual</th><th style="text-align:right">Surprise</th><th style="text-align:right">Revenue est.</th><th style="text-align:right">Revenue</th><th style="text-align:right">Rev. surprise</th><th></th></tr></thead><tbody>
-          ${res.map(r => { const s = surp(r.act, r.est, r.surprisePct), b = verdict(r.act, r.est);
+          ${res.map(r => { const s = surp(r.act, r.est), b = verdict(r.act, r.est);
             return `<tr><td style="white-space:nowrap">${esc(when(r.date, r.time))}</td><td>${link(r.ticker)}</td><td style="text-align:right">${estMoney(r.est, r.act, r.ccy)}</td><td style="text-align:right">${money(r.act, r.ccy)}</td><td style="text-align:right">${spct(s)}</td><td style="text-align:right">${big(r.revEst, r.ccy)}</td><td style="text-align:right">${big(r.revAct, r.ccy)}</td><td style="text-align:right">${r.revSurprisePct != null ? spct(r.revSurprisePct / 100) : '—'}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>${moreBtn('res', res.length, resAll.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No reports yet this season.</div>'}</section>`;
     wire(host);
   }
@@ -204,9 +206,9 @@
     return doc;
   }
   function surpriseBars(hist) {
-    const h = hist.slice(-8).filter(x => x.epsActual != null && x.epsEstimate != null);
+    const h = hist.slice(-8).filter(x => x.epsActual != null && x.epsEstimate);   // z400: an estimate of 0 has no % either
     if (h.length < 2) return '';
-    const vals = h.map(x => (surp(x.epsActual, x.epsEstimate, x.surprisePct) || 0) * 100);   // z363: on the row's own estimate
+    const vals = h.map(x => (surp(x.epsActual, x.epsEstimate) || 0) * 100);   // z363: on the row's own estimate
     const W = 320, H = 70, mx = Math.max(1, ...vals.map(Math.abs)), mid = H / 2, bw = W / h.length;
     return `<svg viewBox="0 0 ${W} ${H + 14}" style="width:100%;max-width:420px;height:auto;display:block" role="img" aria-label="Earnings surprise by quarter">
       <line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="var(--rule)" stroke-width="1"/>
@@ -231,8 +233,8 @@
       <div style="font-family:var(--mono);font-size:11px;margin-bottom:8px">${nx ? `Next report <strong>${esc(when(nx.date, nx.time))}</strong> ${setBy(nx.status) ? ` · ${setBy(nx.status)}` : ''} · EPS estimate <strong>${money(nx.epsEstimate, doc.ccy)}</strong>` : 'No upcoming report date on file.'}</div>
       ${surpriseBars(doc.history || [])}
       ${h.length ? `<div style="overflow-x:auto;margin-top:6px"><table class="sb-table" style="width:100%;min-width:420px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">Reported</th><th style="text-align:right">EPS est.</th><th style="text-align:right">EPS actual</th><th style="text-align:right">Surprise</th><th></th></tr></thead><tbody>
-        ${h.map(r => { const b = verdict(r.epsActual, r.epsEstimate), s = surp(r.epsActual, r.epsEstimate, r.surprisePct);
-          return `<tr><td style="white-space:nowrap">${esc(when(r.date, r.time))}</td><td style="text-align:right">${estMoney(r.epsEstimate, r.epsActual, doc.ccy)}</td><td style="text-align:right">${money(r.epsActual, doc.ccy)}</td><td style="text-align:right">${spct(s)}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
+        ${h.map(r => { const b = verdict(r.epsActual, r.epsEstimate), s = surp(r.epsActual, r.epsEstimate);
+          return `<tr><td style="white-space:nowrap">${esc(when(r.date, r.time))}</td><td style="text-align:right">${estMoney(r.epsEstimate, r.epsActual, doc.ccy)}</td><td style="text-align:right">${money(r.epsActual, doc.ccy)}</td><td style="text-align:right"${r.epsActual != null && r.epsEstimate == null ? ' title="No estimate on file for this report, so there is no surprise to show"' : ''}>${spct(s)}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
       <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:4px">${doc.ccy ? `EPS in ${esc(doc.ccy)}, the currency the company reports in · ` : ''}updated ${esc(asOf(doc.updatedAt))}</div></div>`;
   }
   // hook: after the Valuation overview renders, show that asset's earnings

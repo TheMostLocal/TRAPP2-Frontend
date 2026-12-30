@@ -217,14 +217,15 @@
     <div style="display:flex;gap:12px;flex-wrap:wrap;font-family:var(--mono);font-size:9px;color:var(--ink-faint)"><span style="color:var(--amber)">● now</span><span style="color:var(--ink-dim)">– – 1 month ago</span><span>··· 1 year ago</span><span>OAS in bp · log scale · ratings equally spaced</span></div>`;
   }
 
+  // z400 (SR-252): 'BB' and 'AA' here are rating grades, not BlackBerry and Alcoa: tk-nolink keeps ux.js from linking them
   function boardRows(d) {
     const row = (id, name, unit) => {
       const s = d[id] || [];
-      if (!s.length) return `<tr><td>${esc(name)}</td><td colspan="6" style="color:var(--ink-faint)">next Mid-Day refresh</td></tr>`;
+      if (!s.length) return `<tr><td class="tk-nolink">${esc(name)}</td><td colspan="6" style="color:var(--ink-faint)">next Mid-Day refresh</td></tr>`;
       const last = s[s.length - 1].v, ch = k => { const b = back(s, k); return b ? (last - b.v) * 100 : null; }, p = pctile(s);
       const cell = v => `<td style="color:${v == null ? 'var(--ink-faint)' : unit === 'tr' ? (v >= 0 ? 'var(--pos)' : 'var(--neg)') : (v > 0 ? 'var(--neg)' : v < 0 ? 'var(--pos)' : 'inherit')}">${v == null ? '—' : unit === 'tr' ? (v >= 0 ? '+' : '') + v.toFixed(2) + '%' : bp(v)}</td>`;
-      if (unit === 'tr') { const r = k => { const b = back(s, k); return b ? (last / b.v - 1) * 100 : null; }; return `<tr data-cr-pick="${id}" style="cursor:pointer"><td>${esc(name)}</td><td>${last.toFixed(1)}</td>${cell(r(7))}${cell(r(30))}${cell(r(91))}${cell(r(365))}<td>—</td></tr>`; }
-      return `<tr data-cr-pick="${id}" style="cursor:pointer"><td>${esc(name)}</td><td>${unit === 'y' ? pc(last) : lvlBp(last)}</td>${cell(ch(7))}${cell(ch(30))}${cell(ch(91))}${cell(ch(365))}<td>${p == null ? '—' : ordinal(Math.round(p * 100))}</td></tr>`;
+      if (unit === 'tr') { const r = k => { const b = back(s, k); return b ? (last / b.v - 1) * 100 : null; }; return `<tr data-cr-pick="${id}" style="cursor:pointer"><td class="tk-nolink">${esc(name)}</td><td>${last.toFixed(1)}</td>${cell(r(7))}${cell(r(30))}${cell(r(91))}${cell(r(365))}<td>—</td></tr>`; }
+      return `<tr data-cr-pick="${id}" style="cursor:pointer"><td class="tk-nolink">${esc(name)}</td><td>${unit === 'y' ? pc(last) : lvlBp(last)}</td>${cell(ch(7))}${cell(ch(30))}${cell(ch(91))}${cell(ch(365))}<td>${p == null ? '—' : ordinal(Math.round(p * 100))}</td></tr>`;
     };
     return SPREADS.map(([id, n]) => row(id, n, 's')).join('') +
       `<tr><td colspan="7" style="color:var(--ink-faint);font-size:9px;padding-top:8px">YIELDS</td></tr>` + YIELDS.map(([id, n]) => row(id, n, 'y')).join('') +
@@ -247,15 +248,21 @@
 
   async function etfHtml() {
     if (!(window.VChart && window.VChart.fetchDaily)) return '';
-    const rows = await Promise.all(ETFS.map(async ([t, n]) => {
-      let h = []; try { h = await window.VChart.fetchDaily(t) || []; } catch (e) {}
+    // z400 (SR-256): these are the books' daily closes (HYG $76.28 on Dec 29) and the tape at the top is the latest price
+    // (HYG $76.08 on Dec 30); under 'Last' the two looked like one figure. The column says close, and of which day
+    const hist = await Promise.all(ETFS.map(async ([t]) => { try { return await window.VChart.fetchDaily(t) || []; } catch (e) { return []; } }));
+    const day0 = hist.map(h => (h.length ? String(h[h.length - 1].d).slice(0, 10) : '')).sort().pop();
+    const md = s => day(s).replace(/, \d{4}$/, '');
+    const rows = ETFS.map(([t, n], i) => {
+      const h = hist[i];
       if (!h.length) return '';
-      const last = h[h.length - 1], r = days => { const from = new Date(Date.parse(last.d + 'T12:00:00Z') - days * 864e5).toISOString().slice(0, 10); let b = null; for (const x of h) { if (x.d <= from) b = x; else break; } return b ? (last.c / b.c - 1) * 100 : null; };
+      const last = h[h.length - 1], own = String(last.d).slice(0, 10), r = days => { const from = new Date(Date.parse(last.d + 'T12:00:00Z') - days * 864e5).toISOString().slice(0, 10); let b = null; for (const x of h) { if (x.d <= from) b = x; else break; } return b ? (last.c / b.c - 1) * 100 : null; };
       const c = v => `<td style="color:${v == null ? 'var(--ink-faint)' : v >= 0 ? 'var(--pos)' : 'var(--neg)'}">${v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(2) + '%'}</td>`;
-      return `<tr><td><a href="#" data-cr-etf="${t}" style="color:var(--amber);font-weight:700;text-decoration:none">${t}</a> <span style="color:var(--ink-faint)">${esc(n)}</span></td><td>$${last.c.toFixed(2)}</td>${c(r(30))}${c(r(91))}${c(r(365))}</tr>`;
-    }));
-    return `<div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:420px"><thead><tr><th style="text-align:left">ETF</th><th>Last</th><th>1M</th><th>3M</th><th>1Y</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
-      <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:4px">Price return — the funds' monthly distributions are excluded (the ICE total-return rows above include coupons).</div>`;
+      return `<tr><td><a href="#" data-cr-etf="${t}" style="color:var(--amber);font-weight:700;text-decoration:none">${t}</a> <span style="color:var(--ink-faint)">${esc(n)}</span></td><td>$${last.c.toFixed(2)}${own !== day0 ? ` <span style="color:var(--amber);font-size:9px">${esc(md(own))}</span>` : ''}</td>${c(r(30))}${c(r(91))}${c(r(365))}</tr>`;
+    });
+    if (!day0) return '';
+    return `<div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:420px"><thead><tr><th style="text-align:left">ETF</th><th>Close, ${esc(md(day0))}</th><th>1M</th><th>3M</th><th>1Y</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
+      <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:4px">Daily closes, and the returns run to that day; the ticker tape shows the latest price. Price return — the funds' monthly distributions are excluded (the ICE total-return rows above include coupons).</div>`;
   }
 
   async function render(host) {
