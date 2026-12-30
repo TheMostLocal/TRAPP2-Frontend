@@ -1516,7 +1516,7 @@ test('Z265 one person or two - the SEC leadership asks in Review (12-22: DGX lis
   assert.ok(resolved['person:DGX:davis+davis-james#same'] && dismissed[0] === 'person:DGX:davis+davis-james', 'the answer beside the decision (XTRAPP)');
   D.person('person:DGX:x+y', 'maybe');
   assert.strictEqual(dismissed.length, 1, 'only same / different');
-  assert.ok(/datareview\.js\?v=20260615z(2[6-9]|3)\d/.test(src('index.html')));
+  assert.ok(/datareview\.js\?v=20260615z(2[6-9]|3\d|4\d)\d/.test(src('index.html')));
 });
 
 // ------------------------------------------------------------------------------------------------ z266 ---
@@ -1542,7 +1542,7 @@ test('Z266 a value you entered vs the SEC filing - Review: keep mine, or use the
   D.useSec(q.id);
   assert.deepStrictEqual(cleared, [['AVGO', 'balance|2026-11-01|totalStockholdersEquity']]);
   assert.deepStrictEqual(dismissed, [q.id]);
-  assert.ok(/datareview\.js\?v=20260615z(2[6-9]|3)\d/.test(src('index.html')));
+  assert.ok(/datareview\.js\?v=20260615z(2[6-9]|3\d|4\d)\d/.test(src('index.html')));
 });
 
 // ------------------------------------------------------------------------------------------------ z268 ---
@@ -1760,7 +1760,7 @@ test('Z276 Review asks about a 13D/13G individual no officer matches - Yes / No,
   assert.ok(resolvedMap['holder:TSLA:elon-musk#yes'], 'the answer rides beside the decision');
   assert.deepStrictEqual(dismissed, [q.id]);
   const ix = src('index.html');
-  assert.ok(/<script src="datareview\.js\?v=20260615z(27[6-9]|2[89]\d|3\d\d)"><\/script>/.test(ix));
+  assert.ok(/<script src="datareview\.js\?v=20260615z(27[6-9]|2[89]\d|[34]\d\d)"><\/script>/.test(ix));
 });
 
 // ------------------------------------------------------------------------------------------------ z270 ---
@@ -2046,7 +2046,7 @@ test('z285 the management card names the proxy it read; board reasons show with 
   assert.ok(S.mgmtHtml('IMMX', m).includes('proxy (DEF 14A) 2026-04-20 unreadable'));
   delete m.window.proxy;
   assert.ok(S.mgmtHtml('IMMX', m).includes('no proxy (DEF 14A) read yet'));
-  assert.ok(/secfilings\.js\?v=20260615z(2(8[5-9]|9\d)|3\d\d)/.test(src('index.html')));   // z285 or later
+  assert.ok(/secfilings\.js\?v=20260615z(2(8[5-9]|9\d)|[34]\d\d)/.test(src('index.html')));   // z285 or later
 });
 
 test('z286 the management score from Supabase first, the GitHub shard as the fallback', async () => {
@@ -2300,7 +2300,7 @@ test('z289 segments: parts under their parent on the filings card; revenue by pl
   assert.ok(card.includes('data-geo="1"'), card.slice(0, 300));
   const b = src('businessweb.js');
   assert.ok(b.includes("['china', 'Revenue from China (10-Q / 10-K)', r => r.china > 0]") && b.includes("th('companies', 'china', 'China %'") && /colspan="1[6-9]"/.test(b));   // z290 added a column
-  assert.ok(+((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 289 && /secfilings\.js\?v=20260615z(289|29\d|3\d\d)/.test(src('index.html')));
+  assert.ok(+((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 289 && /secfilings\.js\?v=20260615z(289|29\d|[34]\d\d)/.test(src('index.html')));
 });
 
 test('z290 the bot records the Business Web on each trade (context only); the Bets strip shows its grades; the books\' ETFs column', async () => {
@@ -5863,7 +5863,7 @@ test('Z369 the history stays small on a device: the oldest lose their details, n
 test('Z369 wiring - the file loads before app.js, the builds match, and the history rides only in XTRAPP', () => {
   const ix = src('index.html'), app = src('app.js');
   assert.ok(/<script src="reviewlog\.js\?v=20260615z\d+"><\/script>/.test(ix) && ix.indexOf('src="reviewlog.js') < ix.indexOf('src="app.js?v='));
-  assert.ok(/datareview\.js\?v=20260615z(369|3[7-9]\d)/.test(ix) && !src('datareview.js').includes('reviewDismiss(id);'));
+  assert.ok(/datareview\.js\?v=20260615z(369|3[7-9]\d|4\d\d)/.test(ix) && !src('datareview.js').includes('reviewDismiss(id);'));
   assert.ok(!app.includes('reviewDismiss(\'${q.id}\')">✓ OK'), 'OK and Skip are two answers');
   assert.strictEqual((app.match(/reviewHistory:/g) || []).length, 1, 'one payload carries it'); assert.ok(app.includes('window.ReviewLog.mergeIn(j.reviewHistory)'));
   assert.ok(!/fetch\(|supabase/i.test(src('reviewlog.js').replace(/^\s*\/\/.*$/gm, '')), 'the module sends nothing anywhere itself');
@@ -6015,7 +6015,7 @@ test('Z370 the leadership list: entered by Collin, in a part of its own, never i
   assert.ok(!S._leadersHtml('TV', d, null, []).includes('ENTERED BY') && !S._leadersHtml('TV', d, null).includes('ENTERED BY'), 'nothing entered, nothing shown');
   assert.ok(src('secfilings.js').includes("J('data/sec/holders/decisions.json', 30)") && src('secfilings.js').includes('isOwnerDevice() === true && window.ReviewLog'), 'this device\'s own answers only for the owner');
   const ix = src('index.html');
-  assert.ok(/<script src="datareview\.js\?v=20260615z\d+"><\/script>/.test(ix) && /<script src="secfilings\.js\?v=20260615z(370|3[89]\d)"><\/script>/.test(ix));
+  assert.ok(/<script src="datareview\.js\?v=20260615z\d+"><\/script>/.test(ix) && /<script src="secfilings\.js\?v=20260615z(370|3[89]\d|4\d\d)"><\/script>/.test(ix));
 });
 
 // ------------------------------------------------------------------------------------------------ Z376 ---
@@ -6092,7 +6092,7 @@ test('Z376 accepted tickers wait on a card with the lines to paste, until the fi
   const f = reviewDevice({ resolved: { 'newticker:ADSK': at, 'newticker:ADSK#yes': at, 'newticker:CTAS': at, 'newticker:CTAS#no': at } }); f.ReviewLog.absorb();
   assert.deepStrictEqual(f.log().map(x => [x.t, x.k, x.v, x.w]).sort(), [['ADSK', 'newticker', 'yes', 'Accepted'], ['CTAS', 'newticker', 'no', 'Not for the app']]);
   const ix = src('index.html');
-  assert.ok(ix.indexOf('src="newtickers.js?v=20260615z376"') > ix.search(/src="datareview\.js\?v=20260615z(376|39\d)"/) && /src="reviewlog\.js\?v=20260615z(376|3[89]\d)"/.test(ix));
+  assert.ok(ix.indexOf('src="newtickers.js?v=20260615z376"') > ix.search(/src="datareview\.js\?v=20260615z(376|39\d|4\d\d)"/) && /src="reviewlog\.js\?v=20260615z(376|3[89]\d|4\d\d)"/.test(ix));
 });
 
 test('Z377 seven books: every list of the data repos names TRAPP2-5 and TRAPP2-6, and a stock that moved is found in its new book', () => {
@@ -6139,7 +6139,7 @@ function undoDevice(o = {}) {
   d.at = id => d.ReviewLog.rows().find(r => r.id === id || (r.items || []).some(x => x.id === id)).at;
   d.shown = () => JSON.parse(JSON.stringify(d.ReviewLog.rows().map(r => [r.id, r.a || '', r.g || ''])));
   d.press = (word, id) => { const h = d.html(), m = [...h.matchAll(/<button[^>]* onclick="ReviewUndo\.(\w+)\(([^"]*)\)"[^>]*>([^<]*)</g)].find(x => x[3].startsWith(word) && x[2].includes(id)); if (!m) throw new Error(`no button "${word}" for ${id}`);
-    const [i, at] = [...m[2].matchAll(/'([^']*)'/g)].map(x => x[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"')); d.tick(); return d.ReviewUndo[m[1]](i, at); };
+    const args = [...m[2].matchAll(/'([^']*)'/g)].map(x => x[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"')); d.tick(); return d.ReviewUndo[m[1]](...args); };
   return d;
 }
 const plainCard = c => { const o = JSON.parse(JSON.stringify(c)); for (const k of ['feed', 'feedAt', 'queuedAt', 'back', '_dedupe']) delete o[k]; return o; };
@@ -6424,12 +6424,12 @@ function findDevice(o = {}) {
   return d;
 }
 const text = h => h.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
-const FED = new Set(['person', 'holder', 'missing', 'manual', 'disagree', 'symbols', 'ledger', 'wrap', 'fin', 'newticker', 'company']);
+const FED = new Set(['person', 'name', 'holder', 'missing', 'manual', 'disagree', 'symbols', 'ledger', 'wrap', 'fin', 'newticker', 'company']);
 // one card of every kind Review knows, and the press that answers it
 const Z388 = (() => {
   const Z = Z369, on = (c, x) => Object.assign({}, c, x), dc = (kind, id, x) => on({ id, type: 'dataCheck', feed: true, kind, source: 'Market Wrap', ticker: 'T', label: `${kind} to look at`, detail: 'why it is here' }, x), opt = (a, b) => [{ label: 'Yes', action: a }, { label: 'No', action: b }];
   return {
-    person: [Z.person, (d, c) => d.DataReview.person(c.id, 'same'), 'yes|Same person'], holder: [Z.holder, (d, c) => d.DataReview.holder(c.id, 'no'), 'no|No role'],
+    person: [Z.person, (d, c) => d.DataReview.person(c.id, 'same'), 'yes|Same person'], name: [{ id: 'name:ALXO:chen-yu', type: 'dataCheck', feed: true, source: 'SEC filings', area: 'Leadership', kind: 'name', sev: 'watch', ticker: 'ALXO', name: 'Chen Yu', label: "ALXO: which is the last name? 'Chen Yu'", choices: [{ last: 'yu', shows: 'Chen Yu' }, { last: 'chen', shows: 'Yu Chen' }] }, (d, c) => d.DataReview.name(c.id, 'last-chen'), 'yes|Last name Chen: Yu Chen'], holder: [Z.holder, (d, c) => d.DataReview.holder(c.id, 'no'), 'no|No role'],
     newticker: [Z376.adsk, (d, c) => d.NewTickers.answer(c.id, 'yes'), 'yes|Accepted'], missing: [on(Z.missing, { feed: true, fields: Z.missing.fields.slice(0, 1) }), (d, c) => d.DataReview.suggested(c.id, 0), 'yes|Used the suggested value'],
     manual: [on(Z.manual, { feed: true }), (d, c) => d.DataReview.useSec(c.id), "chg|Used the SEC's"], disagree: [on(Z.disagree, { feed: true }), (d, c) => d.DataReview.useYahoo(c.id), "chg|Used Yahoo's"],
     symbols: [dc('symbols', 'symbols:TRAPP2-2:01ab', { book: 'TRAPP2-2', lines: [{ line: 3, symbol: 'X', suggest: 'Y' }] }), (d, c) => d.DataReview.done(c.id), 'seen|Marked reviewed'], ledger: [dc('ledger', 'ledger:GE-2026-10-29-x'), (d, c) => d.DataReview.done(c.id), 'seen|Marked reviewed'],
@@ -6756,7 +6756,91 @@ test('Z398 a visitor: no page, no checks, no report, no list to read; the owner\
   sb.FixList = { report: () => 'EVERY COMPANY' }; assert.ok(W.report().includes('EVERY COMPANY'));
   const html = src('index.html'), css = /html:not\(\.is-owner\) \.owner-only \{ display: none !important; \}/;
   assert.ok(css.test(html) && ['data-tab="review"', 'id="home-health"', 'id="debug-log-toggle"', 'id="stockbook-diag-btn"', 'id="macro-verify-btn"'].every(x => new RegExp(`<[^>]*class="[^"]*owner-only[^"]*"[^>]*${x}`).test(html)));
-  assert.ok(html.indexOf('src="fixlist.js?v=20260615z398"') > Math.max(...['wrap.js', 'datareview.js', 'newtickers.js', 'reviewundo.js', 'reviewfind.js'].map(f => html.indexOf(`src="${f}?v=`))));
+  assert.ok(html.search(/src="fixlist\.js\?v=20260615z(398|4\d\d)"/) > Math.max(...['wrap.js', 'datareview.js', 'newtickers.js', 'reviewundo.js', 'reviewfind.js'].map(f => html.indexOf(`src="${f}?v=`))));
+});
+
+// ------------------------------------------------------------------------------------------------ z402 ---
+// People's names (owner 12-30 16:16): a last name alone says so and takes 'Not specific enough'; a name no filing settles is asked; an answer given
+// on an unclear card comes back once and counts until it is answered anew; a filing's 'Last First' shows first name first.
+const STEDKE = { id: 'person:ULCC:stedke+stedke-trevor', type: 'dataCheck', feed: true, source: 'SEC filings', area: 'Leadership', kind: 'person', sev: 'watch', ticker: 'ULCC', label: "ULCC: one person or two? 'Stedke' and 'Trevor J. Stedke'",
+  detail: "'Stedke' - Senior Vice President of Operations (10-Q) · 'Trevor J. Stedke' - Sr. Vice President, Operations (Form 4). Same person: that is settled.", names: ['Stedke', 'Trevor J. Stedke'], why: 'one is written with one word only', bare: true,
+  notice: "Not specific enough to be sure: the 10-Q says only 'Stedke'. Counted as Trevor J. Stedke until you say otherwise: no one else on file at ULCC fits." };
+const CHENYU = { id: 'name:ALXO:chen-yu', type: 'dataCheck', feed: true, source: 'SEC filings', area: 'Leadership', kind: 'name', sev: 'watch', ticker: 'ALXO', name: 'Chen Yu', label: "ALXO: which is the last name? 'Chen Yu'",
+  detail: "Written 'Chen Yu' in a Form 144. Both words are used as first and as last names. Until you say, the name shows as filed.", choices: [{ last: 'yu', shows: 'Chen Yu' }, { last: 'chen', shows: 'Yu Chen' }] };
+
+test('Z402 a last name alone: the card says so, takes "Not specific enough", and the Answered page shows it, changes it and puts it back', () => {
+  const d = undoDevice({ queue: [STEDKE, Z369.person] }), R = d.DataReview, res = () => d.loadReviewResolved(), id = STEDKE.id;
+  const h = R.card(STEDKE), plain = R.card(Z369.person);
+  assert.ok(/class="drv-notice"[^>]*>Not specific enough to be sure: the 10-Q says only &#39;Stedke&#39;\. Counted as Trevor J\. Stedke/.test(h), h);
+  assert.deepStrictEqual([...h.matchAll(/DataReview\.person\('[^']+','(\w+)'\)/g)].map(m => m[1]), ['same', 'different', 'vague']); assert.ok(/>Not specific enough<\/button>/.test(h) && !/ASKED AGAIN|✓ Reviewed/.test(h));
+  assert.ok(!/vague|drv-notice/.test(plain), 'two full names: two answers, no notice');
+  d.tick(); R.person(id, 'vague');
+  assert.deepStrictEqual(Object.keys(res()).sort(), [id, id + '#vague']); assert.ok(!d.q().includes(id));
+  const r = d.log().find(x => x.id === id); assert.deepStrictEqual([r.v, r.a, r.w, r.k, r.t, r.ref.names.join()], ['vague', 'vague', 'Not specific enough', 'person', 'ULCC', 'Stedke,Trevor J. Stedke']);
+  d.ReviewLog.go('answered'); let a = d.html();
+  assert.ok(/≈ Not specific enough/.test(a) && /Not specific enough · 1</.test(a) && /Change to same person/.test(a) && /Change to different people/.test(a) && !/Change to not specific/.test(a), a.slice(0, 900));
+  d.press('Change to same person', id); assert.ok(res()[id + '#same'] && !res()[id + '#vague']);
+  assert.ok(/Change to not specific enough/.test(a = d.html())); d.press('Change to not specific enough', id); assert.ok(res()[id + '#vague'] && !res()[id + '#same']);
+  d.press('Put back in Review', id); assert.ok(!res()[id] && !res()[id + '#vague'] && d.q().includes(id)); d.ReviewLog.go('open'); assert.ok(/drv-notice/.test(d.html()), 'the card comes back with its notice');
+  d.tick(); R.person(id, 'nonsense'); R.person(id, 'constructor'); assert.ok(d.q().includes(id));
+  // a pair of full names has no third answer on the Answered page either
+  R.person(Z369.person.id, 'same'); d.ReviewLog.go('answered'); const row = d.html().split('rvl-row').find(x => x.includes('person:DGX')); assert.ok(/Change to different people/.test(row) && !/not specific/i.test(row));
+});
+
+test('Z402 an answered card that is asked again: open until it has a newer answer, the old one counting; the history keeps both; a card answered once stays answered', () => {
+  const t0 = '2026-12-30T18:27:39.137Z', id = STEDKE.id, back = Object.assign({}, STEDKE, { again: { answer: 'same', at: t0, why: "'Stedke' alone is not specific enough" } });
+  const d = undoDevice({ resolved: { [id]: '2026-12-30T18:27:39.140Z', [id + '#same']: t0, [Z369.person.id]: t0, [Z369.person.id + '#same']: t0 } }), R = d.DataReview, res = () => d.loadReviewResolved();
+  d.ReviewLog.add({ id, at: t0, k: 'person', t: 'ULCC', q: "ULCC: one person or two? 'Stedke' and 'Stedke Trevor'", v: 'yes', a: 'same', w: 'Same person', ref: { names: ['Stedke', 'Stedke Trevor'] } });
+  R.apply({ generatedAt: '2026-12-30T18:59:00Z', items: [back, Z369.person] });
+  assert.deepStrictEqual(d.q(), [id], 'asked again; the other answered card is not'); assert.ok(res()[id + '#same'], 'the old answer counts until then');
+  assert.ok(/ASKED AGAIN/.test(R.card(back)));
+  d.ReviewLog.go('answered'); assert.ok(/Asked again under To decide: &#39;Stedke&#39; alone is not specific enough\. This answer counts until you give a new one\./.test(d.html()));
+  d.tick(); const n = d.log().length; R.person(id, 'same');
+  assert.ok(!d.q().includes(id) && res()[id] > t0 && res()[id + '#same'] > t0 && d.log().length === n + 1);
+  R.apply({ generatedAt: '2026-12-30T18:59:00Z', items: [back] }); assert.deepStrictEqual(d.q(), [], 'the same feed again: answered');
+  d.ReviewLog.go('answered'); const h = d.html(); assert.ok(/Before that: Same person/.test(h) && !/Asked again under/.test(h), 'one row, the first answer under it');
+  // another answer than before: the old code goes, here and in what a push sends
+  const e = undoDevice({ resolved: { [id]: t0, [id + '#same']: t0 } }); e.DataReview.apply({ generatedAt: 'x', items: [back] }); e.tick(); e.DataReview.person(id, 'different');
+  assert.deepStrictEqual(Object.keys(e.loadReviewResolved()).sort(), [id, id + '#different']);
+  const sent = e.ReviewLog.settle({ [id]: t0, [id + '#same']: t0 }, e.log()); assert.deepStrictEqual(Object.keys(sent).sort(), [id, id + '#different'], 'an older XTRAPP file cannot bring the old one back');
+});
+
+test('Z402 which word is the last name: two readings and "Can\'t tell", saved by their code, changed and put back', () => {
+  const two = { ...CHENYU, id: 'name:TV:azcarraga-de-emilio', ticker: 'TV', name: 'De Azcárraga Emilio', choices: [{ last: 'de azcarraga', shows: 'Emilio De Azcárraga' }, { last: 'emilio', shows: 'De Azcárraga Emilio' }] };
+  const d = undoDevice({ queue: [CHENYU, two] }), R = d.DataReview, id = CHENYU.id, res = () => d.loadReviewResolved(), h = R.card(CHENYU);
+  assert.deepStrictEqual([...h.matchAll(/DataReview\.name\('[^']+','([\w-]+)'\)"[^>]*>(.*?)<\/button>/g)].map(m => [m[1], text(m[2])]), [['last-yu', 'Chen Yu · last name Yu '], ['last-chen', 'Yu Chen · last name Chen '], ['unsure', "Can't tell"]]);
+  assert.ok(!/✓ Reviewed/.test(h)); assert.deepStrictEqual([R.nameCode(two.choices[0]), R.lastIn(two.choices[1])], ['last-de-azcarraga', 'Emilio']);
+  d.tick(); R.name(id, 'last-smith'); assert.ok(d.q().includes(id), 'only what the card offers');
+  R.name(id, 'last-chen'); assert.deepStrictEqual(Object.keys(res()).sort(), [id, id + '#last-chen']);
+  assert.deepStrictEqual((r => [r.v, r.a, r.w, r.k])(d.log().find(x => x.id === id)), ['yes', 'last-chen', 'Last name Chen: Yu Chen', 'name']);
+  d.ReviewLog.go('answered'); assert.ok(/Change to last name Yu/.test(d.html()) && /Change to can&#39;t tell/.test(d.html()));
+  d.press('Change to last name Yu', id); assert.deepStrictEqual(Object.keys(res()).sort(), [id, id + '#last-yu']);
+  d.press('Change to can', id); assert.ok(res()[id + '#unsure'] && !res()[id + '#last-yu']); assert.ok(/Reviewed or skipped/.test(d.html()));
+  d.press('Put back in Review', id); assert.ok(d.q().includes(id) && !Object.keys(res()).some(k => k.startsWith('name:ALXO')));
+  // two devices: the newer code wins, and a bare id from an old tab reads as what it is
+  const L = d.ReviewLog, at = i => `2026-12-30T20:0${i}:00.000Z`;
+  assert.deepStrictEqual(Object.keys(L.settle({ [id]: at(1), [id + '#last-yu']: at(1) }, [{ id, at: at(2), k: 'name', v: 'yes', a: 'last-chen', w: 'x' }])).sort(), [id, id + '#last-chen']);
+  const o = reviewDevice({ resolved: { 'name:X:chen-yu': at(1), 'name:X:chen-yu#last-chen': at(1), 'person:Y:a+a-b': at(1), 'person:Y:a+a-b#vague': at(1) } }); o.ReviewLog.absorb();
+  assert.deepStrictEqual(o.log().map(r => [r.id, r.k, r.t, r.a, r.v, r.w]), [['name:X:chen-yu', 'name', 'X', 'last-chen', 'yes', 'Last name Chen'], ['person:Y:a+a-b', 'person', 'Y', 'vague', 'vague', 'Not specific enough']]);
+});
+
+test('Z402 the categories, Needs fixing and the holder card know them; a visitor sees names first name first and none of the notes', () => {
+  const back = Object.assign({}, STEDKE, { again: { answer: 'same', at: '2026-12-30T18:00:00Z', why: "'Stedke' alone is not specific enough" } });
+  const d = fixDevice({ queue: [back, CHENYU] }), rows = d.FixList.rows().filter(r => ['person', 'name'].includes(r.g));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(rows.map(r => [r.g, r.sev, r.t]).sort())), [['name', 'ask', 'ALXO'], ['person', 'ask', 'ULCC']]);
+  assert.ok(/^Asked again: 'Stedke' alone is not specific enough\. Not specific enough to be sure/.test(rows.find(r => r.g === 'person').why) && rows.find(r => r.g === 'name').say === 'Chen Yu or Yu Chen?');
+  const chips = text(d.DataReview.chips(d.loadReviewQueue())); assert.ok(/All · 2/.test(chips) && /One person or two · 1/.test(chips) && /Which is the last name · 1/.test(chips), chips);
+  assert.ok(/drv-notice"[^>]*>Likely on file already: Elon Musk, CEO/.test(d.DataReview.card(Object.assign({}, Z369.holder, { fits: [['Elon Musk', 'CEO']], notice: 'Likely on file already: Elon Musk, CEO (Form 4).' }))));
+  const vm = require('vm'), sb = { console, JSON, Math, Date, Number, String, Array, Object, Set, Map, Promise, isFinite, setTimeout: () => 0, clearTimeout: () => {}, encodeURIComponent, document: { getElementById: () => null }, fetch: async () => ({ ok: false }), isOwnerDevice: () => sb.on, on: false };
+  sb.window = sb; vm.createContext(sb); vm.runInContext(src('secfilings.js'), sb);
+  const doc = { cik: 1, names: { shown: { 'Stedke Trevor J.': 'Trevor J. Stedke', 'STEDKE TREVOR J': 'Trevor J. Stedke' } }, form144: [{ seller: 'Stedke Trevor J.', filed: '2026-11-06', shares: 1, value: 2 }, { seller: 'Barry Biffle', filed: '2026-11-06' }],
+    leadership: { changes: [], people: { 'stedke-trevor': { name: 'Trevor J. Stedke', roles: [{ title: 'SVP', status: 'reported', source: 'Form 4' }], assumed: [{ said: 'Stedke', in: ['10-Q'] }] }, 'chen-yu': { name: 'Chen Yu', order: 'unsure', roles: [{ title: 'Director', status: 'reported', source: 'Form 144' }] } } } };
+  const card = sb.SecFilings.cardHtml('ULCC', doc); assert.ok(/<b>Trevor J\. Stedke<\/b>/.test(card) && /<b>Barry Biffle<\/b>/.test(card) && !/Stedke Trevor/.test(card));
+  const see = () => sb.SecFilings._leadersHtml('ULCC', doc, null, []);
+  assert.ok(/Trevor J\. Stedke/.test(see()) && !/secf-name/.test(see()), 'a visitor'); sb.on = true;
+  assert.ok(/10-Q says only &#39;Stedke&#39;, counted as Trevor J\. Stedke because no one else here has that last name/.test(see()) && /No filing settles which word is the last name/.test(see()), see());
+  const ix = src('index.html'); for (const f of ['reviewlog', 'datareview', 'reviewundo', 'reviewfind', 'fixlist', 'secfilings', 'marketextras', 'businessweb']) assert.ok(new RegExp(`src="${f}\\.js\\?v=20260615z(40[2-9]|4[1-9]\\d)"`).test(ix), f);
+  assert.ok(/doc\.names \|\| \{\}\)\.shown/.test(src('marketextras.js')) && /doc\.names \|\| \{\}\)\.shown/.test(src('businessweb.js')));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

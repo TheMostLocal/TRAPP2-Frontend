@@ -19,7 +19,7 @@
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.FixList || !window.DataReview || !window.ReviewLog) return;
-  const VER = 'z398', D = window.DataReview, L = window.ReviewLog;
+  const VER = 'z402', D = window.DataReview, L = window.ReviewLog;
   const st = { on: false, sev: 'all', who: 'all', q: '', open: null, card: '', last: {}, asked: 0 };
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -82,6 +82,7 @@
     ['files', 'Files this browser asked for and didn\'t get', 'build', 'They are on neither your laptop\'s mirror nor GitHub. Either the laptop has to publish the file, or the page has to stop asking.'],
     ['holder', 'Does this person have a role at the company?', 'you', 'The filing shows a large holder and no role. Say which role, if there is one.'],
     ['person', 'One person or two?', 'you', 'The company\'s filings spell a name two ways. Same person merges them.'],
+    ['name', 'Which word is the last name?', 'you', 'No filing settles it. Pick the reading that is right, or Can\'t tell.'],
     ['newticker', 'New companies in the news', 'you', 'Accept adds the ticker to your list to paste into TRAPP2-3.'],
     ['guess', 'Guesses and edits waiting for you', 'you', 'News articles, edits, price calls and posts the app wasn\'t sure about. Answer them under To decide.'],
     ['lost', 'Answers that lost their question', 'you', 'Answered shows each one with a way to bring it back or mark it checked.'],
@@ -111,7 +112,8 @@
     manual: q => ({ g: 'manual', say: plain(q), nums: [['Yours', (q.values || {}).manual, 'entered in Review'], ['SEC', (q.values || {}).sec, '']].concat(isNum((q.values || {}).yahoo) ? [['Yahoo', q.values.yahoo, '']] : []) }),
     xchk: q => ({ g: 'manual', say: plain(q), why: q.detail }),
     ledger: q => ({ g: 'ledger', say: q.label, why: q.detail, how: q.fix }),
-    person: q => ({ g: 'person', say: `${(q.names || []).join(' or ')}: one person or two?`, why: String(q.detail || '').split(/\. The SEC leadership /)[0] }),
+    person: q => ({ g: 'person', say: `${(q.names || []).join(' or ')}: one person or two?`, why: [q.again && `Asked again: ${q.again.why}.`, q.notice || String(q.detail || '').split(/\. The SEC leadership /)[0]].filter(Boolean).join(' ') }),
+    name: q => ({ g: 'name', say: `${(q.choices || []).map(c => c.shows).join(' or ')}?`, why: String(q.detail || '').split(/\. Until you say, /)[0] }),
     holder: q => ({ g: 'holder', say: `${q.name || 'A holder'}${isNum(q.pct) && q.pct <= 100 ? ` holds ${q.pct.toFixed(1)}%` : ', stake not known'}${q.form ? ` (${q.form}${q.date ? ', ' + day(q.date) : ''})` : ''}.${(q.older || []).map(o => ` Before that${isNum(o.pct) && o.pct <= 100 ? ` ${o.pct.toFixed(1)}%` : ', stake not known'}${o.form ? ` (${o.form}${o.date ? ', ' + day(o.date) : ''})` : ''}.`).join('')}` }),
     newticker: q => ({ g: 'newticker', co: q.name, say: `${[q.exchange, q.secType].filter(Boolean).join(' ').toLowerCase().replace(/^./, c => c.toUpperCase()) || 'Listed'}${isNum(q.mcap) ? `, $${fig(q.mcap)}` : ''}${isNum(q.n) ? `, named in ${n(q.n, 'story', 'stories')}` : ''}.` }),
   };
@@ -125,7 +127,7 @@
     }
     if (q.kind === 'symbols' && (q.lines || []).length) return q.lines.map(l => Object.assign({}, base, { id: `${q.id}#${l.line}`, g: 'symbols', sev: l.status === 'reassigned' ? 'divergence' : 'watch', t: l.listed || l.symbol, co: `${q.book}, line ${l.line}`, say: cap(l.why), why: l.source || '', how: cap(l.suggest) }));
     const k = KIND[q.kind], x = k ? k(q) : { g: 'checks', say: q.label, why: q.detail, how: q.fix };
-    return [Object.assign(base, { sev: ['person', 'holder', 'newticker'].includes(q.kind) ? 'ask' : SEV[q.sev] ? q.sev : 'watch' }, x, x.co || base.co ? null : { co: '' })];
+    return [Object.assign(base, { sev: ['person', 'name', 'holder', 'newticker'].includes(q.kind) ? 'ask' : SEV[q.sev] ? q.sev : 'watch' }, x, x.co || base.co ? null : { co: '' })];
   }
 
   function rows() {

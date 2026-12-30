@@ -46,12 +46,12 @@
   'use strict';
   if (typeof window === 'undefined' || window.ReviewLog) return;
 
-  const VER = 'z396', KEY = 'valuatio.reviewHistory.v1';
+  const VER = 'z402', KEY = 'valuatio.reviewHistory.v1';
   const ROOM = 300000;                          // characters on a device before the oldest records are shortened (to about 200 each; localStorage is shared with the whole app)
   const WHOLE = 100;                            // the newest records are never shortened
   const PAGE = 30;
   const CARD = { days: 400, room: 300000, max: 3000 };  // z384: how long, how much and how big a card is kept (z388: 30 days was too short, only the room counts now)
-  const KIND = { person: 'One person or two', holder: 'Role at the company', missing: 'Missing figure', manual: "Your value vs the SEC's",
+  const KIND = { person: 'One person or two', name: 'Which is the last name', holder: 'Role at the company', missing: 'Missing figure', manual: "Your value vs the SEC's",
     disagree: 'SEC vs Yahoo', symbols: 'Ticker lists', xchk: 'Google Sheet check', ledger: 'Bot ledger', wrap: 'Market Wrap check', fin: 'Financials check',
     fieldEdit: 'Field edit', leadershipEdit: 'Leadership edit', news: 'News ticker', newsFix: 'News fix', newsRemoved: 'Removed article', newsReport: 'Reported article',
     thesis: 'Thesis', sentiment: 'Post: bull or bear', ticker: 'Post: which ticker', grade: 'Reported ticker', newticker: 'New ticker from the news', company: 'Company event' };
@@ -59,13 +59,15 @@
     yes: { label: 'Accepted', mark: '✓', color: 'var(--pos)' },
     no: { label: 'Declined', mark: '✕', color: 'var(--neg)' },
     chg: { label: 'Changed', mark: '✎', color: 'var(--amber)' },
+    vague: { label: 'Not specific enough', mark: '≈', color: 'var(--amber)' },            // z402: a last name alone
     back: { label: 'Put back', mark: '↩', color: 'var(--ink-dim)' },                      // z384
     seen: { label: 'Reviewed or skipped', mark: '•', color: 'var(--ink-dim)' },
     lost: { label: 'Answer not saved', mark: '?', color: 'var(--ink-faint)' },
     none: { label: 'Left without an answer', mark: '–', color: 'var(--ink-faint)' },
   };
   const SAID_NEW = { yes: 'Accepted', no: 'Not for the app' };                          // z376: newticker:<T>#yes / #no
-  const SAID = { same: ['yes', 'Same person'], different: ['no', 'Different people'], yes: ['yes', 'Has a role'], no: ['no', 'No role'] };
+  const SAID = { same: ['yes', 'Same person'], different: ['no', 'Different people'], yes: ['yes', 'Has a role'], no: ['no', 'No role'], vague: ['vague', 'Not specific enough'], unsure: ['seen', "Can't tell, shown as filed"] };
+  const saidBy = a => SAID[a] || ['yes', `Last name ${String(a).slice(5).replace(/(^|-)([a-z])/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())}`];      // z402: 'last-chen'
   // z396: the holder question asks for the role, not 'is X management?' (Collin 12-30). Answers stored before keep their words and codes; the rows read them in the new ones.
   const askRole = (name, t) => `Does ${name} have a role at ${t}, and what is it?`;     // = datareview.js's
   const ROLE_SAID = { 'Management': 'Has a role', 'Outside holder': 'No role', 'Not counted as management': 'Not counted in the score' };
@@ -175,7 +177,7 @@
     }
     return list;
   }
-  const FEED = new Set(['person', 'holder', 'missing', 'manual', 'disagree', 'symbols', 'xchk', 'ledger', 'wrap', 'fin', 'newticker', 'company']);   // the data-check cards
+  const FEED = new Set(['person', 'name', 'holder', 'missing', 'manual', 'disagree', 'symbols', 'xchk', 'ledger', 'wrap', 'fin', 'newticker', 'company']);   // the data-check cards
   const SKIP = new Set(['id', 'feed', 'feedAt', 'queuedAt', 'back', '_dedupe']);
   const SAME = { t: r => r.t, q: r => r.q, x: r => r.x, n: r => (r.ref || {}).names, u: r => (r.ref || {}).article };
   function keep(it, r) {                        // the card without what the record already says: c['='] names those parts
@@ -204,7 +206,7 @@
   }
 
   // z384: what stands. Every item's newest answer and newest undo, from the whole list, worked out once per change of it.
-  const ASK = /^((?:person|holder|newticker):.+)#(same|different|yes|no)$/;
+  const ASK = /^((?:person|holder|newticker|name):.+)#(same|different|vague|yes|no|unsure|last-[a-z-]+)$/;      // = TRAPP2-ANALYTICS review_state.py ANSWER
   let ix = { of: null };
   const each = r => r.items || (r.n ? [] : [r]);                      // n: a press whose list this device has let go
   function index() {                            // open: the newest undo of an item · undone: the same, of a whole card · part: of some of its fields, by answer
@@ -247,13 +249,15 @@
   }
   function settle(map, list) {                  // reviewResolved with every decision this list knows, the newest of each item last
     const out = Object.assign({}, map), from = new Date(Date.now() - 120 * 864e5).toISOString();
-    const clear = (id, at) => { for (const a of ['same', 'different', 'yes', 'no']) if (out[`${id}#${a}`] <= at) delete out[`${id}#${a}`]; };
+    const codes = new Map(), note = k => { const m = ASK.exec(k); if (m) codes.set(m[1], (codes.get(m[1]) || new Set()).add(k)); };       // z402: a name's codes aren't a fixed list
+    Object.keys(out).forEach(note);
+    const clear = (id, at) => { for (const k of codes.get(id) || []) if (out[k] <= at) delete out[k]; };
     for (const r of (Array.isArray(list) ? list : []).filter(ok).sort(byTime)) {
       if (r.left || r.at < from) continue;
       for (const i of each(r)) {
         if (r.a === 'undo') { if (out[i.id] <= r.at) delete out[i.id]; clear(i.id, r.at); continue; }
         if (!(out[i.id] >= r.at)) out[i.id] = r.at;
-        if (r.a && ASK.test(`${i.id}#${r.a}`) && !(['same', 'different', 'yes', 'no'].some(a => out[`${i.id}#${a}`] > r.at))) { clear(i.id, r.at); out[`${i.id}#${r.a}`] = r.at; }
+        if (r.a && ASK.test(`${i.id}#${r.a}`) && ![...(codes.get(i.id) || [])].some(k => out[k] > r.at)) { clear(i.id, r.at); out[`${i.id}#${r.a}`] = r.at; note(`${i.id}#${r.a}`); }
       }
     }
     return out;
@@ -298,6 +302,7 @@
     const v = it.values || {};
     switch (kindOf(it)) {
       case 'person': return { q: it.label, x: String(it.detail || '').split(/\. The SEC leadership /)[0] || (it.names || []).join(' · '), ref: Array.isArray(it.names) ? { names: it.names } : null };
+      case 'name': return { q: it.label, x: String(it.detail || '').split(/\. Until you say, /)[0], ref: it.name ? { names: [it.name] } : null };      // z402
       case 'holder': return { q: asked(it.id, it.label), x: `${it.name || ''}${typeof it.pct === 'number' ? `, ${it.pct.toFixed(1)}% of ${it.ticker || 'the company'}` : ''}`, ref: it.name ? { names: [it.name] } : null };
       case 'manual': return { q: it.label, x: `Yours ${figure(v.manual)} · SEC ${figure(v.sec)}${typeof v.yahoo === 'number' ? ' · Yahoo ' + figure(v.yahoo) : ''}`, ref: it.fixKey ? { fix: [it.fixKey] } : null };
       case 'disagree': return { q: it.label, x: `SEC ${figure(v.sec)} · Yahoo ${figure(v.yahoo)}` };
@@ -381,11 +386,11 @@
   // A person's or a holder's id holds the words of the name sorted A to Z ('stedke-trevor' is Trevor J. Stedke), so it is never shown as a name
   // (owner 12-30 16:16: "also his namewould be Trevor Stedke not the opposite way"): idWords() gives the words, for a row whose names aren't back.
   const ID_NAMED = /\(the names? as the item's id spells (?:them|it)\)$/;      // how z369 to z384 wrote it
-  const idWords = id => { const m = /^(?:person|holder):[^:]+:(.+)$/.exec(id); return m ? m[1].split('+').map(k => k.split('-').filter(Boolean).join(', ')) : null; };
+  const idWords = id => { const m = /^(?:person|holder|name):[^:]+:(.+)$/.exec(id); return m ? m[1].split('+').map(k => k.split('-').filter(Boolean).join(', ')) : null; };
   function fromId(id) {
     let m;
     if ((m = /^person:([^:]+):([^+]+)\+(.+)$/.exec(id))) return { k: 'person', t: m[1] };
-    if ((m = /^holder:([^:]+):(.+)$/.exec(id))) return { k: 'holder', t: m[1] };
+    if ((m = /^(holder|name):([^:]+):(.+)$/.exec(id))) return { k: m[1], t: m[2] };
     if ((m = /^company:([^:]+):/.exec(id))) return { k: 'company', t: m[1] };
     if ((m = /^newticker:(.+)$/.exec(id))) return { k: 'newticker', t: m[1], q: `${m[1]}: add it to the app? The news named it, and no book had it` };
     if ((m = /^fin:([^:]+):([^:]+)/.exec(id))) return { k: KIND[m[2]] ? m[2] : 'fin', t: m[1] };
@@ -403,7 +408,7 @@
     const res = resolved || (typeof loadReviewResolved === 'function' ? loadReviewResolved() : {}), mine = load();
     const have = new Set(mine.filter(r => !r.left).flatMap(r => [r.id].concat((r.items || []).map(x => x.id)))), ids = {};
     for (const [k, at] of Object.entries(res || {})) {
-      const m = /^((?:person|holder|newticker):.+)#(same|different|yes|no)$/.exec(k), id = m ? m[1] : k;
+      const m = ASK.exec(k), id = m ? m[1] : k;
       const e = ids[id] = ids[id] || { at: null, said: [] };
       if (m) e.said.push([m[2], at]); else e.at = at;
     }
@@ -412,7 +417,7 @@
       if (have.has(id)) continue;
       const base = Object.assign({ id }, fromId(id), { old: 1 });
       if (!e.said.length) recs.push(Object.assign({}, base, { at: e.at }));
-      else for (const [a, at] of e.said) recs.push(Object.assign({}, base, { at: e.said.length === 1 && e.at ? e.at : at, a, v: SAID[a][0], w: (/^newticker:/.test(id) && SAID_NEW[a]) || SAID[a][1] }));
+      else for (const [a, at] of e.said) recs.push(Object.assign({}, base, { at: e.said.length === 1 && e.at ? e.at : at, a, v: saidBy(a)[0], w: (/^newticker:/.test(id) && SAID_NEW[a]) || saidBy(a)[1] }));
     }
     if (recs.length) save(merge(mine, recs));
     return recs.length;
@@ -493,12 +498,17 @@
       ${busy ? `<div style="${faint}">Looking for the question in your saved copies…</div>` : short.length ? `<div class="rvl-short" style="font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--amber);overflow-wrap:anywhere">Missing: ${esc(short.join(', '))}. ${esc(whyOf(r))}</div>` : ''}
       ${r.ack ? `<div style="${faint}">You marked this as checked on ${esc(when(r.ack))}.</div>` : ''}
       ${r.old && !busy && !short.length && !r.ack ? `<div style="${faint}">Saved before Valuatio kept the whole card.</div>` : r.s ? `<div style="${faint}">Shortened on this device to save space. XTRAPP keeps the whole record.</div>` : ''}
+      ${g !== 'back' && !r.items && againOf(r) ? `<div class="rvl-again" style="font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--amber);overflow-wrap:anywhere">Asked again under To decide: ${esc(againOf(r))}. This answer counts until you give a new one.</div>` : ''}
       ${back ? `<div style="${faint}">You put ${r.items ? 'these' : 'this'} back in Review on ${esc(when(back))}.</div>` : ''}
       ${before.length ? `<div style="${faint}">Before that: ${before.slice(-3).reverse().map(p => `${esc(p.w || 'answer not saved')}, ${esc(when(p.at))}${p.back ? ' (put back)' : ''}`).join(' · ')}</div>` : ''}
       ${now ? `<div class="rvl-now" style="font-family:var(--mono);font-size:11px;line-height:1.55;color:var(--amber);margin-top:4px;overflow-wrap:anywhere">${esc(now.say)}</div>` : ''}
       ${act(api.rowAction, r, null, '8px')}
       ${short.length && !busy && api.found ? `<div class="rvl-help" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${api.found.help(r)}</div>` : ''}
     </div>`;
+  }
+  function againOf(r) {                          // z402: why this answered card is back in Review, or ''
+    if (r.k !== 'person') return '';
+    try { const c = loadReviewQueue().find(x => x && x.id === r.id && x.again); return c ? c.again.why || 'the name on it was not clear' : ''; } catch (e) { return ''; }
   }
   function details(m) {                         // 'Role: Chairman (current), since 1997 · note · source forbes.com'
     const x = extras(m);

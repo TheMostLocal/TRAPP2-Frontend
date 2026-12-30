@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z398';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z402';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -36702,9 +36702,10 @@ function _xtrappSoon(why) {                                        // decisions 
   try { if (typeof _xtSetDirty === 'function') _xtSetDirty(true); } catch {}
   try { clearTimeout(window.__xtSoon); window.__xtSoon = setTimeout(() => { if (typeof _xtrappAutoPush === 'function') _xtrappAutoPush(why); }, 3000); } catch {}
 }
+// z402: an answered card that is asked again (again: { at }) waits until it has a newer answer; its old one counts until then
 function loadReviewQueue() {
   const res = loadReviewResolved();
-  return _reviewQueueRaw().filter(x => x && !res[x.id]);
+  return _reviewQueueRaw().filter(x => x && (!res[x.id] || (x.again && Date.parse(res[x.id]) <= Date.parse(x.again.at) + 5000)));
 }
 // z369: the answer in words for Review's history (reviewlog.js), said just before the item leaves the queue:
 // v = 'yes' accepted | 'no' declined | 'chg' changed | 'seen' reviewed or skipped, a = its code, w = in plain words
@@ -36714,8 +36715,9 @@ function saveReviewQueue(q) {
     // z137: whatever left the queue was decided - tombstone it (every resolve path ends here)
     const keep = new Set((q || []).map(x => x.id)), left = _reviewQueueRaw().filter(x => x && !keep.has(x.id)), gone = left.map(x => x.id);
     if (gone.length) {
-      const m = loadReviewResolved(), at = new Date().toISOString(), now = left.filter(x => !m[x.id]);
-      for (const id of gone) m[id] = m[id] || at;
+      const m = loadReviewResolved(), at = new Date().toISOString(), now = left.filter(x => !m[x.id] || (x.again && Date.parse(m[x.id]) <= Date.parse(x.again.at) + 5000));
+      for (const id of gone) if (!m[id]) m[id] = at;
+      for (const x of now) m[x.id] = at;
       saveReviewResolved(m);
       try { if (window.ReviewLog) window.ReviewLog.took(now, at); } catch (e) { console.warn('[review] history not saved:', e.message); }   // z369: the whole record, kept for good
       _xtrappSoon('review');
