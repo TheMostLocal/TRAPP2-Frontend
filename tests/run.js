@@ -1730,7 +1730,7 @@ test('Z374 old prices and statements come from the archive: asked last, never re
 });
 
 // ------------------------------------------------------------------------------------------------ z276 ---
-test('Z276 Review asks whether a 13D/13G individual is management - Yes / No, answered once', () => {
+test('Z276 Review asks about a 13D/13G individual no officer matches - Yes / No, answered once', () => {
   const vm = require('vm');
   const store = {}, dismissed = [], saved = [];
   let resolvedMap = {};
@@ -1749,8 +1749,8 @@ test('Z276 Review asks whether a 13D/13G individual is management - Yes / No, an
   const D = sb2.window.DataReview;
   assert.ok(/^z\d{3}$/.test(D.VER) && D.VER >= 'z276', D.VER);
   const html = D.card(q);
-  assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','yes')") && html.includes('>Yes - management<'), html);
-  assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','no')") && html.includes('>No - outside holder<'));
+  assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','yes')") && html.includes('>Yes, role not known<'), html);
+  assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','no')") && html.includes('>No role<'));
   assert.ok(html.includes('Elon R. Musk') && html.includes('18.1% of TSLA'), html);
   assert.ok(!html.includes('✓ Reviewed'), 'a question needs its answer, not reviewed');
   D.holder(q.id, 'maybe');
@@ -5690,7 +5690,7 @@ test('Z369 every kind of Review item keeps its whole record when it is answered:
   d.tick();
   const steps = [
     ['person', () => R.person(Z.person.id, 'same'), 'yes', 'same', 'Same person'], ['person2', () => R.person(Z.person2.id, 'different'), 'no', 'different', 'Different people'],
-    ['holder', () => R.holder(Z.holder.id, 'yes'), 'yes', 'yes', 'Management'],
+    ['holder', () => R.holder(Z.holder.id, 'yes'), 'yes', 'yes', 'Has a role'],
     ['manual', () => R.done(Z.manual.id), 'yes', 'keep', 'Kept yours, 51.00B'], ['manual2', () => R.useSec(Z.manual2.id), 'chg', 'sec', "Used the SEC's 4.34 in place of yours"],
     ['disagree', () => R.done(Z.disagree.id), 'yes', 'keep', 'Kept the SEC figure, 47.00B'], ['disagree2', () => R.useYahoo(Z.disagree2.id), 'chg', 'yahoo', "Used Yahoo's 92.00B in place of the SEC's 91.00B"],
     ['wrap', () => R.done(Z.wrap.id), 'seen', 'reviewed', 'Marked reviewed'],
@@ -5770,7 +5770,7 @@ test('Z369 the history has no 120-day cut, and what was decided before it shows 
   const L = d.log(), r = id => { const x = L.filter(y => y.id === id); assert.strictEqual(x.length, 1, id); return x[0]; }, g = id => [r(id).k, r(id).t || '', r(id).v || '', r(id).w || ''];
   assert.ok(L.length === 13 && L.every(x => x.old === 1));
   assert.deepStrictEqual(g('person:DGX:davis+davis-james'), ['person', 'DGX', 'yes', 'Same person']); assert.strictEqual(r('person:DGX:davis+davis-james').at, at);
-  assert.deepStrictEqual(g('person:GE:a-b+a-c'), ['person', 'GE', '', ''], 'a bare Reviewed: no answer'); assert.deepStrictEqual(g('holder:TSLA:elon-musk'), ['holder', 'TSLA', 'no', 'Outside holder']);
+  assert.deepStrictEqual(g('person:GE:a-b+a-c'), ['person', 'GE', '', ''], 'a bare Reviewed: no answer'); assert.deepStrictEqual(g('holder:TSLA:elon-musk'), ['holder', 'TSLA', 'no', 'No role']);
   assert.deepStrictEqual([g('fin:AVGO:manual:abc'), g('fin:JNJ:stale:x'), g('wrap:stale-cpi:2026-12-18'), g('rev-fieldedit-BRK-B-1798650000000'), g('rev-news-1798650000000'), g('rev-1798650000000'), g('ledger:BRK-B-2026-10-29-runner-1-opt:exit-stale-quote'), g('xchk:MU:eps:2026-11-30'), g('symbols:TRAPP2-2:01ab'), g('post-77')].map(x => x.join('|')),
     ['manual|AVGO||', 'fin|JNJ||', 'wrap|||', 'fieldEdit|BRK-B||', 'news|||', 'fieldEdit|||', 'ledger|BRK-B||', 'xchk|MU||', 'symbols|||', 'other|||']);
   const h = d.bodyEl.innerHTML;
@@ -5869,7 +5869,7 @@ test('Z369 wiring - the file loads before app.js, the builds match, and the hist
 });
 
 // ------------------------------------------------------------------------------------------------ z370 ---
-// Review's 'is this 5 %+ holder management?': the filing's own stake, a role beside the answer, what becomes public, and the
+// Review's question about a 5 %+ holder (z396: what role?): the filing's own stake, a role beside the answer, what becomes public, and the
 // company's leadership list. The rules are TRAPP2-ANALYTICS pipeline/people_review.py's; the cases below are its test's too.
 function holderHub({ owner = true, feed = null, queue = [], withLog = true } = {}) {
   const vm = require('vm');
@@ -5903,8 +5903,8 @@ test('Z370 the holder card: the stake the filing states, never over 100 %, what 
   assert.ok(h.includes('22.3% of TV, as the filing states it'), h);
   assert.ok(h.includes('https://www.sec.gov/Archives/edgar/data/912892/000199937126012228/0001999371-26-012228-index.htm') && h.includes('Item 2'), 'the filing itself');
   assert.ok(h.includes('no officer on file') && h.includes('Eduardo Tricio Haro 9.4%'), h);
-  assert.ok(h.includes("That adds 6 points to TV&#39;s management score.") && h.includes('No: never counted.'), h);
-  assert.ok(h.includes("DataReview.holder('" + TV_CARD.id + "','yes')") && h.includes('+ Add a role') && !h.includes('drv-role'), 'Yes and No stay one tap; the role is opened');
+  assert.ok(h.includes("That adds 6 points to TV&#39;s management score.") && h.includes('No role, or only a former one: never counted.'), h);
+  assert.ok(h.includes("DataReview.holder('" + TV_CARD.id + "','yes')") && h.includes('drv-role') && !h.includes('+ Add a role'), 'Yes and No stay one tap; z396: the roles are on the card');
   // a class's own % beside ours; officers and the same surname on file
   const levi = D.card({ ...TV_CARD, ticker: 'LEVI', pct: 11.096, basis: 'shares', filed: 30.2, officers: [['John M Vandemore', 'CFO', 'Form 4', '2026-11-02']], same: [['Rosa <b>', 'Director', '8-K', '2025-02-01']] });
   assert.ok(levi.includes('11.1% of LEVI (the filing says 30.2%, of one class of shares)') && levi.includes('John M Vandemore, CFO') && levi.includes('Rosa &lt;b&gt;, Director'), levi);
@@ -5913,59 +5913,59 @@ test('Z370 the holder card: the stake the filing states, never over 100 %, what 
     label: 'TV: is Emilio Fernando Azcarraga Jean management? (13D 2026-06-03, 15099.6% of the shares)', detail: 'Yes - management: ...' };
   const hub = holderHub({ feed: { items: [old, { ...old, id: 'holder:TSLA:elon-musk', ticker: 'TSLA', name: 'Elon R. Musk', pct: 18.147, label: 'TSLA: is Elon R. Musk management? (13G 2026-06-16, 18.1% of the shares)' }] } });
   const [a, b] = hub.queue();
-  assert.ok(a.pct === null && a.label === 'TV: is Emilio Fernando Azcarraga Jean management? (13D 2026-06-03, stake not known)', JSON.stringify(a));
+  assert.ok(a.pct === null && a.label === 'Does Emilio Fernando Azcarraga Jean have a role at TV, and what is it? (13D 2026-06-03, stake not known)', JSON.stringify(a));
   assert.ok(b.pct === 18.147 && b.label.endsWith('18.1% of the shares)'));
   const h2 = hub.D.card(a);
-  assert.ok(h2.includes('stake not known') && h2.includes('the stake isn&#39;t known, so TV&#39;s management score stays as it is') && !/1509|15,099/.test(h2), h2);
+  assert.ok(h2.includes('stake not known') && h2.includes('the size of the stake isn&#39;t known, so TV&#39;s management score stays as it is') && !/1509|15,099/.test(h2), h2);
   assert.ok(hub.D.card(old).includes('stake not known'), 'and not when an old card is drawn as it is');
   const E = hub.D._role.effect;
   assert.ok(E({ ticker: 'X', pct: 3, counted: 0 }, true).includes('adds 3 points') && E({ ticker: 'X', pct: 3, counted: 3 }, true).includes('adds 3 points')
-    && E({ ticker: 'X', pct: 9, counted: 6 }, true).includes('already has these points') && E({ ticker: 'X', pct: 9 }, true).includes('+3') && E({ ticker: 'X', pct: 9, counted: 0 }, false).startsWith('Not counted'));
+    && E({ ticker: 'X', pct: 9, counted: 6 }, true).includes('already has these points') && E({ ticker: 'X', pct: 9 }, true).includes('+3') && E({ ticker: 'X', pct: 9, counted: 0 }, false).startsWith("The stake isn't counted"));
 });
 
 test('Z370 a role goes with the answer: saved with its dates, source and note; plain Yes and No as before', () => {
   let h = holderHub({ queue: [TV_CARD] });
   const id = TV_CARD.id, set = (hub, o) => Object.entries(o).forEach(([k, v]) => hub.D.role(id, k, v));
   h.D.openRole(id, true);
-  assert.ok(h.D.card(TV_CARD).includes('drv-role') && h.D.card(TV_CARD).includes('Pick a role, or answer with Yes or No above.'));
+  assert.ok(h.D.card(TV_CARD).includes('drv-role') && h.D.card(TV_CARD).includes('Pick the role</option>'));
   set(h, { role: 'Chairman', from: '1997', source: 'https://www.forbes.com/profile/x/?sh=1', note: 'on leave since 2024' });
   const c = h.D.card(TV_CARD);
-  assert.ok(c.includes('value="1997"') && c.includes('Save as management') && c.includes('That adds 6 points'), 'what was typed stays when the hub redraws');
-  assert.ok(!c.includes('Yes - management') && c.includes('Cancel'), 'a plain Yes beside a picked role would drop what was typed');
+  assert.ok(c.includes('value="1997"') && c.includes('>Save the role<') && c.includes('That adds 6 points'), 'what was typed stays when the hub redraws');
+  assert.ok(!c.includes('Yes, role not known') && c.includes('Cancel'), 'a plain Yes beside a picked role would drop what was typed');
   assert.ok(c.includes('Public in the leadership list, as entered by Collin: Chairman, from 1997, the link to forbes.com. Only you see your note.'), c);
   h.D.saveRole(id);
   assert.ok(h.resolved()[id + '#yes'] && h.resolved()[id] && !h.queue().length, 'answered');
   const r = h.log()[0];
-  assert.deepStrictEqual(JSON.parse(JSON.stringify([r.id, r.k, r.t, r.v, r.a, r.w, r.more])), [id, 'holder', 'TV', 'yes', 'yes', 'Management',
+  assert.deepStrictEqual(JSON.parse(JSON.stringify([r.id, r.k, r.t, r.v, r.a, r.w, r.more])), [id, 'holder', 'TV', 'yes', 'yes', 'Has a role',
     { role: 'Chairman', from: '1997', source: 'https://www.forbes.com/profile/x/?sh=1', note: 'on leave since 2024' }]);
-  // former, a family tie, a controlling stake: never management, said before it is saved
-  for (const [o, said] of [[{ role: 'CEO', status: 'former', from: '1997', to: '2018' }, 'A former role is not counted as management.'], [{ role: 'CEO', to: '2018' }, 'A former role is not counted as management.'],
-    [{ role: 'Controlling holder' }, 'Controlling holder is not an office'], [{ role: 'Family member', status: 'current' }, 'Family member is not an office']]) {
+  // former, a family tie, a controlling stake: never counted, said before it is saved
+  for (const [o, said] of [[{ role: 'CEO', status: 'former', from: '1997', to: '2018' }, "A former role doesn&#39;t count."], [{ role: 'CEO', to: '2018' }, "A former role doesn&#39;t count."],
+    [{ role: 'Controlling holder' }, 'Controlling holder isn&#39;t an office at the company.'], [{ role: 'Family member', status: 'current' }, 'Family member isn&#39;t an office at the company.']]) {
     h = holderHub({ queue: [TV_CARD] });
     h.D.openRole(id, true); set(h, o);
     const html = h.D.card(TV_CARD);
-    assert.ok(html.includes(said) && html.includes('Save, not counted') && !html.includes('Save as management'), JSON.stringify(o) + html);
+    assert.ok(html.includes(said) && html.includes('Save, not counted') && !html.includes('>Save the role<'), JSON.stringify(o) + html);
     h.D.saveRole(id);
     assert.ok(h.resolved()[id + '#no'] && !h.resolved()[id + '#yes'], JSON.stringify(o));
-    assert.ok(h.log()[0].a === 'no' && h.log()[0].w === 'Not counted as management' && h.log()[0].more.role === o.role && (o.to ? h.log()[0].more.status === 'former' : true));
+    assert.ok(h.log()[0].a === 'no' && h.log()[0].w === 'Not counted in the score' && h.log()[0].more.role === o.role && (o.to ? h.log()[0].more.status === 'former' : true));
   }
   // a founder, or his own words: he says which
   h = holderHub({ queue: [TV_CARD] });
   h.D.openRole(id, true); set(h, { role: 'Founder' });
-  assert.ok(h.D.card(TV_CARD).includes('Counts as management?'));
+  assert.ok(h.D.card(TV_CARD).includes('Helps run it, or on the board now?'));
   h.D.saveRole(id);
-  assert.ok(h.queue().length === 1 && h.D.card(TV_CARD).includes('Say whether it counts as management: Yes or No.'), 'not saved until he says');
+  assert.ok(h.queue().length === 1 && h.D.card(TV_CARD).includes('Say whether this person helps run the company or sits on its board now: Yes or No.'), 'not saved until he says');
   set(h, { counts: 'yes' }); h.D.saveRole(id);
   assert.ok(h.resolved()[id + '#yes'] && h.log()[0].more.role === 'Founder');
   // the plain answers: one tap, no details
   h = holderHub({ queue: [TV_CARD] }); h.D.holder(id, 'no');
-  assert.ok(h.resolved()[id + '#no'] && h.log()[0].w === 'Outside holder' && !h.log()[0].more);
+  assert.ok(h.resolved()[id + '#no'] && h.log()[0].w === 'No role' && !h.log()[0].more);
 });
 
 test('Z370 a role that does not add up is not saved, and says why', () => {
   const { D } = holderHub({ queue: [TV_CARD] }), base = { role: 'CEO', own: '', status: '', from: '', to: '', source: '', note: '', counts: '' }, e = o => D._role.roleError({ ...base, ...o });
   assert.strictEqual(e({}), '');
-  assert.ok(e({ role: '' }).startsWith('Pick a role') && e({ role: 'own', own: ' ' }).startsWith('Write the role'));
+  assert.ok(e({ role: '' }).startsWith('Pick the role first') && e({ role: 'own', own: ' ' }).startsWith('Write the role'));
   assert.ok(e({ from: '97' }).startsWith('From needs') && e({ to: '2018-13' }).startsWith('To needs') && e({ from: '2019', to: '2018-05' }) === 'From is after To.' && e({ from: '2018-05', to: '2018' }) === '');
   assert.ok(e({ status: 'current', to: '2018' }).startsWith('To has passed') && e({ source: 'forbes.com' }).includes('https://') && e({ source: 'https://forbes.com/x' }) === '');
   assert.ok(holderHub({ withLog: false }).D._role.roleError(base).startsWith("The role can't be saved"), 'no history on the page: nothing is lost quietly');
@@ -6007,7 +6007,7 @@ test('Z370 the leadership list: entered by Collin, in a part of its own, never i
   assert.deepStrictEqual(JSON.parse(JSON.stringify(rows.map(r => [r.name, r.role.title, r.answer, !!r.waiting]))), [['Denise Maerker', 'CEO <i>', 'no', false], ['Emilio Azcarraga', 'Chairman', 'yes', false], ['New One', 'Founder', 'no', true]]);
   const h = S._leadersHtml('TV', d, null, rows), i = h.indexOf('PEOPLE'), j = h.indexOf('ENTERED BY COLLIN · NOT FROM A FILING');
   assert.ok(i > 0 && j > i, 'under the filings\' people');
-  assert.ok(h.includes('entered by Collin 2026-12-30') && h.includes('href="https://www.forbes.com/profile/x/"') && h.includes('1997 → now') && h.includes('not counted as management in the score'), h.slice(j));
+  assert.ok(h.includes('entered by Collin 2026-12-30') && h.includes('href="https://www.forbes.com/profile/x/"') && h.includes('1997 → now') && h.includes('not counted in the management score'), h.slice(j));
   assert.ok(h.includes('CEO &lt;i&gt;') && !h.includes('javascript:') && h.includes('no source given') && h.includes("the filings' own record of this person is above") && h.includes('only on your device until the next SEC run'));
   assert.ok(/Denise Maerker<\/b>[^]*Director · [^]*reported/.test(h.slice(i, j)), 'the filing\'s own title is untouched');
   assert.strictEqual(S.ceoNow({ leadership: d.leadership }, 'Someone Else', '2026-12-30'), null, 'an entered CEO never names the page\'s CEO');
@@ -6168,13 +6168,13 @@ test('Z384 Change answer: one tap where a question has two answers; any other op
   d.DataReview.person(Z.person.id, 'same'); d.tick(); d.DataReview.holder(Z.holder.id, 'no'); d.tick(); d.DataReview.filter('news'); d.NewTickers.answer(Z376.adsk.id, 'no'); d.DataReview.filter('all'); d.tick(); d.DataReview.useYahoo(Z.disagree.id); d.tick();
   d.DataReview.holder('holder:TV:x', 'yes', { role: 'Chairman', status: 'current', from: '1997', source: 'https://www.forbes.com/x/' });
   d.ReviewLog.go('answered');
-  d.press('Change to different people', Z.person.id); d.press('Change to management', Z.holder.id); d.press('Change to accepted', Z376.adsk.id);
+  d.press('Change to different people', Z.person.id); d.press('Change to yes, has a role', Z.holder.id); d.press('Change to accepted', Z376.adsk.id);
   const res = d.loadReviewResolved(), keys = Object.keys(res).filter(k => k.includes('#')).sort();
   assert.deepStrictEqual(keys, ['holder:TSLA:elon-musk#yes', 'holder:TV:x#yes', 'newticker:ADSK#yes', Z.person.id + '#different'].sort()); assert.ok([Z.person.id, Z.holder.id, Z376.adsk.id].every(id => res[id]), 'still answered, so not asked again');
   assert.deepStrictEqual(d.q(), []); assert.deepStrictEqual(JSON.parse(JSON.stringify(d.NewTickers.accepted())), ['ADSK']);
-  const now = d.log().slice(-3); assert.deepStrictEqual(now.map(r => [r.k, r.v, r.a, r.w]), [['person', 'no', 'different', 'Different people'], ['holder', 'yes', 'yes', 'Management'], ['newticker', 'yes', 'yes', 'Accepted, goes in TRAPP2-3']]);
+  const now = d.log().slice(-3); assert.deepStrictEqual(now.map(r => [r.k, r.v, r.a, r.w]), [['person', 'no', 'different', 'Different people'], ['holder', 'yes', 'yes', 'Has a role'], ['newticker', 'yes', 'yes', 'Accepted, goes in TRAPP2-3']]);
   assert.ok(now[0].q === Z.person.label && now[0].ref.names.length === 2 && now[0].c, 'the new record is whole: it can be undone too');
-  let h = d.html(); assert.ok(/Your answer: <b[^>]*>Management<[\s\S]*Before that: Outside holder[\s\S]*Changed to management\. The management score follows at the next SEC run/.test(h));
+  let h = d.html(); assert.ok(/Your answer: <b[^>]*>Has a role<[\s\S]*Before that: No role[\s\S]*Changed to yes, has a role\. The management score follows at the next SEC run/.test(h));
   const order = x => [...x.matchAll(/rvl-row" data-rvl="([^"]*)"/g)].map(m => m[1]).filter(id => [Z.person.id, Z.holder.id, Z.disagree.id].includes(id)); assert.deepStrictEqual(order(h), [Z.disagree.id, Z.holder.id, Z.person.id], 'a changed row stays where you pressed');
   d.ReviewLog.answer('all'); h = d.html(); assert.ok(!/rvl-now/.test(h)); assert.strictEqual(order(h)[2], Z.disagree.id, 'and moves to the top on the next look');
   d.press('Change to same person', Z.person.id); assert.ok(d.loadReviewResolved()[Z.person.id + '#same'] && !d.loadReviewResolved()[Z.person.id + '#different'], 'and back again');
@@ -6182,7 +6182,7 @@ test('Z384 Change answer: one tap where a question has two answers; any other op
   assert.ok(d.FinMerge.fixesFor('KO')['income|2025-12-31|revenue']);
   d.press('Change answer', Z.disagree.id); assert.deepStrictEqual(d.q(), [Z.disagree.id]); assert.strictEqual(d.ReviewLog.state.view, 'open'); assert.deepStrictEqual(JSON.parse(JSON.stringify(d.FinMerge.fixesFor('KO'))), {});
   d.ReviewLog.go('answered'); d.press('Change answer', 'holder:TV:x'); assert.deepStrictEqual(d.q(), ['holder:TV:x', Z.disagree.id]);
-  const f = d.DataReview.state.roles['holder:TV:x']; assert.ok(f.open && f.role === 'Chairman' && f.status === 'current' && f.from === '1997' && f.source === 'https://www.forbes.com/x/' && f.counts === 'yes', JSON.stringify(f));
+  const f = d.DataReview.state.roles['holder:TV:x']; assert.ok(f.role === 'Chairman' && f.status === 'current' && f.from === '1997' && f.source === 'https://www.forbes.com/x/' && f.counts === 'yes', JSON.stringify(f));
   assert.ok(/value="1997"/.test(d.html()), 'the form shows what was typed');
 });
 
@@ -6251,7 +6251,7 @@ test('Z384 what an answer changed is undone, kind by kind; a value you changed a
 test('Z384 answered before the card was kept: names bring the question back, a data check asks again, and one that can\'t come back has no button', () => {
   const at = '2026-12-30T18:00:00.000Z', ids = { 'person:DGX:davis+davis-james': 1, 'person:DGX:davis+davis-james#same': 1, 'holder:TV:slim-carlos': 1, 'holder:TV:slim-carlos#no': 1, 'newticker:CTAS': 1, 'newticker:CTAS#yes': 1, 'fin:T:missing:77': 1, 'wrap:stale-cpi:2026-12-20': 1, 'rev-news-1798650000000': 1 };
   const d = undoDevice({ resolved: Object.fromEntries(Object.keys(ids).map(k => [k, at])) }); d.ReviewLog.go('answered'); const h = d.html(), row = id => { const i = h.indexOf(`data-rvl="${id}"`), j = h.indexOf('rvl-row', i); return h.slice(i, j < 0 ? undefined : j); };
-  assert.ok(/Change to different people/.test(row('person:DGX:davis+davis-james')) && /Change to management/.test(row('holder:TV:slim-carlos')) && /Change to declined/.test(row('newticker:CTAS')));
+  assert.ok(/Change to different people/.test(row('person:DGX:davis+davis-james')) && /Change to yes, has a role/.test(row('holder:TV:slim-carlos')) && /Change to declined/.test(row('newticker:CTAS')));
   assert.ok(/Put back in Review</.test(row('fin:T:missing:77')) && !/Change/.test(row('fin:T:missing:77')) && /returns with the next data check/.test(row('fin:T:missing:77')));
   assert.ok(!/<button/.test(row('wrap:stale-cpi:2026-12-20')) && /That day&#39;s check is over|That day's check is over/.test(row('wrap:stale-cpi:2026-12-20')) && !/<button/.test(row('rev-news-1798650000000')) && /Missing: the question, your answer, a way back\./.test(row('rev-news-1798650000000')));
   d.press('Put back in Review', 'person:DGX'); d.press('Put back in Review', 'holder:TV'); d.press('Put back in Review', 'newticker:CTAS'); d.press('Put back in Review', 'fin:T');
@@ -6427,7 +6427,7 @@ const FED = new Set(['person', 'holder', 'missing', 'manual', 'disagree', 'symbo
 const Z388 = (() => {
   const Z = Z369, on = (c, x) => Object.assign({}, c, x), dc = (kind, id, x) => on({ id, type: 'dataCheck', feed: true, kind, source: 'Market Wrap', ticker: 'T', label: `${kind} to look at`, detail: 'why it is here' }, x), opt = (a, b) => [{ label: 'Yes', action: a }, { label: 'No', action: b }];
   return {
-    person: [Z.person, (d, c) => d.DataReview.person(c.id, 'same'), 'yes|Same person'], holder: [Z.holder, (d, c) => d.DataReview.holder(c.id, 'no'), 'no|Outside holder'],
+    person: [Z.person, (d, c) => d.DataReview.person(c.id, 'same'), 'yes|Same person'], holder: [Z.holder, (d, c) => d.DataReview.holder(c.id, 'no'), 'no|No role'],
     newticker: [Z376.adsk, (d, c) => d.NewTickers.answer(c.id, 'yes'), 'yes|Accepted'], missing: [on(Z.missing, { feed: true, fields: Z.missing.fields.slice(0, 1) }), (d, c) => d.DataReview.suggested(c.id, 0), 'yes|Used the suggested value'],
     manual: [on(Z.manual, { feed: true }), (d, c) => d.DataReview.useSec(c.id), "chg|Used the SEC's"], disagree: [on(Z.disagree, { feed: true }), (d, c) => d.DataReview.useYahoo(c.id), "chg|Used Yahoo's"],
     symbols: [dc('symbols', 'symbols:TRAPP2-2:01ab', { book: 'TRAPP2-2', lines: [{ line: 3, symbol: 'X', suggest: 'Y' }] }), (d, c) => d.DataReview.done(c.id), 'seen|Marked reviewed'], ledger: [dc('ledger', 'ledger:GE-2026-10-29-x'), (d, c) => d.DataReview.done(c.id), 'seen|Marked reviewed'],
@@ -6530,6 +6530,59 @@ test('Z388 a tab older than the site says so in Review, the owner\'s only; GitHu
   assert.strictEqual(await d.ReviewFind.newer(), false); live = 'z2'; assert.strictEqual(await d.ReviewFind.newer(), false, 'at most every 15 minutes'); d.tick(1e6); assert.strictEqual(await d.ReviewFind.newer(), true); assert.strictEqual(n, 2);
   assert.ok(/A newer Valuatio is out\. Reload this tab/.test(d.html())); d.owner = false; assert.ok(!/newer Valuatio/.test(d.html()));
   const e = findDevice({ queue: [Z369.edit], token: '' }); e.tick(); e.oldTab(() => e.reviewDismiss(Z369.edit.id)); e.ReviewLog.go('answered'); await e.ReviewFind.run(); assert.ok(/no GitHub token/.test(e.html()) && !e.log()[0].miss, 'it stays to be looked for');
+});
+
+// ------------------------------------------------------------------------------------------------ z396 ---
+// Collin 12-30: "I would rather this ask if he has a role in the company and what is it? This is too bland. 'Management' seems to not
+// include a chairman or exec role." Same ids, same '#yes' / '#no', same score; TRAPP2-ANALYTICS people_review.py has the same list.
+const KIDD = { id: 'holder:USBC:gregory-kidd-robert', type: 'dataCheck', feed: true, source: 'SEC filings', area: 'Leadership', kind: 'holder', sev: 'watch', ticker: 'USBC', name: 'Robert Gregory Kidd',
+  form: '13D', date: '2025-09-19', acc: '0001161697-25-000327', pct: 92.18, label: 'USBC: is Robert Gregory Kidd management? (13D 2025-09-19, 92.2% of the shares)' };
+
+test('Z396 the holder card asks what role the person has: the roles are on the card, one tap is still enough', () => {
+  const h = holderHub({ queue: [KIDD] }), c = h.D.card(KIDD), txt = c.replace(/<[^>]*>/g, ' ');
+  assert.ok(c.includes('Does Robert Gregory Kidd have a role at USBC, and what is it?'), c);
+  assert.ok(!/management/i.test(txt.replace(/management score/g, '')), 'management only names the score: ' + txt);
+  for (const r of ['Chairman', 'Executive chairman', 'Vice chairman', 'Lead independent director', 'Director', 'CEO', 'Co-CEO', 'CFO', 'COO', 'CTO (technology)', 'CIO (information)', 'Chief accounting officer', 'Chief legal officer', 'Chief commercial officer',
+    'Chief compliance officer', 'Chief human resources officer', 'President', 'Executive vice president', 'Senior vice president', 'General counsel', 'Treasurer', 'Secretary', 'Chief of staff', 'Founder', 'Family member', 'Controlling holder', 'In your own words'])
+    assert.ok(c.includes(`>${r}</option>`), r);
+  assert.deepStrictEqual([...c.matchAll(/<optgroup label="([^"]*)"/g)].map(m => m[1]), ['The board', 'Chief officers', 'Executives', 'Ties to the company']);
+  assert.deepStrictEqual([...c.matchAll(/<button[^>]*>([^<]*)</g)].map(m => m[1]), ['Yes, role not known', 'No role'], 'one tap answers it');
+  assert.ok(c.includes('With a role now: the 92.2% counts as held by USBC&#39;s own officers and directors: +3 in USBC&#39;s management score from 1%, +6 from 5%.'), c);
+  assert.ok(!Object.keys(h.D.state.roles).length, 'drawing 365 cards keeps nothing for the ones you never touched');
+  h.D.holder(KIDD.id, 'yes');
+  const r = h.log()[0]; assert.ok(h.resolved()[KIDD.id + '#yes'] && r.a === 'yes' && r.w === 'Has a role' && !r.more, JSON.stringify(r));
+  assert.strictEqual(r.q, 'Does Robert Gregory Kidd have a role at USBC, and what is it? (13D 2025-09-19, 92.2% of the shares)', 'the history asks it the same way, also from a feed built before');
+  assert.ok(/Has a role/.test(h.sb.flashed) && !/management(?! score)/i.test(h.sb.flashed), h.sb.flashed);
+});
+
+test('Z396 what counts in the score is as before: an office held now counts, a former one or a tie does not, a founder and your own words are asked', () => {
+  const R = holderHub().D._role.ROLES, all = Object.keys(R), no = all.filter(r => R[r] === false), asks = all.filter(r => R[r] == null);
+  assert.deepStrictEqual([all.length, no, asks], [36, ['Family member', 'Controlling holder'], ['Founder']]);
+  for (const role of all.filter(r => R[r] === true)) for (const status of ['', 'current', 'former']) {
+    const h = holderHub({ queue: [KIDD] }); h.D.role(KIDD.id, 'role', role); if (status) h.D.role(KIDD.id, 'status', status); h.D.saveRole(KIDD.id);
+    assert.ok(h.resolved()[`${KIDD.id}#${status === 'former' ? 'no' : 'yes'}`] && h.log()[0].more.role === role, role + status);
+  }
+  const h = holderHub({ queue: [KIDD] }); h.D.role(KIDD.id, 'role', 'own'); h.D.role(KIDD.id, 'own', 'Senior adviser');
+  assert.ok(h.D.card(KIDD).includes('Helps run it, or on the board now?')); h.D.saveRole(KIDD.id); assert.strictEqual(h.queue().length, 1);
+  h.D.openRole(KIDD.id, false); assert.ok(h.D.card(KIDD).includes('Yes, role not known') && !h.D.state.roles[KIDD.id], 'Cancel brings back the one-tap answers');
+});
+
+test('Z396 answered before: the rows read the new question and answer, what is stored keeps its words and codes', () => {
+  const at = m => `2026-12-30T19:0${m}:00.000Z`, q = (t, n) => `${t}: is ${n} management? (13D 2026-06-03, 9.4% of the shares)`;
+  const log = [{ id: 'holder:TV:a-b', at: at(1), k: 'holder', t: 'TV', q: q('TV', 'A. B'), v: 'no', a: 'no', w: 'Outside holder' }, { id: 'holder:TV:a-b', at: at(2), k: 'holder', t: 'TV', q: q('TV', 'A. B'), v: 'yes', a: 'yes', w: 'Management' },
+    { id: 'holder:BRK-B:c-d', at: at(3), k: 'holder', t: 'BRK-B', q: q('BRK-B', 'C. D'), v: 'no', a: 'no', w: 'Not counted as management', more: { role: 'CEO', status: 'former' } }, { id: 'person:TV:x+y', at: at(4), k: 'person', t: 'TV', q: "TV: one person or two? 'X' and 'Y'", v: 'yes', a: 'same', w: 'Same person' }];
+  const d = undoDevice({ resolved: { 'holder:DELL:dell-michael': at(0), 'holder:DELL:dell-michael#no': at(0) } }); d.store['valuatio.reviewHistory.v1'] = JSON.stringify(log); d.ReviewLog.go('answered');
+  const h = d.html(), row = id => { const i = h.indexOf(`data-rvl="${id}"`), j = h.indexOf('rvl-row', i); return h.slice(i, j < 0 ? undefined : j); }, said = id => /Your answer: <b[^>]*>([^<]*)</.exec(row(id))[1];
+  assert.ok(row('holder:TV:a-b').includes('Does A. B have a role at TV, and what is it? (13D 2026-06-03, 9.4% of the shares)') && row('holder:TV:a-b').includes('Before that: No role'), row('holder:TV:a-b'));
+  assert.ok(row('holder:BRK-B:c-d').includes('Does C. D have a role at BRK-B, and what is it?') && row('holder:BRK-B:c-d').includes('Role: CEO (former)'));
+  assert.ok(row('holder:DELL:dell-michael').includes('Does Dell Michael have a role at DELL, and what is it? (the name as the item&#39;s id spells it)'), row('holder:DELL:dell-michael'));
+  assert.deepStrictEqual(['holder:TV:a-b', 'holder:BRK-B:c-d', 'holder:DELL:dell-michael', 'person:TV:x+y'].map(said), ['Has a role', 'Not counted in the score', 'No role', 'Same person']);
+  const list = h.slice(h.indexOf('id="rvl-list"')); assert.ok(/Role at the company/.test(list) && !/management|outside holder/i.test(list.replace(/<[^>]*>/g, ' ')), list.replace(/<[^>]*>/g, ' '));
+  assert.deepStrictEqual(d.log().filter(r => !r.old).map(r => [r.q, r.a, r.w]), log.map(r => [r.q, r.a, r.w]), 'nothing stored was rewritten');
+  d.ReviewLog.search('has a role'); const s = d.html(); assert.ok(s.includes('data-rvl="holder:TV:a-b"') && !s.includes('data-rvl="holder:BRK-B:c-d"'), 'the search finds the words that are shown'); d.ReviewLog.search('');
+  // changed or put back from an old row: the new record and the card ask it the new way, with the same codes
+  d.press('Change to no role', 'holder:TV:a-b'); const n = d.log().filter(r => r.id === 'holder:TV:a-b').slice(-1)[0]; assert.deepStrictEqual([n.q, n.v, n.a, n.w], ['Does A. B have a role at TV, and what is it? (13D 2026-06-03, 9.4% of the shares)', 'no', 'no', 'No role']); assert.ok(d.loadReviewResolved()['holder:TV:a-b#no']);
+  d.press('Put back in Review', 'holder:DELL:dell-michael'); d.ReviewLog.go('open'); const o = d.html(); assert.ok(o.includes('Does Dell Michael have a role at DELL, and what is it?') && !/is Dell Michael management/.test(o));
 });
 
 test('Z388 wiring - after reviewundo.js, the versions raised, and XTRAPP is only read', () => {

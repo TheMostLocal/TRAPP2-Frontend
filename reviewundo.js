@@ -25,7 +25,7 @@
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.ReviewUndo || !window.ReviewLog) return;
-  const L = window.ReviewLog, VER = 'z388';
+  const L = window.ReviewLog, VER = 'z396';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const js = s => esc(String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
   const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`;
@@ -65,7 +65,7 @@
   // ---------------------------------------------------------------- the question, back as a card ----
   const TWO = {                                 // the answer -> its side, the words of the record, the words on the button
     person: { same: ['yes', 'Same person', 'same person'], different: ['no', 'Different people', 'different people'] },
-    holder: { yes: ['yes', 'Management', 'management'], no: ['no', 'Outside holder', 'outside holder'] },
+    holder: { yes: ['yes', 'Has a role', 'yes, has a role'], no: ['no', 'No role', 'no role'] },         // z396: the words; the codes stay
     newticker: { yes: ['yes', 'Accepted', 'accepted'], no: ['no', 'Not for the app', 'declined'] },
   };
   const SOURCE = { person: ['SEC filings', 'Leadership'], holder: ['SEC filings', 'Leadership'], wrap: ['Market Wrap', ''], fin: ['Financials audit', 'Financials'], ledger: ['Bot ledger audit', 'Bot'] };
@@ -80,7 +80,7 @@
     }
     if (k === 'holder' && (m = /^holder:([^:]+):(.+)$/.exec(i.id))) {
       const name = (ref.names || [])[0] || words(m[2]), p = /([\d.]+)% of /.exec(i.x || '');
-      return Object.assign(it, { ticker: m[1], name, label: i.old ? `${m[1]}: is ${name} management?` : i.q || `${m[1]}: is ${name} management?` }, p ? { pct: parseFloat(p[1]) } : null);
+      return Object.assign(it, { ticker: m[1], name, label: (!i.old && L.asked(i.id, i.q)) || L.askRole(name, m[1]) }, p ? { pct: parseFloat(p[1]) } : null);
     }
     if (k === 'newticker' && (m = /^newticker:(.+)$/.exec(i.id))) return Object.assign(it, { source: 'News', area: 'News', ticker: m[1], name: m[1], label: `${m[1]}: add it to the app?` });
     if (k === 'missing' && (ref.fix || []).length) {        // the fields the answer filled
@@ -282,7 +282,7 @@
       const [v, w, word] = TWO[h.r.k][to], now = new Date(Math.max(Date.now(), Date.parse(h.r.at) + 1)).toISOString(), m = loadReviewResolved(), i = h.i;
       delete m[`${id}#${h.r.a}`]; m[id] = m[`${id}#${to}`] = now;
       saveReviewResolved(m);
-      const it = cardOf(h.r, i), rec = { id, at: now, k: h.r.k, t: i.t || h.r.t, q: i.q || h.r.q, x: i.x, v, a: to, w: h.r.k === 'newticker' && to === 'yes' ? `Accepted, goes in ${(it && it.book) || 'TRAPP2-3'}` : w, ref: i.ref || (h.r.items ? null : h.r.ref), c: i.c };
+      const it = cardOf(h.r, i), rec = { id, at: now, k: h.r.k, t: i.t || h.r.t, q: L.asked(id, i.q || h.r.q), x: i.x, v, a: to, w: h.r.k === 'newticker' && to === 'yes' ? `Accepted, goes in ${(it && it.book) || 'TRAPP2-3'}` : w, ref: i.ref || (h.r.items ? null : h.r.ref), c: i.c };
       L.add(rec);
       try { if (typeof _xtrappSoon === 'function') _xtrappSoon('review'); } catch (e) {}
       tell(rec, `Changed to ${word}.${{ person: ' The SEC leadership follows at the next SEC run (7:05 AM / 6:10 PM ET).', holder: ' The management score follows at the next SEC run (7:05 AM / 6:10 PM ET).' }[h.r.k] || ''}`, at);
@@ -294,7 +294,7 @@
     const d = putBack([h]);
     if (h.r.k === 'holder' && more && window.DataReview && window.DataReview.state.roles) {   // the role as it was typed, open to change
       const own = !Object.prototype.hasOwnProperty.call((window.DataReview._role || {}).ROLES || {}, more.role || '');
-      window.DataReview.state.roles[id] = { role: own ? 'own' : more.role, own: own ? more.role || '' : '', status: more.status || '', from: more.from || '', to: more.to || '', source: more.source || '', note: more.note || '', counts: h.r.a || '', open: true };
+      window.DataReview.state.roles[id] = { role: own ? 'own' : more.role, own: own ? more.role || '' : '', status: more.status || '', from: more.from || '', to: more.to || '', source: more.source || '', note: more.note || '', counts: h.r.a || '' };
     }
     L.go('open');
     show(id, `Open again: give the other answer here.${d.notes ? ' ' + d.notes : ''}`);
