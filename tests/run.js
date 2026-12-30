@@ -4897,6 +4897,64 @@ test('Z351 borrowing cost by rating, revenue abroad as filed, the sector\'s real
   assert.ok(!/stock\.pe \* 0\.9|evToEbitda \* 0\.9/.test(src('app.js')));
 });
 
+// ------------------------------------------------------------------------------------------------ z357 ---
+test('Z357 counting on Today\'s Trends (STATUS 1r-103 stage 1, item 26) - "how many since 1920?" counted in the browser from saved closes, the page\'s rules, no model', () => {
+  const vm = require('vm');
+  const sb = { window: {}, console };
+  vm.createContext(sb);
+  vm.runInContext(src('trendsask.js'), sb);
+  const T = sb.window.TrendsAsk;
+  assert.ok(T && T.build === 'z357');
+  // the page's run rules (pipeline/trends.py runs / run_context): a flat close ends a run, the run in progress is left out
+  const mk = (start, closes) => { const d0 = Date.UTC(+start.slice(0, 4), +start.slice(5, 7) - 1, +start.slice(8, 10));
+    return closes.map((c, i) => ({ date: new Date(d0 + i * 864e5).toISOString().slice(0, 10), close: c })); };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(T._runs([1, 2, 3, 3, 4, 5, 4, 3, 2, 1]))), [[1, 1, 2], [1, 4, 5], [-1, 6, 9]]);
+  const s = T._series(mk('2000-01-01', [10, 11, 12, 13, 12, 13, 14, 15, 15, 16, 17, 18, 17, 18, 19]));
+  const c3 = T._runContext(s, 'up', 3);
+  assert.strictEqual(c3.atLeast, 3, 'up runs: 1-3, 5-7, 9-11 (the flat close on day 8 ends 5-7), 13-14 in progress');
+  assert.strictEqual(T._runContext(s, 'up', 2).atLeast, 3, 'the run in progress (13-14) is left out');
+  assert.strictEqual(c3.record.from, s.dates[9], 'the longest, the latest of equals');
+  // the question: simple rules, no model
+  const p = T._parse('How many 7-day losing runs has the S&P had since 1920?');
+  assert.ok(p.year === 1920 && p.n === 7 && p.dir === 'down' && p.kind === 'count');
+  const m = T._parse('days down 5% or more since 1990');
+  assert.ok(m.kind === 'moves' && m.pct === 5 && m.dir === 'down' && m.year === 1990);
+  assert.ok(T._parse('Will Monday be green?').kind === 'next' && T._parse('the longest').kind === 'longest' && !T._parse('banana').read);
+  // the long S&P file joined to the newer closes: an old long file can't drop recent runs (1r-103 test 5)
+  const all = mk('1928-01-20', [5, 6, 7, 8, 7, 8, 9, 10, 9, 10, 11, 12, 13, 12]);
+  const rows = all.map(r => [r.date, null, null, null, r.close, null, false]);
+  const fresh = T._join(T._series(rows.slice(0, 9)), T._series(all.slice(6)));
+  assert.strictEqual(T._runContext(fresh, 'up', 3).atLeast, T._runContext(T._series(all), 'up', 3).atLeast);
+  assert.strictEqual(T._runContext(T._series(rows.slice(0, 9)), 'up', 3).atLeast, 2, 'the old file alone misses the newest run');
+  // the answer: asked before the record, that comes first; the page's own number beside it; S&P 90 before 1957
+  const fact = { sym: '^GSPC', name: 'S&P 500', dir: 'up', n: 3, since: '1928-01-25' };
+  const a = T._answer(fact, T._parse('how many since 1920?'), T._series(all));
+  const t = a.text.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
+  assert.ok(t.startsWith('Daily S&P closes start Jan 20, 1928, so this counts from there. S&P 500: 3 runs of 3 or more higher closes since Jan 20, 1928.'), t);
+  assert.ok(t.includes('The page counts from Jan 25, 1928: 1 since then.') && t.includes('Before Mar 4, 1957 the index is the S&P 90.'), t);
+  // a market with no long file stays on the page's record and says so
+  const nya = T._answer({ sym: '^NYA', name: 'NYSE Composite', dir: 'up', n: 3, since: '2006-09-29' }, T._parse('since 1920'), T._series(mk('2006-06-19', Array.from({ length: 200 }, (_, i) => 100 + Math.sin(i / 3) * 5))));
+  assert.ok(nya.text.startsWith('The saved daily record for NYSE Composite starts Sep 29, 2006, so this counts from there.'), nya.text);
+  // what came next: base rates, never a forecast; every number in a count answer is the counter's
+  const nx = T._answer(fact, T._parse('will tomorrow be green?'), T._series(all)).text;
+  assert.ok(nx.startsWith('No forecast - this is what followed before.'), nx);
+  const big = T._answer(fact, T._parse('days down 5% or more since 1920'), T._series(all)).text.replace(/<[^>]+>/g, '');
+  assert.ok(big.includes('S&amp;P 500: 3 sessions that fell 5% or more, close to close, since Jan 20, 1928.') && big.includes('The last: Feb 2, 1928 (-7.69%). The biggest: Jan 24, 1928 (-12.50%).'), big);
+  // the page: Ask on a Notable run and on the headline; the facts come from the market's streak card
+  const doc = { indices: { '^GSPC': { name: 'S&P 500', streak: { dir: 'up', n: 2, from: '2026-12-23', through: '2026-12-24', context: { n: 2, since: '2006-09-29' } },
+                                      next: { after: '2026-12-24', green: { dir: 'up', n: 3 }, red: { dir: 'down', n: 1 } } } },
+                sectors: { XLE: { name: 'Energy', streak: { dir: 'up', n: 9, context: { n: 9, since: '2006-09-29' } } } } };
+  assert.strictEqual(T.fact(doc, '^GSPC:headline').n, 3, 'the headline\'s "a green close makes it 3"');
+  assert.ok(T.fact(doc, 'XLE:streak').n === 9 && !T.fact(doc, 'XLE:dd') && T.askable({ kind: 'streak', sym: 'XLE' }) && !T.askable({ kind: 'trend', sym: 'XLE' }));
+  T._A.open = 'XLE:streak';
+  const h = T.panel(doc, 'XLE:streak');
+  assert.ok(h.includes('no AI, no key, nothing sent') && h.includes('data-tt-askq="all"') && h.includes('data-tt-askform="XLE:streak"') && h.includes('runs of 9 or more higher closes'));
+  const tr = src('trends.js');
+  assert.ok(tr.includes('TrendsAsk.askable(n)') && tr.includes('askBtn(doc, `${SPX}:headline`)') && tr.includes('TrendsAsk.onClick(e, S.doc)') && tr.includes("TrendsAsk.onSubmit(e, S.doc)"));
+  assert.ok(src('trendsask.js').includes("history_long/GSPC.json") && !/anthropic|openai|api[_-]?key/i.test(src('trendsask.js')), 'saved closes only, no model or key');
+  assert.ok(/trends\.js\?v=20260615z357[\s\S]{0,80}trendsask\.js\?v=20260615z357/.test(src('index.html')), 'loaded right after trends.js');
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;
