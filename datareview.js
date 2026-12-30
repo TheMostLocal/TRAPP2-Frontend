@@ -117,9 +117,9 @@
   }
 
   // ---------------------------------------------------------------- what a bulk fill can take ----
-  const ASKED = new Set(['person', 'holder']);  // z276: questions that need their answer, never a bare '✓ Reviewed'
+  const ASKED = new Set(['person', 'holder', 'newticker']);  // z276: questions that need their answer, never a bare '✓ Reviewed'
   const areaOf = q => q.source === 'Market Wrap' ? 'wrap' : q.source === 'Financials audit' ? 'fin' : q.source === 'SEC filings' ? 'sec'
-    : q.source === 'Bot ledger audit' ? 'bot' : q.source === 'Symbol registry' ? 'sym' : 'local';   // z265: + People, Bot ledger; z268: + Lists
+    : q.source === 'Bot ledger audit' ? 'bot' : q.source === 'Symbol registry' ? 'sym' : q.source === 'News' ? 'news' : 'local';   // z265: + People, Bot ledger; z268: + Lists
   const sugIdx = q => (q && q.kind === 'missing' ? (q.fields || []) : []).reduce((a, f, i) => (f && f.suggested && num(f.suggested.value) != null ? a.concat(i) : a), []);
   const yahooOk = q => !!(q && q.kind === 'disagree' && q.values && num(q.values.yahoo) != null && q.stmt && q.period && q.field && q.ticker);
   const bulkCounts = list => (list || []).reduce((n, q) => ({ sug: n.sug + sugIdx(q).length, yahoo: n.yahoo + (yahooOk(q) ? 1 : 0) }), { sug: 0, yahoo: 0 });
@@ -148,6 +148,7 @@
     }).join('');
   }
   function card(q) {
+    if (q.kind === 'newticker' && window.NewTickers) return window.NewTickers.card(q);   // z376: newtickers.js
     const s = SEV[q.sev] || SEV.watch;
     const id = idq(q.id), fin = q.ticker && (q.area === 'Financials' || q.kind === 'xchk');
     let body = '', actions = [];
@@ -350,7 +351,7 @@
   function section(items) {
     if (!st.feed && !st.busy && Date.now() - st.at > 60000) { st.at = Date.now(); sync(false); }
     const list = (items || []).slice().sort((a, b) => (ORDER[a.sev] ?? 9) - (ORDER[b.sev] ?? 9) || (b.mcap || 0) - (a.mcap || 0));
-    const n = { all: list.length, fin: 0, wrap: 0, sec: 0, bot: 0, sym: 0, local: 0 }, sev = {};
+    const n = { all: list.length, fin: 0, wrap: 0, sec: 0, bot: 0, sym: 0, news: 0, local: 0 }, sev = {};
     list.forEach(q => { n[areaOf(q)]++; sev[q.sev] = (sev[q.sev] || 0) + 1; });
     const shown = list.filter(q => st.filter === 'all' || areaOf(q) === st.filter);
     const page = shown.slice(0, st.limit);
@@ -366,11 +367,13 @@
           ${btn('↻ Re-read', 'DataReview.sync(true)', 'ghost')}
           ${bulk.sug ? btn(`Use all suggested · ${bulk.sug}`, 'DataReview.suggestedShown()', 'ghost') : ''}
           ${bulk.yahoo ? btn(`Use all Yahoo · ${bulk.yahoo}`, 'DataReview.useYahooShown()', 'ghost') : ''}
+          ${st.filter === 'news' && window.NewTickers ? window.NewTickers.bulkButtons() : ''}
           ${nDone ? btn(`✓ Mark these ${nDone} reviewed`, 'DataReview.doneShown()', 'ghost') : ''}
         </span>
       </div>
       <div class="gt-section-sub">What the Market Wrap and the financial statements audit found that a person should look at - missing figures, statements behind the latest 10-Q / 10-K, sources that disagree, inputs past their schedule. Enter a value from the filing or mark it not applicable: it rides in XTRAPP and every page and pipeline uses it. ${meta}</div>
-      ${list.length ? `<div class="seg-control" style="margin:0 0 10px;flex-wrap:wrap">${chip('all', 'All')}${chip('fin', 'Financials')}${chip('wrap', 'Market Wrap')}${n.sec ? chip('sec', 'People') : ''}${n.bot ? chip('bot', 'Bot ledger') : ''}${n.sym ? chip('sym', 'Lists') : ''}${n.local ? chip('local', 'This browser') : ''}</div>` : `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">No open data checks${f ? '' : ' yet'}.</div></div>`}
+      ${list.length ? `<div class="seg-control" style="margin:0 0 10px;flex-wrap:wrap">${chip('all', 'All')}${chip('fin', 'Financials')}${chip('wrap', 'Market Wrap')}${n.sec ? chip('sec', 'People') : ''}${n.bot ? chip('bot', 'Bot ledger') : ''}${n.sym ? chip('sym', 'Lists') : ''}${n.news ? chip('news', 'New tickers') : ''}${n.local ? chip('local', 'This browser') : ''}</div>` : `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">No open data checks${f ? '' : ' yet'}.</div></div>`}
+      ${window.NewTickers ? window.NewTickers.toAdd() : ''}
       ${page.map(card).join('')}
       ${shown.length > page.length ? `<div style="text-align:center">${btn(`Show ${Math.min(20, shown.length - page.length)} more of ${shown.length - page.length}`, 'DataReview.more()', 'ghost')}</div>` : ''}
     </div>`;
