@@ -2258,7 +2258,7 @@ test('z291 the Trading Floor on the Bets strip: the nine with their books, the f
   sb.BotMirror.badge();
   const h = el.innerHTML;
   assert.ok(h.includes('data-floor="1"') && h.includes('TRADING FLOOR</span> <strong>VAL</strong> <span style="color:var(--ink-faint)">Rising Star</span> 152 trades · 38 open · 41% won · realized'), h.slice(h.indexOf('data-floor'), h.indexOf('data-floor') + 600));
-  assert.ok(h.includes('VANCE · VITO · VAN · VEX · VIO · VON · VIK · VERA: not trading - mandates not set (ROSTER.md)'));
+  assert.ok(h.includes('VANCE · VITO · VAN · VEX · VIO · VON · VIK · VERA: not trading - mandate not set (TRAPP2-FIRM ROSTER.md)'));   // z360: the file's own words
   assert.ok(h.includes('<strong>THE FLOOR</strong> <span style="color:var(--ink-faint)">(every book added up)</span> 152 trades'));
   // no floor file yet: the sync still works, no line
   const sb2 = Object.assign({}, sb, { fetch: async u => (u.includes('floor.json') ? { ok: false, json: async () => null } : sb.fetch(u)) });
@@ -2271,6 +2271,42 @@ test('z291 the Trading Floor on the Bets strip: the nine with their books, the f
   sb2.BotMirror.badge();
   assert.ok(!el.innerHTML.includes('data-floor'));
   assert.ok(+((src('index.html').match(/botmirror\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 291);   // z295 bumped botmirror.js
+});
+
+test('z360 the floor\'s other traders: what each book is worth, why the others are off, a chip each in the minutes', async () => {
+  const vm = require('vm');
+  const el = { id: 'botmirror-badge', innerHTML: '', remove() {} }, store = {};
+  const off = 'switched off - rules set, not built', built = 'switched off - built, waits for Collin';
+  const M = (id, status, x) => Object.assign({ id, role: id === 'VINCE' ? 'Founder' : id === 'VIRGIL' ? 'Crash Trader' : 'x', trading: status === 'trading', status, score: null }, x || {});
+  let FLOOR = { asOf: 't', build: 'z360', bankroll: 1, floor: { trades: 160, open: 40, winRate: 0.41, realizedPnl: 10 },
+    members: [M('VAL', 'trading', { score: { trades: 160, open: 40, winRate: 0.41, realizedPnl: 10 } }), M('VAN', off), M('VERA', off), M('VINCE', built), M('VIRGIL', built)] };
+  const sb = { console, Date, JSON, Math, String, Number, Array, Object, Promise, isFinite, Set, Map, Intl,
+    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } },
+    document: { getElementById: id => (id === 'bets-body' ? { insertBefore() {} } : id === 'botmirror-badge' ? el : null), createElement: () => el,
+                querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, hidden: false },
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+    fetch: async u => (u.includes('/data/floor/floor.json') ? { ok: true, json: async () => FLOOR }
+      : u.includes('/data/bot_training_data.json') ? { ok: true, json: async () => ({ generatedAt: '2026-12-30T17:00:00Z', bankroll: 1, trades: [{ id: 'T1', status: 'open' }] }) } : { ok: false, json: async () => null }) };
+  sb.window = sb; sb.loadBotState = () => ({ bets: [] }); sb.saveBotState = () => {};
+  vm.createContext(sb);
+  vm.runInContext(src('botmirror.js').replace("window.BotMirror = { sync,", "window.BotMirror = { badge, sync,"), sb);
+  await sb.BotMirror.sync('test'); sb.BotMirror.badge();
+  assert.ok(el.innerHTML.includes(`VAN · VERA: ${off}`) && el.innerHTML.includes(`title="VINCE (Founder), VIRGIL (Crash Trader)">VINCE · VIRGIL: ${built}`), el.innerHTML.slice(el.innerHTML.indexOf('data-floor')).slice(0, 900));
+  // one switched on, up; one switched off again with something left, down and past its line
+  FLOOR = Object.assign({}, FLOOR, { members: [FLOOR.members[0], M('VINCE', 'trading', { score: { trades: 3, open: 3, winRate: null, realizedPnl: 0 }, money: { value: 101234.5, returnPct: 1.23 } }),
+    M('VIRGIL', 'switched off - opens nothing, what it holds keeps its exits', { money: { value: 79000, returnPct: -21, opensNothing: 'the book is 21.0 % below its high' } })] });
+  await sb.BotMirror.sync('test'); sb.BotMirror.badge();
+  const h = el.innerHTML;
+  assert.ok(/<strong>VINCE<\/strong> <span[^>]*>Founder<\/span> \$101,23[45](?:\.\d+)? <span style="color:var\(--pos\)">\(\+1\.2%\)<\/span> · 3 trades · 3 open/.test(h), h.slice(h.indexOf('data-floor')).slice(0, 900));
+  assert.ok(h.includes('(−21.0%)</span> <span style="color:var(--neg)" title="the book is 21.0 % below its high">adds nothing now</span>: switched off - opens nothing'));
+  // the minutes: VAL, VERA and the floor always; another trader only on a day it said something
+  const rows = [{ t: '2026-12-30T17:05:00Z', who: 'VAL', kind: 'scan', text: 'scanned' }, { t: '2026-12-30T17:05:00Z', who: 'VINCE', kind: 'take', ticker: 'PNC', text: 'PNC: bought $5,000 <b>', ref: 'PNC-1' },
+    { t: '2026-12-30T17:05:00Z', who: '"><img>', kind: 'x', text: 'odd' }];
+  const m = sb.BotMirror.minutesHtml('2026-12-30', rows, 'VINCE');
+  assert.ok(m.includes('data-minutes-who="VINCE"') && m.includes('>VINCE 1</button>') && m.includes('>all 3</button>') && !m.includes('VIRGIL 0'));
+  assert.ok(m.includes('PNC: bought $5,000 &lt;b&gt;') && !m.includes('scanned') && !m.includes('<img>'));
+  assert.ok(!sb.BotMirror.minutesHtml('2026-12-30', rows.slice(0, 1), '').includes('data-minutes-who="VINCE"'));
+  assert.ok(+((src('index.html').match(/botmirror\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 360);
 });
 
 test('z295 the decision log on the trade receipt: the desk\'s record as first written, its review against the market', async () => {
@@ -2378,7 +2414,7 @@ test('z296 the session minutes: the strip\'s Minutes button reads the day\'s fil
   assert.ok(nodes.modal.innerHTML.includes('No minutes for 2026-12-23'));
   // the strip's button; the version moved
   assert.ok(src('botmirror.js').includes("${btn('Minutes', 'BotMirror.showMinutes()')}${btn('Refresh', \"BotMirror.sync('button')\")}"));
-  assert.ok(src('index.html').includes('botmirror.js?v=20260615z296'));
+  assert.ok(+((src('index.html').match(/botmirror\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 296);
 });
 
 
