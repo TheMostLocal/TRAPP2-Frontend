@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z339';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z343';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -11431,17 +11431,28 @@ async function loadOptionsForTicker(ticker, force) {
     const data = await r.json();
     // Belt-and-suspenders: drop any expiry that has gone past DTE 0 since the
     // file was written (e.g. file is a day stale and a Friday passed).
-    const today = new Date(); today.setHours(0, 0, 0, 0);
+    // z343 (SR-196): in New York time, and a same-day expiry drops at the 4 PM ET close - after the close SPY's chain
+    // opened on that day's expired contracts (IV 88-276 % on deep calls, max pain on the dead expiry)
     if (data && Array.isArray(data.expiries)) {
+      const et = _optEtNow();
       data.expiries = data.expiries.map(e => {
-        const exp = new Date(e.expiry + 'T16:00:00');
-        e.dteNow = Math.ceil((exp - today) / 86400000);
+        e.dteNow = Math.round((Date.parse(e.expiry + 'T00:00:00Z') - Date.parse(et.day + 'T00:00:00Z')) / 86400000);
         return e;
-      }).filter(e => e.dteNow >= 0);
+      }).filter(e => e.dteNow > 0 || (e.dteNow === 0 && et.min < 16 * 60));
     }
     _optionsCache[tk] = { data, t: Date.now() };
     return data;
   } catch (e) { console.warn('[options] load failed', tk, e.message); return null; }
+}
+
+// z343: today's date and the minutes past midnight in New York (the options close at 16:00 ET)
+function _optEtNow(now) {
+  const d = now ? new Date(now) : new Date();
+  try {
+    const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d);
+    const g = k => (p.find(x => x.type === k) || {}).value;
+    return { day: `${g('year')}-${g('month')}-${g('day')}`, min: (Number(g('hour')) % 24) * 60 + Number(g('minute')) };
+  } catch (e) { return { day: d.toISOString().slice(0, 10), min: d.getHours() * 60 + d.getMinutes() }; }
 }
 
 // State for the options panel (which expiry / call|put / sort).
@@ -12061,15 +12072,19 @@ function renderQuadHero() {
       const info = REGIME_LABELS[r.regime] || REGIME_LABELS.neutral;
       const quadToRegimes = { 1: ['expansion', 'risk_on_melt_up'], 2: ['risk_on_melt_up', 'inflation_shock'], 3: ['inflation_shock'], 4: ['recession_fear', 'risk_off'] };
       const expected = quadToRegimes[m.current.quad] || [];
-      const agrees = expected.includes(r.regime);
-      const verdict = agrees ? 'AGREE' : 'DIVERGE';
+      // z343 (SR-197): the same verdict as the header and the 'One read' card (regimequad.js) - not the old label map,
+      // which called the engine's 'neutral' a divergence from every quad
+      const hv = typeof macroHouseView === 'function' ? (() => { try { return macroHouseView({ quad: m.current.quad, regime: r }); } catch (e) { return null; } })() : null;
+      const agrees = hv && hv.verdict ? hv.verdict === 'agree' : expected.includes(r.regime);
+      const verdict = hv && hv.verdict ? ({ agree: 'AGREE', close: 'CLOSE CALL', disagree: 'MIXED READ' }[hv.verdict]) : (agrees ? 'AGREE' : 'DIVERGE');
       const verdictColor = agrees ? 'var(--pos)' : 'var(--data-amber)';
       xrefHost.style.borderLeftColor = info.color;
       xrefHost.innerHTML = `
         <span style="color:var(--ink-dim);font-size:10px;letter-spacing:0.15em">REGIME ENGINE</span>
         <span style="color:${info.color};font-weight:700;margin-left:8px">${info.label}</span>
-        <span style="color:var(--ink-faint);margin-left:8px">${Math.round((r.confidence || 0) * 100)}% conf</span>
+        <span style="color:var(--ink-faint);margin-left:8px" title="the regime's own probability - its signal coverage is on the Regime page">${(() => { const p = r.current_probabilities || r.probabilities; return p && isFinite(p[r.regime]) ? Math.round(p[r.regime] * 100) + '% likely' : Math.round((r.confidence || 0) * 100) + '% signal coverage'; })()}</span>
         <span style="color:${verdictColor};font-weight:700;margin-left:14px;padding:2px 8px;background:${verdictColor}22;border-radius:2px">${verdict} with Quad ${m.current.quad}</span>
+        ${hv && hv.say ? `<div style="color:var(--ink-dim);font-size:10px;margin-top:4px">${escapeHtml(hv.say.charAt(0).toUpperCase() + hv.say.slice(1))}.</div>` : ''}
         <div style="color:var(--ink-faint);font-size:10px;margin-top:4px">
           ${agrees
             ? 'Both classifiers point to the same market regime — high-confidence call.'
@@ -32539,7 +32554,8 @@ function renderNewsFeed() {
         <div class="news-item-priority ${article.priority}"></div>
         <div class="news-item-header">
           <span class="news-item-ticker">${article.ticker ? escapeHtml(article.ticker) : `<span style="color:var(--ink-faint)" title="${article._noTicker ? 'General news (no ticker) — set by you' : 'No ticker yet — tap ✎ fix to assign one or mark it general news'}">${article._noTicker ? 'GENERAL' : 'NO TICKER'}</span>`}</span>
-          <span class="news-item-mcap" title="Market cap: ${fmt$(article.marketCap)}">${article.priorityLabel} · ${fmt$H(article.marketCap)}</span>
+          <span class="news-item-mcap" title="Market cap: ${fmt$(article.marketCap)}">${(() => { const tk = String(article.ticker || ''); const kind = /^\^/.test(tk) ? 'Index' : /=F$/.test(tk) ? 'Futures' : /=X$/.test(tk) ? 'Currency' : /-USD$/.test(tk) ? 'Crypto' : null;   // z343 (SR-195)
+            return kind || (article.marketCap > 0 ? `${article.priorityLabel} · ${fmt$H(article.marketCap)}` : 'Market cap n/a'); })()}</span>
           ${reassignBadge}
           ${breakingBadge}
           ${sentimentBadge}

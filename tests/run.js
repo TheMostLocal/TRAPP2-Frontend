@@ -4382,13 +4382,13 @@ test('Z338 one read: the regime engine on the quad axes - 12-29 live numbers sit
   assert.strictEqual(JSON.stringify([imp.quad, imp.onGrowthLine, imp.fits]), '[4,true,[4,1]]');
   let v = sb.macroHouseView();
   assert.strictEqual(v.verdict, 'close');
-  assert.ok(/sit on the growth line \(growth −0\.01\) - inflation ↓ agrees \(−1\.00\); consistent with Quad 1/.test(v.say), v.say);
+  assert.ok(/^a close call: the regime's signals sit on the growth line \(growth −0\.01, inflation −1\.00\) - inflation ↓ agrees \(−1\.00\); they fit Quad 4 or Quad 1, so they neither confirm nor contradict Quad 1$/.test(v.say), v.say);   // z343 (SR-197): said as a close call
   assert.ok(Math.abs(v.top.p - 0.7551) < 1e-9 && v.top.regime === 'neutral' && v.coverage === 0.981);
   let b = sb.macroBadgeParts(snap);
-  assert.strictEqual(JSON.stringify([b.label, b.value, b.meta]), '["MACRO","Quad 1 · Goldilocks","regime consistent · on a line"]');
+  assert.strictEqual(JSON.stringify([b.label, b.value, b.meta]), '["MACRO","Quad 1 · Goldilocks","regime: a close call"]');
   assert.ok(!/98%/.test(b.meta + b.value + b.label));                         // the coverage is not shown as a confidence
   const card = sb.macroAgreementHtml();
-  assert.ok(card.includes('CONSISTENT - ON A LINE') && card.includes('Neutral / Mixed · 76% likely') && card.includes('signal coverage 98%') && card.includes('oil −21% in 60 days'), card.slice(0, 400));
+  assert.ok(card.includes('CLOSE CALL · ON THE GROWTH LINE') && card.includes('Neutral / Mixed · 76% likely') && card.includes('signal coverage 98%') && card.includes('oil −21% in 60 days'), card.slice(0, 400));
   // a clear agreement, and a clear disagreement
   v = sb.macroHouseView({ quad: 1, regime: { scores: { macro: 0.4, trend: 0.3, breadth: 0.3, liquidity: 0.2, volatility: 0.5, crypto: 0.2 }, signal_notes: { commodity: { oil_60d_return: -0.1 } } } });
   assert.strictEqual(v.verdict, 'agree');
@@ -4500,7 +4500,26 @@ test('Z341 options: the actual contracts - unusual (volume at or past open inter
   html = H.boardHtml(d);
   assert.ok(html.includes('>AAL<') && !html.includes('>NVDA<'));
   H._S.ux.side = '';
-  assert.ok(src('index.html').includes('optionshub.js?v=20260615z341'));
+  assert.ok(/optionshub\.js\?v=20260615z3(4[1-9]|[5-9]\d)/.test(src('index.html')));   // z343 moved it on
+});
+
+// ------------------------------------------------------------------------------------------------ z343 ---
+test('Z343 audit fixes: an expiry is gone at the 4 PM ET close (SR-196), index stories are not "Nano-cap $0.00" (SR-195), one verdict on Macro Quad (SR-197), times in ET (SR-201)', () => {
+  const F = load(['_optEtNow']);
+  // 21:30 UTC on 12-29 is 4:30 PM ET: the 12-29 expiry has closed; 20:30 UTC (3:30 PM ET) it is still trading
+  let et = F._optEtNow(Date.parse('2026-12-29T21:30:00Z'));
+  assert.strictEqual(JSON.stringify(et), '{"day":"2026-12-29","min":990}');
+  const keep = (exp, e) => { const d = Math.round((Date.parse(exp + 'T00:00:00Z') - Date.parse(e.day + 'T00:00:00Z')) / 86400000); return d > 0 || (d === 0 && e.min < 960); };
+  assert.ok(!keep('2026-12-29', et) && keep('2026-12-30', et));
+  et = F._optEtNow(Date.parse('2026-12-29T20:30:00Z'));
+  assert.ok(keep('2026-12-29', et));
+  // 03:00 UTC on 12-30 is still 12-29 in New York (the browser's own midnight was the bug's other half)
+  assert.strictEqual(F._optEtNow(Date.parse('2026-12-30T03:00:00Z')).day, '2026-12-29');
+  const app = src('app.js');
+  assert.ok(app.includes("}).filter(e => e.dteNow > 0 || (e.dteNow === 0 && et.min < 16 * 60));"));
+  assert.ok(app.includes("const kind = /^\\^/.test(tk) ? 'Index' : /=F$/.test(tk) ? 'Futures'") && app.includes("'Market cap n/a'"));
+  assert.ok(app.includes("({ agree: 'AGREE', close: 'CLOSE CALL', disagree: 'MIXED READ' }[hv.verdict])") && app.includes("'% likely'"));
+  assert.ok(src('optionshub.js').includes("timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET'"));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

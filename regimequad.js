@@ -12,7 +12,7 @@
 //   Here the regime engine's own signal scores are put on the quad's two axes - growth (macro, trend, breadth, credit,
 //   volatility, crypto, copper) and inflation (oil's 60-day move) - so both say a quad and can be compared:
 //     agree       the regime's signals land in the same quad
-//     close       they land on a line (an axis within ±0.05) - consistent with the quad on the far side too
+//     close       a close call: they land on a line (an axis within ±0.05) - they fit the quad on either side of it
 //     disagree    a different quad, clearly
 //   Pure maths in regimeImpliedQuad / macroHouseView (tested); macroAgreementHtml draws the card for Regime and Macro Quad.
 // ============================================================
@@ -82,7 +82,7 @@
     else if (verdict === 'close') {
       const axis = imp.onGrowthLine && imp.onInflationLine ? 'both lines' : imp.onGrowthLine ? 'the growth line' : 'the inflation line';
       const firm = imp.onGrowthLine && !imp.onInflationLine ? `inflation ${imp.inflation < 0 ? '↓' : '↑'} agrees (${sign(imp.inflation)})` : !imp.onGrowthLine ? `growth ${imp.growth >= 0 ? '↑' : '↓'} agrees (${sign(imp.growth)})` : 'neither axis is clear';
-      say = `the regime's signals sit on ${axis} (growth ${sign(imp.growth)}) - ${firm}; consistent with Quad ${quad}`;
+      say = `a close call: the regime's signals sit on ${axis} (growth ${sign(imp.growth)}, inflation ${sign(imp.inflation)}) - ${firm}; they fit Quad ${imp.fits.join(' or Quad ')}, so they neither confirm nor contradict Quad ${quad}`;
     } else if (verdict === 'disagree') say = `the regime's signals land in Quad ${imp.quad} (${AXES[imp.quad]}: growth ${sign(imp.growth)} · inflation ${sign(imp.inflation)}) - a mixed read`;
     return { quad, name: quad ? NAMES[quad] : null, axes: quad ? AXES[quad] : null, implied: imp, verdict, say, top,
              coverage: snap && isFinite(snap.confidence) ? snap.confidence : null, regime: snap ? snap.regime : null };
@@ -94,7 +94,8 @@
     const st = (typeof state !== 'undefined' ? state : g.state) || {};   // eslint-disable-line no-undef
     const qd = g._quadDoc || {}, off = qd.official || qd.officialLatest;
     const col = v.verdict === 'agree' ? 'var(--pos)' : v.verdict === 'close' ? 'var(--data-amber, #d4a24c)' : v.verdict === 'disagree' ? 'var(--neg)' : 'var(--ink-dim)';
-    const badge = v.verdict === 'agree' ? 'AGREE' : v.verdict === 'close' ? 'CONSISTENT - ON A LINE' : v.verdict === 'disagree' ? 'MIXED READ' : 'ONE SIDE MISSING';
+    const lineName = v.implied && v.implied.onGrowthLine && v.implied.onInflationLine ? 'BOTH LINES' : v.implied && v.implied.onGrowthLine ? 'THE GROWTH LINE' : 'THE INFLATION LINE';
+    const badge = v.verdict === 'agree' ? 'AGREE' : v.verdict === 'close' ? `CLOSE CALL · ON ${lineName}` : v.verdict === 'disagree' ? 'MIXED READ' : 'ONE SIDE MISSING';   // z343 (SR-197): was 'CONSISTENT - ON A LINE'
     const pct = x => Math.round(x * 100) + '%';
     const label = v.regime && typeof REGIME_LABELS !== 'undefined' && REGIME_LABELS[v.regime] ? REGIME_LABELS[v.regime].label : (v.regime || '—');   // eslint-disable-line no-undef
     const rows = [
@@ -109,7 +110,7 @@
         <span style="font-family:var(--mono);font-size:10px;font-weight:700;color:${col}">${badge}</span>
       </div>
       <table style="width:100%;border-collapse:collapse;margin-top:8px">${rows.map(([k, val]) => `<tr><td style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);padding:3px 8px 3px 0;vertical-align:top;width:44%">${k}</td><td style="font-size:11.5px;padding:3px 0">${val}</td></tr>`).join('')}</table>
-      ${v.say ? `<div style="font-size:11px;color:var(--ink-dim);margin-top:6px;line-height:1.5">${esc(v.say.charAt(0).toUpperCase() + v.say.slice(1))}.</div>` : ''}
+      ${v.say ? `<div style="font-size:11px;color:var(--ink-dim);margin-top:6px;line-height:1.5">${esc(v.say.charAt(0).toUpperCase() + v.say.slice(1))}.${off && off.quad && v.quad && off.quad !== v.quad ? ` The official GDP / CPI quad says Quad ${off.quad} - it trails the market nowcast by about two months.` : ''}</div>` : ''}
       <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px;line-height:1.5">The regime engine names a market mood (six kinds); the quad names where growth and inflation are heading. Its scores are put on the quad's axes - growth: macro, trend, breadth, credit, volatility, crypto, copper; inflation: oil's 60-day move - so the two can be compared. 'Neutral' there is a weak overall score, not a different quad.</div>
     </div>`;
   }
@@ -121,7 +122,7 @@
       const t = v.top;
       return { label: 'REGIME', value: null, meta: t ? `${Math.round(t.p * 100)}% likely` : '', border: null, title: 'The regime engine\'s market mood. The growth / inflation quad has not loaded yet.' };
     }
-    const meta = v.verdict === 'agree' ? 'regime agrees' : v.verdict === 'close' ? 'regime consistent · on a line' : v.verdict === 'disagree' ? `regime reads Quad ${v.implied.quad}` : 'regime not loaded';
+    const meta = v.verdict === 'agree' ? 'regime agrees' : v.verdict === 'close' ? 'regime: a close call' : v.verdict === 'disagree' ? `regime reads Quad ${v.implied.quad}` : 'regime not loaded';
     return { label: v.verdict === 'disagree' ? 'MACRO · MIXED READ' : 'MACRO', value: `Quad ${v.quad} · ${v.name}`, meta,
              border: v.verdict === 'agree' ? 'var(--pos)' : v.verdict === 'disagree' ? 'var(--data-amber, #d4a24c)' : null,
              title: `Growth / inflation quad (market nowcast): Quad ${v.quad} · ${v.name} (${v.axes}). ${v.say ? v.say.charAt(0).toUpperCase() + v.say.slice(1) + '.' : ''} Open the regime detail for the engine's own read.` };
