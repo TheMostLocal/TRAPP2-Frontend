@@ -23,10 +23,10 @@
 //  z369: every answer given here goes into Review's history (reviewlog.js: what was asked, the answer, when) - the
 //  Answered view lists it. say() names the answer just before the card leaves; a card with fields still open is part().
 //  z370 - A ROLE ON THE HOLDER CARD (owner 12-30: "needs to allow me to add a role to this person and not just a yes or no.
-//  More info the better, if not known Yes or No are to be accepted"). 'Is this 5 %+ holder management?' still takes one tap;
-//  '+ Add a role' opens the role (the common ones or your own words), current / former, from, to, a source link and a note, all
+//  More info the better, if not known Yes or No are to be accepted"). It still takes one tap;
+//  the role (the common ones or your own words) brings current / former, from, to, a source link and a note, all
 //  optional. The card says what the answer does to the management score and what becomes public before it is saved: a former
-//  role, a family tie or a controlling stake is never counted as management. The role rides in Review's history (reviewlog.js
+//  role, a family tie or a controlling stake is never counted. The role rides in Review's history (reviewlog.js
 //  'more') -> TRAPP2-ANALYTICS pipeline/people_review.py -> data/sec/holders/decisions.json, a PUBLIC file: the role, its dates and
 //  a public link, never the note -> the company's SEC leadership (secfilings.js), marked as entered. The rules below are
 //  people_review.py's (ROLES, public_role, public_day, public_link), so the card's preview is what gets published.
@@ -34,12 +34,16 @@
 //  z393 - THE WHOLE LIST (owner 12-30: "lets list all the companies that need fixed ... 100% transparent"). The Market Wrap writes two files since
 //  TRAPP2-ANALYTICS z392: open.json (400 cards, every error first, and the new tickers) and rest.json (every other card, and what is held back).
 //  Both are read, on the owner's device only, and kept in memory: this browser stores no feed card, so 900 cards cost no storage.
+//  z396 - WHAT ROLE, NOT 'MANAGEMENT?' (owner 12-30: "I would rather this ask if he has a role in the company and what is it? This is too bland
+//  'Management' seems to not include a chairman or exec role"). The holder card asks 'Does <name> have a role at <T>, and what is it?' with the
+//  roles on the card itself: the board, every chief officer, the executives, or your own words. 'Yes, role not known' and 'No role' stay one tap.
+//  Ids, '#yes' / '#no' and what counts in the score are as before: an office held now counts, a former one or a mere tie doesn't.
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.DataReview) return;
 
-  const VER = 'z393';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person'); z266: a manual value vs the SEC's (kind 'manual'); z268: a book's tickers.txt lines to change (kind 'symbols'); z276: 'is this 5 %+ holder management?' (kind 'holder')
+  const VER = 'z396';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person'); z266: a manual value vs the SEC's (kind 'manual'); z268: a book's tickers.txt lines to change (kind 'symbols'); z276: a 5 %+ holder's role at the company (kind 'holder')
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const SCHEMA = 'valuatio-review-feed/v1';
   const QKEY = () => (typeof REVIEW_QUEUE_KEY !== 'undefined' ? REVIEW_QUEUE_KEY : 'valuatio.reviewQueue.v1');
@@ -289,9 +293,19 @@
 
   // ---------------------------------------------------------------- z370: the holder card and its role ----
   const owner = () => typeof isOwnerDevice !== 'function' || isOwnerDevice() === true;     // the site's own check (app.js)
-  // true: an office, counts while current · false: a tie or a stake, never an office by itself · null: you say which
-  const ROLES = { 'Chairman': true, 'Executive chairman': true, 'CEO': true, 'CFO': true, 'COO': true, 'President': true, 'Director': true,
-    'Officer or director': true, 'Founder': null, 'Family member': false, 'Controlling holder': false };
+  // z396: the list as the card shows it (people_review.py has the same names). true: an office, counts while current · false: a tie or a
+  // stake, never an office by itself · null: you say which. A second word is the label where the short title needs one.
+  const ROLE_LIST = [
+    ['The board', true, ['Chairman', 'Executive chairman', 'Vice chairman', 'Lead independent director', 'Director']],
+    ['Chief officers', true, ['CEO', 'Co-CEO', 'CFO', 'COO', ['CTO', 'CTO (technology)'], ['CIO', 'CIO (information)'], 'Chief accounting officer', 'Chief administrative officer',
+      'Chief commercial officer', 'Chief compliance officer', 'Chief human resources officer', 'Chief investment officer', 'Chief legal officer', 'Chief marketing officer',
+      'Chief medical officer', 'Chief product officer', 'Chief revenue officer', 'Chief risk officer', 'Chief scientific officer', 'Chief strategy officer']],
+    ['Executives', true, ['President', 'Executive vice president', 'Senior vice president', 'General counsel', 'Treasurer', 'Secretary', 'Chief of staff', 'Officer or director']],
+    ['Ties to the company', false, ['Founder', 'Family member', 'Controlling holder']],
+  ];
+  const ROLES = Object.fromEntries(ROLE_LIST.flatMap(([, counts, l]) => l.map(r => [Array.isArray(r) ? r[0] : r, counts])));
+  ROLES.Founder = null;                         // a founder may run the company or only own it: the card asks
+  const askRole = (name, T) => `Does ${name || 'this holder'} have a role at ${T || 'the company'}, and what is it?`;     // = reviewlog.js's
   const PRIVATE_HOSTS = /(?:^|\.)(?:docs\.google\.com|drive\.google\.com|mail\.google\.com|sheets\.google\.com|calendar\.google\.com|photos\.google\.com|outlook\.[a-z.]+|sharepoint\.com|onedrive\.live\.com|1drv\.ms|dropbox\.com|box\.com|icloud\.com|notion\.(?:so|site)|slack\.com|discord\.(?:com|gg)|claude\.ai|chatgpt\.com|supabase\.(?:co|com)|local|localhost|internal|lan|home|corp|test|example|invalid)$/i;
   const today = () => new Date().toISOString().slice(0, 10);
   const ended = to => !!to && (to + '-12-31'.slice(to.length - 4)) < today();               // '2018' ends with the year
@@ -313,9 +327,11 @@
     const t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
     return Object.prototype.hasOwnProperty.call(ROLES, t) || (t.length <= 60 && /^\p{L}[\p{L} .,&'’()/-]*$/u.test(t) && !/(?:www\.|\.(?:com|org|net|io|gov)\b|\/{2})/i.test(t)) ? t : '';
   }
-  const draft = id => (st.roles[id] = st.roles[id] || { role: '', own: '', status: '', from: '', to: '', source: '', note: '', counts: '' });
+  const BLANK = { role: '', own: '', status: '', from: '', to: '', source: '', note: '', counts: '' };
+  const draft = id => (st.roles[id] = st.roles[id] || Object.assign({}, BLANK));
+  const typed = id => st.roles[id] || BLANK;    // to draw a card: nothing is kept for one you never touched
   const roleOf = d => (d.role === 'own' ? d.own.replace(/\s+/g, ' ').trim() : d.role);
-  function counted(d) {                         // does this role count as management? true · false · null: you still have to say
+  function counted(d) {                         // does the stake count with this role? true · false · null: you still have to say
     if (d.status === 'former' || ended(publicDay(d.to))) return false;
     const r = ROLES[roleOf(d)];
     return r === true || r === false ? r : d.counts === 'yes' ? true : d.counts === 'no' ? false : null;
@@ -323,16 +339,17 @@
   function holderItem(it) {                     // a feed built before z370 divided Televisa's shares by its ADSs: 15,099.6 %
     if (num(it.pct) == null || (it.pct >= 0 && it.pct <= 100)) return null;
     const f = /\((13[DG] [\d-]+)/.exec(it.label || '');
-    return { pct: null, label: `${it.ticker || ''}: is ${it.name || ''} management?${f ? ` (${f[1]}, stake not known)` : ''}` };
+    return { pct: null, label: `${askRole(it.name, it.ticker)}${f ? ` (${f[1]}, stake not known)` : ''}` };
   }
   const points = p => (p >= 5 ? 6 : p >= 1 ? 3 : 0);
   function effect(q, yes) {                     // what the answer does to the management score, in one sentence
-    const T = q.ticker || 'the company', p = num(q.pct), now = num(q.counted);
-    if (!yes) return `Not counted as management, so ${T}'s management score stays as it is.`;
-    if (p == null || p > 100) return `Counted as management, but the stake isn't known, so ${T}'s management score stays as it is.`;
-    if (now == null) return `The ${p.toFixed(1)}% counts as held by management: +3 in ${T}'s management score from 1%, +6 from 5%.`;
+    const T = q.ticker || 'the company', p = num(q.pct), now = num(q.counted), stays = `${T}'s management score stays as it is`;
+    if (!yes) return `The stake isn't counted, so ${stays}.`;
+    if (p == null || p > 100) return `The size of the stake isn't known, so ${stays}.`;
+    const held = `The ${p.toFixed(1)}% counts as held by ${T}'s own officers and directors`;
+    if (now == null) return `${held}: +3 in ${T}'s management score from 1%, +6 from 5%.`;
     const add = points(now + p) - points(now);
-    return `The ${p.toFixed(1)}% counts as held by management. ${add ? `That adds ${add} points to ${T}'s management score.` : `${T}'s management score stays as it is: ${points(now) ? 'it already has these points' : 'the total is under 1%'}.`}`;
+    return add ? `${held}. That adds ${add} points to ${T}'s management score.` : `${held}, but ${stays}: ${points(now) ? 'it already has these points' : 'the total is under 1%'}.`;
   }
   function publicLine(d) {                      // exactly what people_review.py will write to the public file
     const t = publicTitle(roleOf(d)), src = publicLink(d.source), out = [], kept = [];
@@ -345,19 +362,23 @@
     return (pub.length ? `Public in the leadership list, as entered by Collin: ${pub.join(', ')}.` : roleOf(d) ? 'Nothing about the role becomes public.' : '') + (kept.length ? ` Only you see ${kept.join(' and ')}.` : '');
   }
   const FIELD = 'background:var(--bg);border:1px solid var(--rule);color:var(--ink);font-family:var(--mono);font-size:11px;padding:7px 8px;border-radius:3px;box-sizing:border-box;min-width:0;width:100%';
-  function roleForm(q) {
-    const id = idq(q.id), dom = domId(q.id), d = draft(q.id);
+  const pick = (d, r) => { const v = Array.isArray(r) ? r[0] : r; return `<option value="${esc(v)}"${d.role === v ? ' selected' : ''}>${esc(Array.isArray(r) ? r[1] : r)}</option>`; };
+  function roleForm(q) {                        // z396: the role is the question, so it is always on the card; the rest opens once one is picked
+    const id = idq(q.id), dom = domId(q.id), d = typed(q.id), T = q.ticker || 'the company';
     const lab = (t, inner, basis) => `<label style="display:block;flex:1 1 ${basis}px;min-width:0;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)">${t}<span style="display:block;margin-top:3px">${inner}</span></label>`;
     const inp = (k, ph, extra) => `<input id="${dom}-${k}" value="${esc(d[k])}" placeholder="${esc(ph)}" autocomplete="off" ${extra || ''} style="${FIELD}" oninput="DataReview.role('${id}','${k}',this.value)">`;
     const seg = (k, v, t) => `<button type="button" class="seg-btn ${d[k] === v ? 'active' : ''}" aria-pressed="${d[k] === v}" style="font-size:10.5px;padding:7px 11px" onclick="DataReview.role('${id}','${k}','${d[k] === v ? '' : v}')">${t}</button>`;
     const group = (t, inner) => `<div style="flex:0 1 auto;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)" role="group" aria-label="${esc(t)}"><div>${t}</div><div class="seg-control" style="margin-top:3px">${inner}</div></div>`;
     const ask = !!roleOf(d) && ROLES[roleOf(d)] == null && d.status !== 'former' && !ended(publicDay(d.to));
-    return `<div class="drv-role" style="border-top:1px dashed var(--rule);margin-top:10px;padding-top:10px;max-width:760px">
-      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start">
-        ${lab('Role', `<select id="${dom}-role" style="${FIELD}" onchange="DataReview.role('${id}','role',this.value)"><option value="">Pick a role</option>${Object.keys(ROLES).map(r => `<option${d.role === r ? ' selected' : ''}>${r}</option>`).join('')}<option value="own"${d.role === 'own' ? ' selected' : ''}>In your own words</option></select>`, 190)}
-        ${d.role === 'own' ? lab('Your words', inp('own', 'e.g. Vice chairman', 'maxlength="60"'), 190) : ''}
+    const role = lab(`Role at ${esc(T)}`, `<select id="${dom}-role" style="${FIELD}" onchange="DataReview.role('${id}','role',this.value)"><option value="">Pick the role</option>${ROLE_LIST.map(([g, , l]) => `<optgroup label="${esc(g)}">${l.map(r => pick(d, r)).join('')}</optgroup>`).join('')}<option value="own"${d.role === 'own' ? ' selected' : ''}>In your own words</option></select>`, 190);
+    const box = inner => `<div class="drv-role" style="border-top:1px dashed var(--rule);margin-top:10px;padding-top:10px;max-width:760px">${inner}</div>`;
+    if (!d.role) return box(`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">${role}
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${btn('Yes, role not known', `DataReview.holder('${id}','yes')`, 'pos')}${btn('No role', `DataReview.holder('${id}','no')`, 'ghost')}</div></div>`);
+    return box(`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start">
+        ${role}
+        ${d.role === 'own' ? lab('Your words', inp('own', 'e.g. Senior adviser', 'maxlength="60"'), 190) : ''}
         ${group('Now or before', seg('status', 'current', 'Current') + seg('status', 'former', 'Former'))}
-        ${ask ? group('Counts as management?', seg('counts', 'yes', 'Yes') + seg('counts', 'no', 'No')) : ''}
+        ${ask ? group('Helps run it, or on the board now?', seg('counts', 'yes', 'Yes') + seg('counts', 'no', 'No')) : ''}
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:10px">
         ${lab('From', inp('from', '1997 or 1997-03-04', 'inputmode="numeric" maxlength="10"'), 130)}
@@ -366,20 +387,20 @@
       </div>
       <div style="display:flex;margin-top:10px">${lab('Note, only for you', inp('note', 'anything worth keeping', 'maxlength="240"'), 220)}</div>
       <div id="${dom}-says" aria-live="polite" style="font-family:var(--mono);font-size:10.5px;line-height:1.6;color:var(--ink-dim);margin-top:10px;overflow-wrap:anywhere">${roleSays(q)}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${btn(saveWord(q), `DataReview.saveRole('${id}')`, 'pos').replace('<button ', `<button id="${dom}-save" `)}${btn('Cancel', `DataReview.openRole('${id}',false)`, 'ghost')}</div></div>`;
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${btn(saveWord(q), `DataReview.saveRole('${id}')`, 'pos').replace('<button ', `<button id="${dom}-save" `)}${btn('Cancel', `DataReview.openRole('${id}',false)`, 'ghost')}</div>`);
   }
-  const saveWord = q => { const c = counted(draft(q.id)); return c === true ? 'Save as management' : c === false ? 'Save, not counted' : 'Save the role'; };
+  const saveWord = q => (counted(typed(q.id)) === false ? 'Save, not counted' : 'Save the role');
   function roleSays(q) {                        // under the fields: what is missing or wrong, else what saving does and what becomes public
-    const d = draft(q.id), c = counted(d);
+    const d = typed(q.id), c = counted(d);
     if (d.err) return `<span style="color:var(--red, var(--neg))">${esc(d.err)}</span>`;
-    if (!roleOf(d)) return d.role === 'own' ? 'Write the role. Cancel brings back Yes and No.' : 'Pick a role, or answer with Yes or No above.';
-    const why = c === false && (d.status === 'former' || ended(publicDay(d.to))) ? 'A former role is not counted as management. ' : c === false && ROLES[roleOf(d)] === false ? `${esc(roleOf(d))} is not an office, so it is not counted as management. ` : '';
-    return `<b style="color:var(--ink)">${c == null ? 'Say whether it counts as management.' : why ? esc(why) + `${esc(q.ticker || 'The company')}'s management score stays as it is.` : esc(effect(q, c))}</b><br>${esc(publicLine(d))}`;
+    if (!roleOf(d)) return 'Write the role. Cancel brings back Yes and No.';
+    const why = c === false && (d.status === 'former' || ended(publicDay(d.to))) ? "A former role doesn't count. " : c === false && ROLES[roleOf(d)] === false ? `${roleOf(d)} isn't an office at the company. ` : '';
+    return `<b style="color:var(--ink)">${c == null ? 'Say whether this person helps run the company or sits on its board now.' : esc(why + effect(q, c))}</b><br>${esc(publicLine(d))}`;
   }
   function holderCard(q, s) {
     // z276: an individual's 13D / 13G stake no officer / director on file matches - asked, not guessed (Yes counts it as ownership held).
-    // Once a role is picked, its own Save is the one answer on the card: a plain Yes beside it would drop what was typed.
-    const id = idq(q.id), T = q.ticker || 'the company', p = num(q.pct) != null && q.pct <= 100 ? q.pct : null, mine = owner(), open = mine && st.roles[q.id] && st.roles[q.id].open;
+    // z396: the question is the role. Once one is picked, its own Save is the one answer on the card: a plain Yes beside it would drop what was typed.
+    const id = idq(q.id), T = q.ticker || 'the company', p = num(q.pct) != null && q.pct <= 100 ? q.pct : null, mine = owner();
     const stake = p == null ? 'stake not known' : q.basis === 'filing' ? `${p.toFixed(1)}% of ${T}, as the filing states it` : `${p.toFixed(1)}% of ${T}${num(q.filed) != null && q.filed > p * 1.25 ? ` (the filing says ${q.filed.toFixed(1)}%, of one class of shares)` : ''}`;
     const link = q.cik && q.acc ? `https://www.sec.gov/Archives/edgar/data/${encodeURIComponent(q.cik)}/${encodeURIComponent(String(q.acc).replace(/-/g, ''))}/${encodeURIComponent(q.acc)}-index.htm` : '';
     const who = l => (l || []).map(o => `${esc(o[0])}, ${esc(o[1])}${o[3] ? ` <span style="color:var(--ink-faint)">(${esc(o[2] || '')} ${esc(o[3])})</span>` : ''}`).join(' · ');
@@ -390,23 +411,21 @@
         ${line(`Running ${esc(T)}, by its filings`, who(q.officers) || 'no officer on file')}
         ${line('Same surname on file', who(q.same))}
         ${line('Other people with a stake', (q.others || []).map(o => `${esc(o[0])}${num(o[1]) ? ` ${esc(o[1].toFixed(1))}%` : ''}`).join(' · '))}</div>` : '';
-    const say = `<div style="font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-faint);margin-bottom:6px;overflow-wrap:anywhere">No officer or director on file has this name. Yes: ${esc(effect(q, true).replace(/^./, c => c.toLowerCase()))} No: never counted. You're asked once.</div>`;
-    const actions = !mine || (open && draft(q.id).role) ? '' : `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${btn('Yes - management', `DataReview.holder('${id}','yes')`, 'pos')}${btn('No - outside holder', `DataReview.holder('${id}','no')`, 'ghost')}${open ? '' : btn('+ Add a role', `DataReview.openRole('${id}',true)`, 'ghost')}</div>`;
+    const say = typed(q.id).role ? '' : `<div style="font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-dim);margin-bottom:6px;overflow-wrap:anywhere">No officer or director on file has this name. With a role now: ${esc(effect(q, true).replace(/^./, c => c.toLowerCase()))} No role, or only a former one: never counted. You're asked once.</div>`;
     return `<div class="company-card drv-card" style="border-left:3px solid ${s.color};margin:0 0 10px" data-rev="${esc(q.id)}">
       ${header(q)}
-      <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(T)}: is ${esc(q.name)} management?</div>
+      <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(askRole(q.name, T))}</div>
       <div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin:4px 0;overflow-wrap:anywhere">${esc(q.name)} <span style="color:var(--ink-faint)">·</span> ${esc(stake)}</div>
-      ${help}${say}${actions}${open ? roleForm(q) : ''}</div>`;
+      ${help}${say}${mine ? roleForm(q) : ''}</div>`;
   }
-  function openRole(id, on) {
-    const q = find(id);
-    if (!q || !owner()) return;
-    if (on) draft(id).open = true; else delete st.roles[id];
+  function openRole(id, on) {                    // Cancel: what was typed goes, Yes and No are back
+    if (!find(id) || !owner()) return;
+    if (on) draft(id); else delete st.roles[id];
     refreshHub();
   }
   function role(id, k, v) {                     // one field typed or picked; a pick redraws the card, typing only the lines under it
     const q = find(id);
-    if (!q || !(k in draft(id)) || k === 'open') return;
+    if (!q || !(k in BLANK)) return;
     const d = draft(id), c = counted(d);
     d[k] = String(v == null ? '' : v); d.err = '';
     if (k === 'role') d.counts = '';
@@ -416,13 +435,13 @@
     if (save) save.textContent = saveWord(q);
   }
   function roleError(d) {                       // what stops the save, in words, or ''
-    if (!roleOf(d)) return d.role === 'own' ? 'Write the role, or pick one from the list.' : 'Pick a role first. Without one, Yes or No is enough.';
+    if (!roleOf(d)) return d.role === 'own' ? 'Write the role, or pick one from the list.' : 'Pick the role first. Without one, Yes or No is enough.';
     for (const [k, n] of [['from', 'From'], ['to', 'To']]) if (d[k].trim() && !publicDay(d[k])) return `${n} needs a year (1997), a month (1997-03) or a day (1997-03-04).`;
     const a = publicDay(d.from), b = publicDay(d.to), m = Math.min(a.length, b.length);
     if (a && b && a.slice(0, m) > b.slice(0, m)) return 'From is after To.';
     if (d.status === 'current' && ended(b)) return "To has passed, so the role can't be current. Pick Former or clear To.";
     if (d.source.trim() && !/^https:\/\/[^\s"'<>]+\.[^\s"'<>]+$/.test(d.source.trim())) return 'The source link has to start with https://';
-    if (counted(d) == null) return 'Say whether it counts as management: Yes or No.';
+    if (counted(d) == null) return 'Say whether this person helps run the company or sits on its board now: Yes or No.';
     if (!window.ReviewLog) return "The role can't be saved on this page yet. Reload it, or answer with Yes or No.";
     return '';
   }
@@ -615,10 +634,11 @@
         saveReviewResolved(m);
       }
     } catch (e) {}
-    say(id, ans === 'yes' ? 'yes' : 'no', ans, ans === 'yes' ? 'Management' : more ? 'Not counted as management' : 'Outside holder', null, more);
+    say(id, ans === 'yes' ? 'yes' : 'no', ans, ans === 'yes' ? 'Has a role' : more ? 'Not counted in the score' : 'No role', null, more);     // z396: the words; the codes stay
+    delete st.roles[id];
     decide(id);
-    if (more) { flash(`${more.role} saved${ans === 'yes' ? ' - the stake counts as held by management' : ', not counted as management'}. The leadership list and the score take it at the next SEC run (07:05 / 18:10 ET)`); return; }
-    flash(ans === 'yes' ? 'Management - the stake counts as ownership held at the next SEC run (07:05 / 18:10 ET)' : 'An outside holder - never counted, not asked again');
+    if (more) { flash(`${more.role} saved${ans === 'yes' ? ', and the stake counts in the management score' : ', not counted in the management score'}. The leadership list and the score take it at the next SEC run (07:05 / 18:10 ET)`); return; }
+    flash(ans === 'yes' ? 'Has a role - the stake counts in the management score from the next SEC run (07:05 / 18:10 ET)' : 'No role - never counted, not asked again');
   }
   function person(id, ans) {                    // z265: the answer rides in XTRAPP beside the decision - reviewResolved[id + '#same' | '#different']
     if (ans !== 'same' && ans !== 'different') return;

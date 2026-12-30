@@ -22,7 +22,7 @@
    z286 - the score's row comes from Supabase first (management_scores, the analytics project the app already reads live
    quotes from; anon read-only), the GitHub shard when there is no row, the request fails or takes 4 s, or the row is
    more than 4 days old and the shard is newer. The 'read:' line ends with the day it was scored and where it came from.
-   z370 - ENTERED BY COLLIN: a role given with a Review answer ('is this 5 %+ holder management?', datareview.js) shows in the
+   z370 - ENTERED BY COLLIN: a role given with a Review answer (a 5 %+ holder's role at the company, datareview.js) shows in the
    Leadership tool under the filings' people, in a part of its own with its date and source - never mixed into what a filing
    says, never in place of it (ceoNow() and the score read the filings' people only). From TRAPP2-ANALYTICS
    data/sec/holders/decisions.json; on the owner's device an answer that file doesn't have yet shows too, marked as waiting.
@@ -235,7 +235,7 @@
       const r = x.role, src = /^https:\/\/[^\s"'<>]+$/.test(r.source || '') ? r.source : '';
       const when = r.from || r.to ? ` <span style="${DIM}">${esc(r.from || '…')} → ${esc(r.to || (r.status === 'former' ? '?' : 'now'))}</span>` : '';
       const st = r.status === 'former' ? ` · <span style="${DIM}">former</span>` : r.status === 'current' ? ' · <span style="color:var(--pos)">current</span>' : '';
-      return `<div class="secf-entered" style="${ROW}"><b>${esc(x.name || words(x.key))}</b> — ${esc(r.title)}${st}${when} <span style="${DIM}">(entered by Collin ${esc(String(x.at || '').slice(0, 10))}${src ? `, <a href="${esc(src)}" target="_blank" rel="noopener noreferrer" style="color:var(--ink-dim)">${esc(src.slice(8).split(/[/?#]/)[0].replace(/^www\./, ''))} ↗</a>` : ', no source given'}) · ${x.answer === 'yes' ? 'counted' : 'not counted'} as management in the score${x.waiting ? ' · <span style="color:var(--amber)">only on your device until the next SEC run</span>' : ''}${(people || {})[x.key] ? " · the filings' own record of this person is above" : ''}</span></div>`;
+      return `<div class="secf-entered" style="${ROW}"><b>${esc(x.name || words(x.key))}</b> — ${esc(r.title)}${st}${when} <span style="${DIM}">(entered by Collin ${esc(String(x.at || '').slice(0, 10))}${src ? `, <a href="${esc(src)}" target="_blank" rel="noopener noreferrer" style="color:var(--ink-dim)">${esc(src.slice(8).split(/[/?#]/)[0].replace(/^www\./, ''))} ↗</a>` : ', no source given'}) · ${x.answer === 'yes' ? 'counted' : 'not counted'} in the management score${x.waiting ? ' · <span style="color:var(--amber)">only on your device until the next SEC run</span>' : ''}${(people || {})[x.key] ? " · the filings' own record of this person is above" : ''}</span></div>`;
     }).join('');
   }
 

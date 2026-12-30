@@ -46,12 +46,12 @@
   'use strict';
   if (typeof window === 'undefined' || window.ReviewLog) return;
 
-  const VER = 'z388', KEY = 'valuatio.reviewHistory.v1';
+  const VER = 'z396', KEY = 'valuatio.reviewHistory.v1';
   const ROOM = 300000;                          // characters on a device before the oldest records are shortened (to about 200 each; localStorage is shared with the whole app)
   const WHOLE = 100;                            // the newest records are never shortened
   const PAGE = 30;
   const CARD = { days: 400, room: 300000, max: 3000 };  // z384: how long, how much and how big a card is kept (z388: 30 days was too short, only the room counts now)
-  const KIND = { person: 'One person or two', holder: 'Holder: management or not', missing: 'Missing figure', manual: "Your value vs the SEC's",
+  const KIND = { person: 'One person or two', holder: 'Role at the company', missing: 'Missing figure', manual: "Your value vs the SEC's",
     disagree: 'SEC vs Yahoo', symbols: 'Ticker lists', xchk: 'Google Sheet check', ledger: 'Bot ledger', wrap: 'Market Wrap check', fin: 'Financials check',
     fieldEdit: 'Field edit', leadershipEdit: 'Leadership edit', news: 'News ticker', newsFix: 'News fix', newsRemoved: 'Removed article', newsReport: 'Reported article',
     thesis: 'Thesis', sentiment: 'Post: bull or bear', ticker: 'Post: which ticker', grade: 'Reported ticker', newticker: 'New ticker from the news', company: 'Company event' };
@@ -65,7 +65,12 @@
     none: { label: 'Left without an answer', mark: '–', color: 'var(--ink-faint)' },
   };
   const SAID_NEW = { yes: 'Accepted', no: 'Not for the app' };                          // z376: newticker:<T>#yes / #no
-  const SAID = { same: ['yes', 'Same person'], different: ['no', 'Different people'], yes: ['yes', 'Management'], no: ['no', 'Outside holder'] };
+  const SAID = { same: ['yes', 'Same person'], different: ['no', 'Different people'], yes: ['yes', 'Has a role'], no: ['no', 'No role'] };
+  // z396: the holder question asks for the role, not 'is X management?' (Collin 12-30). Answers stored before keep their words and codes; the rows read them in the new ones.
+  const askRole = (name, t) => `Does ${name} have a role at ${t}, and what is it?`;     // = datareview.js's
+  const ROLE_SAID = { 'Management': 'Has a role', 'Outside holder': 'No role', 'Not counted as management': 'Not counted in the score' };
+  const asked = (id, q) => (/^holder:/.test(id) ? String(q || '').replace(/^([A-Z0-9][A-Z0-9.-]*): is (.+?) management\?/, (m, t, name) => askRole(name, t)) : q || '');
+  const answered = (id, w) => (/^(?:bulk:)?holder:/.test(id) && ROLE_SAID[w]) || w || '';
   const st = { view: 'open', ans: 'all', kind: 'all', q: '', limit: PAGE, err: '', now: {} };   // now: what you just took back or changed, by row (nowKey): { say, at: the place it keeps on screen }
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -91,7 +96,7 @@
     if (raw !== seen.raw) {
       let l = [];
       try { l = JSON.parse(raw || '[]'); } catch (e) {}
-      seen = { raw, list: (Array.isArray(l) ? l : []).filter(ok) };
+      seen = { raw, list: (Array.isArray(l) ? l : []).filter(ok).map(r => { if (!r.old || !ID_NAMED.test(r.q || '')) return r; const o = Object.assign({}, r); delete o.q; return o; }) };
     }
     return seen.list.slice();
   }
@@ -213,7 +218,7 @@
       if (i.p) up(x.part, i.id + '@' + i.of, r.at); else up(x.undone, i.id, r.at);
     }
     ix = x;
-    for (const r of l) if (r.a !== 'undo' && !r.left && r.v !== 'none') for (const i of each(r)) if (x.last.get(i.id) > r.at) x.past.set(i.id, (x.past.get(i.id) || []).concat({ at: r.at, w: i.w || r.w || '', back: putBack(i.id, r) }));
+    for (const r of l) if (r.a !== 'undo' && !r.left && r.v !== 'none') for (const i of each(r)) if (x.last.get(i.id) > r.at) x.past.set(i.id, (x.past.get(i.id) || []).concat({ at: r.at, w: answered(i.id, i.w || r.w), back: putBack(i.id, r) }));
     return ix;
   }
   const putBack = (id, r) => { const t = r.left ? index().part.get(id + '@' + r.at) : index().undone.get(id); return t > r.at ? t : ''; };   // when this answer was taken back, or ''
@@ -293,7 +298,7 @@
     const v = it.values || {};
     switch (kindOf(it)) {
       case 'person': return { q: it.label, x: String(it.detail || '').split(/\. The SEC leadership /)[0] || (it.names || []).join(' · '), ref: Array.isArray(it.names) ? { names: it.names } : null };
-      case 'holder': return { q: it.label, x: `${it.name || ''}${typeof it.pct === 'number' ? `, ${it.pct.toFixed(1)}% of ${it.ticker || 'the company'}` : ''}`, ref: it.name ? { names: [it.name] } : null };
+      case 'holder': return { q: asked(it.id, it.label), x: `${it.name || ''}${typeof it.pct === 'number' ? `, ${it.pct.toFixed(1)}% of ${it.ticker || 'the company'}` : ''}`, ref: it.name ? { names: [it.name] } : null };
       case 'manual': return { q: it.label, x: `Yours ${figure(v.manual)} · SEC ${figure(v.sec)}${typeof v.yahoo === 'number' ? ' · Yahoo ' + figure(v.yahoo) : ''}`, ref: it.fixKey ? { fix: [it.fixKey] } : null };
       case 'disagree': return { q: it.label, x: `SEC ${figure(v.sec)} · Yahoo ${figure(v.yahoo)}` };
       case 'missing': return { q: it.label, x: (it.fields || []).map(fieldName).join(' · ') };
@@ -373,11 +378,14 @@
 
   // ---------------------------------------------------------------- decided before z369 ----
   // reviewResolved kept an id and a time: the kind and the company are in the id, the answer only for 'one person or two' and holders.
-  const words = k => String(k || '').split('-').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+  // A person's or a holder's id holds the words of the name sorted A to Z ('stedke-trevor' is Trevor J. Stedke), so it is never shown as a name
+  // (owner 12-30 16:16: "also his namewould be Trevor Stedke not the opposite way"): idWords() gives the words, for a row whose names aren't back.
+  const ID_NAMED = /\(the names? as the item's id spells (?:them|it)\)$/;      // how z369 to z384 wrote it
+  const idWords = id => { const m = /^(?:person|holder):[^:]+:(.+)$/.exec(id); return m ? m[1].split('+').map(k => k.split('-').filter(Boolean).join(', ')) : null; };
   function fromId(id) {
     let m;
-    if ((m = /^person:([^:]+):([^+]+)\+(.+)$/.exec(id))) return { k: 'person', t: m[1], q: `${m[1]}: one person or two? ${words(m[2])} and ${words(m[3])} (the names as the item's id spells them)` };
-    if ((m = /^holder:([^:]+):(.+)$/.exec(id))) return { k: 'holder', t: m[1], q: `${m[1]}: is ${words(m[2])} management? (the name as the item's id spells it)` };
+    if ((m = /^person:([^:]+):([^+]+)\+(.+)$/.exec(id))) return { k: 'person', t: m[1] };
+    if ((m = /^holder:([^:]+):(.+)$/.exec(id))) return { k: 'holder', t: m[1] };
     if ((m = /^company:([^:]+):/.exec(id))) return { k: 'company', t: m[1] };
     if ((m = /^newticker:(.+)$/.exec(id))) return { k: 'newticker', t: m[1], q: `${m[1]}: add it to the app? The news named it, and no book had it` };
     if ((m = /^fin:([^:]+):([^:]+)/.exec(id))) return { k: KIND[m[2]] ? m[2] : 'fin', t: m[1] };
@@ -422,14 +430,14 @@
   function lacks(r) {
     if (!r || r.ack || r.a === 'undo' || r.v === 'none' || r.g === 'back' || (r.n && !r.items)) return [];
     const its = r.items || [r], out = [];
-    if (its.some(i => !(i.q || r.q))) out.push('the question');
+    if (its.some(i => !(i.q || r.q))) out.push(idWords(r.id) ? 'the names as the filings write them' : 'the question');
     if (groupOf(r) === 'lost') out.push('your answer');
     if (typeof api.wayBack === 'function' && its.some(i => !api.wayBack(r, i))) out.push('a way back');
     return out;
   }
   const whyOf = r => (api.found && api.found.why(r)) || (r.old ? 'Valuatio saved only the time of this answer.' : `The app saved this answer without ${lacks(r).join(' or ')}.`);
   const faulty = () => (owner() ? rows().filter(r => lacks(r).length) : []);
-  const faults = () => faulty().map(r => ({ id: r.id, at: r.at, k: r.k || 'other', kind: kindLabel(r.k), t: r.t || '', q: r.q || '', lacks: lacks(r), why: whyOf(r) }));
+  const faults = () => faulty().map(r => ({ id: r.id, at: r.at, k: r.k || 'other', kind: kindLabel(r.k), t: r.t || '', q: asked(r.id, r.q), lacks: lacks(r), why: whyOf(r) }));
   function top() {                              // over both views: a newer Valuatio is out · answers that need you
     const f = api.found && api.found.state.busy ? 0 : faulty().length;
     return (api.found ? api.found.oldTab() : '') + (f && !(st.view === 'answered' && st.ans === 'fix') ? `<div style="font-family:var(--mono);font-size:11px;line-height:1.55;color:var(--ink);margin:0 0 12px">${n(f, 'answered item')} ${f === 1 ? 'is' : 'are'} missing the question, your answer or a way back. <button class="btn btn-ghost" style="font-size:10px;margin-left:6px" onclick="ReviewLog.showFaults()">Show ${f === 1 ? 'it' : 'them'}</button></div>` : '');
@@ -447,10 +455,10 @@
     for (const r of rows()) {
       if (st.kind !== 'all' && (r.k || 'other') !== st.kind) continue;
       if (!words.length) { out.push(r); continue; }
-      const own = `${r.t || ''} ${kindLabel(r.k)} ${r.q || ''} ${r.x || ''} ${r.w || ''} ${Object.values(r.more || {}).join(' ')} ${ANS[groupOf(r)].label} ${when(r.at)} ${(index().past.get(r.id) || []).map(p => p.w).join(' ')}`.toLowerCase();
+      const own = `${r.t || ''} ${kindLabel(r.k)} ${asked(r.id, r.q) || (idWords(r.id) || []).join(' ')} ${r.x || ''} ${answered(r.id, r.w)} ${Object.values(r.more || {}).join(' ')} ${ANS[groupOf(r)].label} ${when(r.at)} ${(index().past.get(r.id) || []).map(p => p.w).join(' ')}`.toLowerCase();
       if (words.every(w => own.includes(w))) out.push(r);
       else if (r.items) {                       // in a bulk press: only the cards that fit
-        const hit = r.items.filter(x => { const t = `${own} ${x.t || ''} ${x.q || ''} ${x.w || ''}`.toLowerCase(); return words.every(w => t.includes(w)); });
+        const hit = r.items.filter(x => { const t = `${own} ${x.t || ''} ${asked(x.id, x.q)} ${answered(x.id, x.w)}`.toLowerCase(); return words.every(w => t.includes(w)); });
         if (hit.length) out.push(Object.assign({}, r, { items: hit, of: r.of || r.items.length, hit: 1 }));
       }
     }
@@ -459,7 +467,7 @@
   }
   function pressed(r) {                         // the cards of one bulk press, folded until asked for (open while searching)
     if (!r.items) return r.n ? `<div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px">${n(r.n, 'item')} in one press</div>` : '';
-    const line = x => `<div style="padding:4px 0;border-top:1px dashed var(--rule);overflow-wrap:anywhere" data-rvl="${esc(x.id)}">${x.t ? `<b style="color:var(--ink-dim)">${esc(x.t)}</b> ` : ''}${esc(x.q || '')}${x.w ? ` <span style="color:var(--ink-dim)">· ${esc(x.w)}</span>` : ''}${act(api.itemAction, r, x, '3px')}</div>`;
+    const line = x => `<div style="padding:4px 0;border-top:1px dashed var(--rule);overflow-wrap:anywhere" data-rvl="${esc(x.id)}">${x.t ? `<b style="color:var(--ink-dim)">${esc(x.t)}</b> ` : ''}${esc(asked(x.id, x.q))}${x.w ? ` <span style="color:var(--ink-dim)">· ${esc(answered(x.id, x.w))}</span>` : ''}${act(api.itemAction, r, x, '3px')}</div>`;
     return `<details${r.hit ? ' open' : ''} style="margin-bottom:4px"><summary style="font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--ink);cursor:pointer">${r.of ? `${n(r.items.length, 'item')}${r.hit ? ' found' : ''} of ${r.of.toLocaleString('en-US')} in one press` : `${n(r.items.length, 'item')} in one press`}</summary>
       <div style="font-family:var(--mono);font-size:10px;line-height:1.5;color:var(--ink-faint);margin-top:6px;max-height:320px;overflow-y:auto">${r.items.slice(0, 200).map(line).join('')}${r.items.length > 200 ? `<div style="padding:6px 0">The first 200 of ${r.items.length.toLocaleString('en-US')}. Search a company or a word to find the others.</div>` : ''}</div></details>`;
   }
@@ -475,9 +483,11 @@
       <div style="display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-family:var(--mono);font-size:9px;letter-spacing:.05em;text-transform:uppercase;margin-bottom:5px">
         <span style="color:${A.color};font-weight:700">${A.mark} ${A.label}</span><span style="color:var(--ink-dim)">${esc(kindLabel(r.k))}${r.t ? ' · ' + esc(r.t) : ''}</span>
         <span style="color:var(--ink-faint);margin-left:auto;text-transform:none;letter-spacing:0;white-space:nowrap">${esc(when(r.at))}</span></div>
-      ${r.how === 'bulk' ? pressed(r) : ''}${r.q ? `<div style="font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(r.q)}</div>` : ''}
+      ${r.how === 'bulk' ? pressed(r) : ''}${r.q ? `<div style="font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(asked(r.id, r.q))}</div>` : ''}
+      ${!r.q && idWords(r.id) ? `<div class="rvl-idw" style="${faint};margin-bottom:5px">The item's id only has the words of ${r.k === 'person' ? 'the names' : 'the name'}, sorted A to Z, not in the order they're written: ${idWords(r.id).map(w => esc(w)).join(' · ')}</div>` : ''}
       ${r.x ? `<div style="${faint};margin-bottom:5px">${esc(r.x)}</div>` : ''}
-      ${r.w ? `<div style="font-family:var(--mono);font-size:11px;line-height:1.5;color:var(--ink-dim);overflow-wrap:anywhere">${g === 'none' ? '' : g === 'back' ? 'Your answer was: ' : api.found && api.found.guess(r) ? 'Your answer, worked out: ' : 'Your answer: '}<b style="color:var(--ink)">${esc(r.w)}</b>${r.how === 'bulk' ? ' <span style="color:var(--ink-faint)">· in bulk</span>' : ''}${r.left ? ` <span style="color:var(--ink-faint)">· ${n(r.left, 'field')} stayed open</span>` : ''}</div>` : ''}
+      ${r.k === 'person' && r.c && r.c.why ? `<div class="rvl-why" style="${faint};margin-bottom:5px">Why it was asked: ${esc(r.c.why)}${(r.c.both || []).length ? `, and both are listed as the current ${esc(r.c.both.join(', '))}` : ''}.</div>` : ''}
+      ${r.w ? `<div style="font-family:var(--mono);font-size:11px;line-height:1.5;color:var(--ink-dim);overflow-wrap:anywhere">${g === 'none' ? '' : g === 'back' ? 'Your answer was: ' : api.found && api.found.guess(r) ? 'Your answer, worked out: ' : 'Your answer: '}<b style="color:var(--ink)">${esc(answered(r.id, r.w))}</b>${r.how === 'bulk' ? ' <span style="color:var(--ink-faint)">· in bulk</span>' : ''}${r.left ? ` <span style="color:var(--ink-faint)">· ${n(r.left, 'field')} stayed open</span>` : ''}</div>` : ''}
       ${details(r.more) ? `<div class="rvl-more" style="font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--ink-dim);overflow-wrap:anywhere">${details(r.more)}</div>` : ''}
       ${got ? `<div class="rvl-got" style="${faint}">${esc(got)}</div>` : ''}
       ${busy ? `<div style="${faint}">Looking for the question in your saved copies…</div>` : short.length ? `<div class="rvl-short" style="font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--amber);overflow-wrap:anywhere">Missing: ${esc(short.join(', '))}. ${esc(whyOf(r))}</div>` : ''}
@@ -557,7 +567,7 @@
   }
 
   const api = window.ReviewLog = { VER, KEY, load, save, merge, mergeIn, add, say, bulk, took, part, absorb, describe, fromId, tabs, show, go, state: st, rowAction: null, itemAction: null,
-    live, settle, undo, was, card, rows, index, FEED, owner, refresh,                             // z384: for reviewundo.js
+    live, settle, undo, was, card, rows, index, FEED, owner, refresh, askRole, asked,                             // z384: for reviewundo.js
     replace, record, fieldName, figure, lacks, faults, showFaults, top, found: null, wayBack: null,                                // z388: found = reviewfind.js, wayBack = reviewundo.js
     answer: k => { st.ans = k; st.now = {}; st.limit = PAGE; refresh(); },
     kind: k => { st.kind = k; st.now = {}; st.limit = PAGE; refresh(); },
