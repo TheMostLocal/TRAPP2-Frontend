@@ -48,6 +48,32 @@
   }
   const doc = tk => J(`data/sec/${encodeURIComponent(tk)}.json`);
 
+  // z350 (SR-134): who runs the company, by its own filings. The page's name comes from the data feed's list of officers, and
+  // on 12-30 that was someone else at about 105 of 850 companies: Tim Cook at Apple, Jeff Bezos at Amazon, the CFO at Disney, the
+  // chairman at Vertiv. The SEC's record has the title itself: Form 4, 8-K Item 5.02, 10-Q.
+  // -> { name, title, source, asOf } when exactly one person holds it now and it isn't the one the page already names
+  const nameWords = s => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f'\u2019]/g, '').toLowerCase().replace(/\b(mr|mrs|ms|dr|prof|sir|jr|sr|ii|iii|iv|ph\.?\s?d|cpa|cfa|esq|j\.?d|m\.?b\.?a|m\.?d|m\.?sc)\b\.?/g, ' ').replace(/[^a-z ]/g, ' ').split(' ').filter(w => w.length > 1);
+  function prettyName(s) {
+    const w = String(s || '').replace(/[.,]/g, ' ').split(/\s+/).filter(Boolean), suf = w.filter(x => /^(jr|sr|ii|iii|iv)$/i.test(x)), rest = w.filter(x => !/^(jr|sr|ii|iii|iv)$/i.test(x));
+    const cap = x => (x.length === 1 ? x.toUpperCase() + '.' : x === x.toLowerCase() ? x[0].toUpperCase() + x.slice(1) : x.replace(/^([DO])([A-Z][a-z]+)$/, "$1'$2"));   // DAmaro, OKelly
+    return rest.map(cap).concat(suf.map(x => (/^i/i.test(x) ? x.toUpperCase() : x[0].toUpperCase() + x.slice(1).toLowerCase() + '.'))).join(' ');
+  }
+  function ceoNow(d, feedName, today) {
+    const day = today || new Date().toISOString().slice(0, 10), old = new Date(Date.parse(day) - 400 * 864e5).toISOString().slice(0, 10), now = [];
+    for (const p of Object.values(((d || {}).leadership || {}).people || {})) for (const r of p.roles || []) {
+      const at = r.asOf || r.start || '';
+      if (/^(Interim |Acting )?CEO$/.test(r.title || '') && !r.end && at >= old && !(r.start && r.start > day)) now.push({ name: p.name, title: r.title, source: r.source, asOf: at, w: nameWords(p.name) });
+    }
+    if (!now.length) return null;
+    // the same person: the feed's surname (degrees and licences after it dropped), or two names in common
+    const feed = nameWords(feedName), last = nameWords(String(feedName || '').replace(/,.*$/, '').replace(/(\s+(\(?[A-Z]{2,6}\)?|[A-Za-z]+\.[A-Za-z.]*|[BM]Sc|Eng|Dip))+$/, '')).pop();
+    if (now.some(x => (last && x.w.includes(last)) || feed.filter(k => x.w.includes(k)).length > 1)) return null;
+    now.sort((a, b) => (a.asOf < b.asOf ? 1 : -1));
+    if (now.some(x => !x.w.some(k => k.length > 2 && now[0].w.includes(k)))) return null;          // two people hold it: not ours to pick
+    const best = now.find(x => x.w.length > 1) || now[0];
+    return { name: prettyName(best.name), title: best.title, source: best.source, asOf: best.asOf };
+  }
+
   // ------------------------------------------------------------------------------------- z228: the management score
   const shardOf = tk => { const c = String(tk || '_').charAt(0).toLowerCase(); return /[a-z0-9]/.test(c) ? c : '_'; };
   // z286: the row from Supabase first (management_scores, written by the same SEC run as the shards: one ticker, ~0.5 KB
@@ -226,5 +252,5 @@
     }));
   }
 
-  window.SecFilings = { cardHtml, mountLeaders, doc, mgmtOf, mgmtHtml, VER: 'z289', _leadersHtml: leadersHtml, _sbRow: sbRow, _periodicHtml: periodicHtml };
+  window.SecFilings = { cardHtml, mountLeaders, doc, ceoNow, mgmtOf, mgmtHtml, VER: 'z289', _leadersHtml: leadersHtml, _sbRow: sbRow, _periodicHtml: periodicHtml };
 })();

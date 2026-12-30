@@ -6950,7 +6950,7 @@ function renderSummary(s) {
   const ciEl = document.getElementById('s-company-info');
   if (ciEl) {
     const items = [];
-    if (s.ceo)        items.push(`<span><span class="ci-label">CEO</span><span class="ci-value">${escapeHtml(s.ceo)}</span></span>`);
+    if (s.ceo)        items.push(`<span><span class="ci-label">CEO</span><span class="ci-value" data-ceo="${escapeHtml(s.ticker)}">${escapeHtml(s.ceo)}</span></span>`);
     if (s.countryFull && s.countryFull !== '—' && !['fx', 'future', 'crypto', 'index'].includes(typeof classifyAsset === 'function' ? classifyAsset(s.ticker) : 'equity')) items.push(`<span><span class="ci-label">Country</span><span class="ci-value">${escapeHtml(s.countryFull)}</span></span>`);
     if (s.city || s.stateLoc) {
       const loc = [s.city, s.stateLoc].filter(Boolean).join(', ');
@@ -6961,6 +6961,7 @@ function renderSummary(s) {
     if (items.length > 0) {
       ciEl.innerHTML = items.join('');
       ciEl.style.display = '';
+      if (s.ceo) ceoFromFilings(s.ticker, s.ceo);
     } else {
       ciEl.style.display = 'none';
     }
@@ -15247,6 +15248,21 @@ function updateFxPriceDisplay(s) {
     const pe = document.getElementById('s-52w-pct'); if (pe) pe.textContent = (at * 100).toFixed(0) + '% of range';
   }
 }
+// z350 (SR-134): the feed names the first officer on its list (Apple: Tim Cook; Amazon: Jeff Bezos). When the company's SEC
+// filings name another chief executive, that name takes the place, and hovering says which filing it is from.
+async function ceoFromFilings(ticker, feedName) {
+  const S = (typeof window !== 'undefined') ? window.SecFilings : null;
+  if (!S || !S.ceoNow || !ticker) return null;
+  let c = null;
+  try { c = S.ceoNow(await S.doc(ticker), feedName); } catch (e) { return null; }
+  if (!c) return null;
+  document.querySelectorAll('[data-ceo]').forEach(el => {
+    if (el.dataset.ceo !== ticker) return;
+    el.textContent = c.name + (c.title === 'CEO' ? '' : ` (${c.title.replace(/ CEO$/, '').toLowerCase()})`);
+    el.title = `From the company's SEC filings (${c.source}, ${c.asOf}). The data feed says ${feedName}.`;
+  });
+  return c;
+}
 // z350: is this pair shown turned over? Your toggle for this pair, else: yes unless it is quoted in dollars (EURUSD=X)
 function fxInvertOn(tk) {
   const t = String(tk || '').toUpperCase(), c = state.priceChart || {};
@@ -15509,7 +15525,7 @@ async function fnDES(ticker) {
 
   // Build company info row from FMPDATA fields
   const ci = [];
-  if (merged.ceo)        ci.push(`<div><div class="l">CEO</div><div class="v">${escapeHtml(merged.ceo)}</div></div>`);
+  if (merged.ceo)        ci.push(`<div><div class="l">CEO</div><div class="v" data-ceo="${escapeHtml(merged.ticker || ticker)}">${escapeHtml(merged.ceo)}</div></div>`);
   if (merged.exchange)   ci.push(`<div><div class="l">Exchange</div><div class="v">${escapeHtml(merged.exchange)}</div></div>`);
   if (merged.ipoDate) {
     // z257 (SR-78): a date after the ticker's first daily bar is not its IPO - it is the listing on the CURRENT exchange
@@ -15638,6 +15654,7 @@ async function fnDES(ticker) {
       </div>
     </div>
   `);
+  if (merged.ceo) ceoFromFilings(merged.ticker || ticker, merged.ceo);   // z350 (SR-134)
 }
 
 // --- GP: Price chart (uses existing chart, just opens valuation tab and scrolls to chart) ---
