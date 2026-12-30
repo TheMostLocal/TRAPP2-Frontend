@@ -25,7 +25,7 @@
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.ReviewFind || !window.ReviewLog) return;
-  const L = window.ReviewLog, VER = 'z396';
+  const L = window.ReviewLog, VER = 'z402';
   const PRESS = 1000;                           // ms: what one press writes, it writes within milliseconds; two presses are further apart
   const PAGE = 30, SITTING = 2 * 36e5;          // commits per question; answers this close together share one
   const FILES = 14, ASKS = 40;                  // files read and commits asked for in one go; the rest goes on the next time
@@ -133,7 +133,9 @@
   }
   function answer(r, it) {
     const k = r.k, T = String(it.ticker || r.t || ''), key = it.key;
-    if (['person', 'holder', 'newticker'].includes(k)) return r.a ? { v: r.v, a: r.a, w: r.w, by: 'id' } : NOT;
+    const D = window.DataReview, pick = k === 'name' && D && D.nameCode && (it.choices || []).find(c => D.nameCode(c) === r.a);       // z402
+    if (pick) return { v: 'yes', a: r.a, w: `Last name ${D.lastIn(pick)}: ${pick.shows}`, by: 'id' };
+    if (['person', 'name', 'holder', 'newticker'].includes(k)) return r.a ? { v: r.v, a: r.a, w: r.w, by: 'id' } : NOT;
     if (k === 'news') return newsAnswer(r, it.articleKey);
     if (k === 'newsFix') {
       if (with_(r, tombs()['fix:' + key])) return { v: 'no', a: 'revertNewsFix', w: 'Revert', by: 'tomb' };

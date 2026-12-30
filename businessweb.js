@@ -278,7 +278,7 @@
       const rows = hs.slice(0, 15).map(h => {
         const out = h.pct != null && h.pct < 5;
         const who = corp.get(h.name);
-        return `<tr style="${out ? 'opacity:.55' : ''}"><td style="text-align:left">${esc(h.name)}${who ? ` <span style="color:var(--amber)">${esc(who)}</span>` : ''}${h.n > 1 ? ` <span style="color:var(--ink-faint)" title="reporting persons filing together">+${h.n - 1}</span>` : ''}</td>
+        return `<tr style="${out ? 'opacity:.55' : ''}"><td style="text-align:left">${esc((((doc.names || {}).shown || {})[h.name]) || h.name)}${who ? ` <span style="color:var(--amber)">${esc(who)}</span>` : ''}${h.n > 1 ? ` <span style="color:var(--ink-faint)" title="reporting persons filing together">+${h.n - 1}</span>` : ''}</td>
           <td>${h.pct != null ? esc(h.pct) + '%' : '—'}${out ? ' <span title="the latest filing reports under 5% - an exit or a cut">↓</span>' : ''}</td>
           <td style="text-align:left" title="13G: passive (no intent to influence control) · 13D: active - the filer may seek to influence or control${h.rule ? ' · Rule ' + esc(h.rule) + ' - (b) an institution holding in the ordinary course, (c) a passive investor under 20%, (d) held before the company registered (pre-IPO)' : ''}">${esc(h.kind || '')}${h.kind === '13D' ? ' active' : ''}${h.rule ? ` <span style="color:var(--ink-faint)">${esc(h.rule.replace('13d-1', ''))}</span>` : ''}</td>
           <td style="text-align:left;color:var(--ink-faint)" title="${esc(typeWords(h.type))}">${esc(h.type || '')}</td>

@@ -26,6 +26,10 @@
    Leadership tool under the filings' people, in a part of its own with its date and source - never mixed into what a filing
    says, never in place of it (ceoNow() and the score read the filings' people only). From TRAPP2-ANALYTICS
    data/sec/holders/decisions.json; on the owner's device an answer that file doesn't have yet shows too, marked as waiting.
+   z402 - FIRST NAME FIRST: a filing writes a name either way ('Stedke Trevor J.' on a Form 144), and TRAPP2-ANALYTICS z394 settles
+   which word is the last name. doc.names.shown holds every spelling that reads differently, so a seller, a plan or a holder shows
+   as 'Trevor J. Stedke'. On the owner's device a person also says when a last name alone was counted as theirs, and when the
+   order of the name isn't settled; a visitor sees neither.
    ========================================================================== */
 (function () {
   'use strict';
@@ -50,6 +54,8 @@
     C[path] = { t: Date.now(), v };
     return v;
   }
+  const named = (d, s) => { const m = ((d || {}).names || {}).shown || {}; return (Object.prototype.hasOwnProperty.call(m, s) && m[s]) || s; };       // z402
+  const mine = () => { try { return typeof isOwnerDevice === 'function' && isOwnerDevice() === true; } catch (e) { return false; } };
   const doc = tk => J(`data/sec/${encodeURIComponent(tk)}.json`);
 
   // z350 (SR-134): who runs the company, by its own filings. The page's name comes from the data feed's list of officers, and
@@ -166,7 +172,7 @@
     if (!ch.length && !rv.length) return H('LEADERSHIP CHANGES · 8-K ITEM 5.02') + `<div style="${ROW};${DIM}">none read yet (8-Ks with Item 5.02 from the last 3 years are read as the SEC run reaches this company)</div>`;
     return H('LEADERSHIP CHANGES · 8-K ITEM 5.02') + ch.slice(0, n).map(c => {
       const a = ACT[c.action] || [c.action, 'inherit'];
-      return `<div style="${ROW}"><span style="${DIM}">${esc(c.date || '')}</span> <b>${esc(c.name)}</b> <span style="color:${a[1]}">${esc(a[0])}</span> ${esc((c.titles || []).join(', ') || '(role not stated)')} ${link(edgar(d.cik, c.acc), '8-K ↗')}</div>`;
+      return `<div style="${ROW}"><span style="${DIM}">${esc(c.date || '')}</span> <b>${esc(named(d, c.name))}</b> <span style="color:${a[1]}">${esc(a[0])}</span> ${esc((c.titles || []).join(', ') || '(role not stated)')} ${link(edgar(d.cik, c.acc), '8-K ↗')}</div>`;
     }).join('') + (rv.length ? `<div style="${ROW};color:var(--amber)">${rv.length} Item 5.02 filing${rv.length === 1 ? '' : 's'} with no change recognised: ${rv.slice(-3).map(x => link(edgar(d.cik, x.acc), esc(x.filed))).join(' · ')} - read on EDGAR</div>` : '');
   }
 
@@ -175,8 +181,8 @@
     const head = H('FORM 144 · PLANNED INSIDER SALES · 12 MONTHS');
     if (!f.length) return head + `<div style="${ROW};${DIM}">none on file</div>`;
     const tot = f.filter(x => (x.filed || '') >= new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10));
-    return head + `<div style="font-family:var(--mono);font-size:10px;${DIM};margin-bottom:3px">90 days: ${tot.length} notice${tot.length === 1 ? '' : 's'} · ${money(tot.reduce((s, x) => s + (x.value || 0), 0))} · ${new Set(tot.map(x => x.seller)).size} seller(s)</div>`
-      + f.slice(0, n).map(x => `<div style="${ROW}"><span style="${DIM}">${esc(x.saleDate || x.filed)}</span> <b>${esc(x.seller)}</b> <span style="${DIM}">(${esc((x.relationship || []).join(', ') || '—')})</span> · ${num(x.shares)} sh · ${money(x.value)}${x.price ? ` <span style="${DIM}">≈ $${num(x.price, 2)}</span>` : ''}${x.planDate ? ` · <span title="Rule 10b5-1 plan adopted">10b5-1 plan ${esc(x.planDate)}</span>` : ''}${(x.acquired || [])[0] ? ` <span style="${DIM}">· from ${esc(x.acquired[0].nature)}</span>` : ''} ${link(edgar(d.cik, x.acc), '↗')}</div>`).join('');
+    return head + `<div style="font-family:var(--mono);font-size:10px;${DIM};margin-bottom:3px">90 days: ${tot.length} notice${tot.length === 1 ? '' : 's'} · ${money(tot.reduce((s, x) => s + (x.value || 0), 0))} · ${new Set(tot.map(x => named(d, x.seller))).size} seller(s)</div>`
+      + f.slice(0, n).map(x => `<div style="${ROW}"><span style="${DIM}">${esc(x.saleDate || x.filed)}</span> <b>${esc(named(d, x.seller))}</b> <span style="${DIM}">(${esc((x.relationship || []).join(', ') || '—')})</span> · ${num(x.shares)} sh · ${money(x.value)}${x.price ? ` <span style="${DIM}">≈ $${num(x.price, 2)}</span>` : ''}${x.planDate ? ` · <span title="Rule 10b5-1 plan adopted">10b5-1 plan ${esc(x.planDate)}</span>` : ''}${(x.acquired || [])[0] ? ` <span style="${DIM}">· from ${esc(x.acquired[0].nature)}</span>` : ''} ${link(edgar(d.cik, x.acc), '↗')}</div>`).join('');
   }
 
   function periodicHtml(d) {
@@ -194,7 +200,7 @@
         : one(r) + (r.parts ? ` <span style="${DIM}">(${parts(r).map(one).join(' · ')})</span>` : '')).join(' · ')}</div>`;
     }).join('');
     const conc = (p.concentration || []).length ? `<div style="${ROW}"><span style="${DIM}">customer concentration:</span> ${(p.concentration || []).slice(0, 6).map(c => `${esc(c.customer || 'customer')} ${c.pct}% <span style="${DIM}">of ${esc(/receiv/i.test(c.of) ? 'receivables' : /revenue/i.test(c.of) ? 'revenue' : c.of)}</span>`).join(' · ')}</div>` : '';
-    const plans = (p.plans || []).length ? `<div style="${ROW}"><span style="${DIM}">trading plans (Item 5):</span> ${p.plans.map(x => `${esc(x.name)} <span style="${DIM}">${esc(x.title || '')}</span> ${esc(x.action)} ${esc(x.adopted || x.terminated || '')}${x.shares ? ` · ${num(x.shares)} sh` : ''}${x.expires ? ` <span style="${DIM}">to ${esc(x.expires)}</span>` : ''}`).join(' · ')}</div>` : '';
+    const plans = (p.plans || []).length ? `<div style="${ROW}"><span style="${DIM}">trading plans (Item 5):</span> ${p.plans.map(x => `${esc(named(d, x.name))} <span style="${DIM}">${esc(x.title || '')}</span> ${esc(x.action)} ${esc(x.adopted || x.terminated || '')}${x.shares ? ` · ${num(x.shares)} sh` : ''}${x.expires ? ` <span style="${DIM}">to ${esc(x.expires)}</span>` : ''}`).join(' · ')}</div>` : '';
     const txt = Object.entries(p.text || {}).map(([k, v]) => `<details style="${ROW}"><summary style="cursor:pointer">${esc(k.replace(/([A-Z])/g, ' $1').toLowerCase())}</summary><div style="${DIM};margin-top:3px">${esc(v)}</div></details>`).join('');
     return H(`LATEST ${esc(p.formFiled || p.form)} · ${esc(p.fp || '')} FY${esc(p.fy || '')} · PERIOD ${esc(p.period)} · FILED ${esc(p.filed || '')} ${link(p.url, '↗')}`)
       + `<div style="${ROW}">revenue ${money(q.revenue)} ${q.revenueYoY != null ? pc(q.revenueYoY) + ` <span style="${DIM}">y/y</span>` : ''} · gross margin ${q.grossMargin != null ? q.grossMargin.toFixed(1) + '%' : '—'} · operating margin ${q.operatingMargin != null ? q.operatingMargin.toFixed(1) + '%' : '—'} · net income ${money(q.netIncome)} · EPS ${q.epsDiluted != null ? '$' + num(q.epsDiluted, 2) : '—'} <span style="${DIM}">(the ${len})</span></div>`
@@ -239,6 +245,11 @@
     }).join('');
   }
 
+  function nameNote(p) {                        // z402: for the owner, who can settle it in Review
+    const a = (p.assumed || []).map(x => `${[].concat(x.in || []).join(' and ') || 'A filing'} says only '${x.said}'`);
+    return (a.length ? `<div class="secf-name" style="color:var(--amber)">${esc(a.join(' · '))}, counted as ${esc(p.name)} because no one else here has that last name.</div>` : '')
+      + (p.order === 'unsure' ? '<div class="secf-name" style="color:var(--amber)">No filing settles which word is the last name, so it shows as filed. Review asks you.</div>' : '');
+  }
   function leadersHtml(tk, d, m, entered) {
     const L = (d && d.leadership) || {};
     const P = Object.entries(L.people || {}).filter(([, p]) => (p.roles || []).length || p.sold144);
@@ -251,9 +262,9 @@
       const f4 = p.form4 ? `<div style="${DIM}">Form 4 filer ${esc(p.form4.first || '')} → ${esc(p.form4.last || '')}${p.form4.tenPct ? ' · 10 % owner' : ''}</div>` : '';
       const pl = (p.plans || []).map(x => `<div style="${DIM}">10b5-1 plan ${esc(x.action)} ${esc(x.adopted || x.terminated || '')}${x.shares ? ` · ${num(x.shares)} sh` : ''}</div>`).join('');
       return `<details class="secf-person" data-key="${esc(k)}" style="${ROW}"><summary style="cursor:pointer"><b>${esc(p.name)}</b>${p.cik ? ` <span style="${DIM}">CIK ${esc(p.cik)}</span>` : ''} — ${cur.length ? cur.map(roleLine).join(' · ') : '<span style="' + DIM + '">no current role on file</span>'}</summary>
-        <div style="padding:4px 0 2px 10px">${past.map(r => `<div>${roleLine(r)}</div>`).join('')}${ev}${s}${f4}${pl}<div class="secf-elsewhere" style="${DIM}">other companies: …</div></div></details>`;
+        <div style="padding:4px 0 2px 10px">${mine() ? nameNote(p) : ''}${past.map(r => `<div>${roleLine(r)}</div>`).join('')}${ev}${s}${f4}${pl}<div class="secf-elsewhere" style="${DIM}">other companies: …</div></div></details>`;
     }).join('');
-    const ch = (L.changes || []).slice(0, 12).map(c => { const a = ACT[c.action] || [c.action, 'inherit']; return `<div style="${ROW}"><span style="${DIM}">${esc(c.date || '')}</span> <b>${esc(c.name)}</b> <span style="color:${a[1]}">${esc(a[0])}</span> ${esc((c.titles || []).join(', ') || '(role not stated)')} ${link(edgar(d.cik, c.acc), '8-K ↗')}</div>`; }).join('');
+    const ch = (L.changes || []).slice(0, 12).map(c => { const a = ACT[c.action] || [c.action, 'inherit']; return `<div style="${ROW}"><span style="${DIM}">${esc(c.date || '')}</span> <b>${esc(named(d, c.name))}</b> <span style="color:${a[1]}">${esc(a[0])}</span> ${esc((c.titles || []).join(', ') || '(role not stated)')} ${link(edgar(d.cik, c.acc), '8-K ↗')}</div>`; }).join('');
     return `<div id="secf-leaders" class="company-card" style="margin:0 0 14px">
       <div style="font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--ink-dim);text-transform:uppercase">From SEC filings · ${esc(tk)}</div>
       <div style="font-family:var(--mono);font-size:9.5px;${DIM};margin-top:3px;line-height:1.5">8-K Item 5.02 is the source for changes (who left, who was appointed, effective when); Form 4 / Form 144 titles fill in where no 8-K said ('reported'). An interim role ends when a successor is appointed ('end inferred'). Tap a person for their history here and at other companies.</div>

@@ -38,12 +38,18 @@
 //  'Management' seems to not include a chairman or exec role"). The holder card asks 'Does <name> have a role at <T>, and what is it?' with the
 //  roles on the card itself: the board, every chief officer, the executives, or your own words. 'Yes, role not known' and 'No role' stay one tap.
 //  Ids, '#yes' / '#no' and what counts in the score are as before: an office held now counts, a former one or a mere tie doesn't.
+//  z402 - WHOSE NAME IS IT (owner 12-30: "some of these are displayed "(first name) (last name)" and some others "(last name) (first name)" ... we should
+//  probably add a not specific enough and put a notice on it but still assume if something comes in saying just Stedke that its for Trevor"). A card with
+//  a last name alone says so and takes a third answer, 'Not specific enough' (#vague): the name stays with the one person it fits, marked as assumed.
+//  A name whose order no filing settles is a card of its own (kind 'name'): which word is the last name (#last-chen), or Can't tell (#unsure). A card you
+//  answered while it showed a name the wrong way round, or a last name alone, comes back once (again: { answer, at, why }): your answer counts until
+//  you give a new one. The names themselves are settled in TRAPP2-ANALYTICS (z394, pipeline/person_names.py).
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.DataReview) return;
 
-  const VER = 'z396';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person'); z266: a manual value vs the SEC's (kind 'manual'); z268: a book's tickers.txt lines to change (kind 'symbols'); z276: a 5 %+ holder's role at the company (kind 'holder')
+  const VER = 'z402';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person'); z266: a manual value vs the SEC's (kind 'manual'); z268: a book's tickers.txt lines to change (kind 'symbols'); z276: a 5 %+ holder's role at the company (kind 'holder')
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const SCHEMA = 'valuatio-review-feed/v1';
   const QKEY = () => (typeof REVIEW_QUEUE_KEY !== 'undefined' ? REVIEW_QUEUE_KEY : 'valuatio.reviewQueue.v1');
@@ -107,6 +113,7 @@
     try { localStorage.setItem(QKEY(), JSON.stringify(q.filter(x => x && (!x.feed || x.back)))); } catch (e) {}
   }
   const resolved = () => (typeof loadReviewResolved === 'function' ? loadReviewResolved() : {});
+  const waits = (x, res) => !res[x.id] || !!(x.again && Date.parse(res[x.id]) <= Date.parse(x.again.at) + 5000);     // z402: asked again = open until it is answered anew (= app.js loadReviewQueue)
   function refreshHub() {
     try { if (typeof updateReviewBadge === 'function') updateReviewBadge(); } catch (e) {}
     try {                                        // the Review tab on screen (the app keeps no state.tab - read the panel)
@@ -146,7 +153,7 @@
   function apply(f) {
     const res = resolved(), stored = storedQ(), byId = new Map(rawQ().map(x => [x && x.id, x])), next = new Map(), fixes = (window.FinMerge && window.FinMerge.loadFixes()) || {};
     for (const it of f.items) {
-      if (!it || !it.id || res[it.id]) continue;
+      if (!it || !it.id || !waits(it, res)) continue;
       // z398: one holder with two filings is one question (UA: Prem Watsa, 13D 2026-12-23 and 13G 2025-12-22) - the newest filing asks it, the card keeps the older one's stake
       const twin = next.get(it.id), old = x => ({ form: x.form || '', date: x.date || '', pct: x.pct });
       if (twin && String(twin.date || '') >= String(it.date || '')) { if (twin.date !== it.date || twin.pct !== it.pct) twin.older = (twin.older || []).concat(old(it)); continue; }
@@ -154,18 +161,18 @@
       if (fields && !fields.length) continue;
       next.set(it.id, Object.assign({}, it, it.kind === 'holder' ? holderItem(it) : null, fields ? { fields } : null, cur && cur.back ? { back: cur.back } : null, twin ? { older: [old(twin)].concat(twin.older || []) } : null, { type: 'dataCheck', feed: true, queuedAt: (cur && cur.queuedAt) || new Date().toISOString(), feedAt: f.generatedAt }));
     }
-    const own = stored.filter(x => x && !res[x.id] && (next.has(x.id) || !x.feed)).map(x => next.get(x.id) || x), has = new Set(own.map(x => x.id));
+    const own = stored.filter(x => x && (next.has(x.id) || (!res[x.id] && !x.feed))).map(x => next.get(x.id) || x), has = new Set(own.map(x => x.id));
     writeQ(own.concat([...next.values()].filter(x => !has.has(x.id))));      // cleared at the source: gone, not "decided"
     refreshHub();
   }
 
   // ---------------------------------------------------------------- what a bulk fill can take ----
-  const ASKED = new Set(['person', 'holder', 'newticker']);  // z276: questions that need their answer, never a bare '✓ Reviewed'
+  const ASKED = new Set(['person', 'name', 'holder', 'newticker']);  // z276: questions that need their answer, never a bare '✓ Reviewed'
   // z398: Review's categories (owner 12-30: "its says 1,441 to decide on but only 500 in ALL ... We can add more categories"). Every item that waits,
   // the data checks and the model's own guesses alike, is in exactly one: the first that fits. So the categories add up to All, and All is To decide.
   const CATS = [
     ['miss', 'Missing figures', ['missing']], ['bal', 'Balance sheets', ['identity']], ['late', 'Behind a filing', ['stale']], ['diff', 'Sources differ', ['disagree', 'ratio', 'manual', 'xchk']],
-    ['wrap', 'Site checks', ['wrap']], ['bot', 'Bot trades', ['ledger']], ['sym', 'Ticker lists', ['symbols']], ['role', 'Role at the company', ['holder']], ['person', 'One person or two', ['person']], ['news', 'New tickers', ['newticker']],
+    ['wrap', 'Site checks', ['wrap']], ['bot', 'Bot trades', ['ledger']], ['sym', 'Ticker lists', ['symbols']], ['role', 'Role at the company', ['holder']], ['person', 'One person or two', ['person']], ['name', 'Which is the last name', ['name']], ['news', 'New tickers', ['newticker']],
     ['art', 'News articles', ['news']], ['artfix', 'News fixes', ['newsFix', 'newsRemoved', 'newsReport']], ['edit', 'Edits', ['fieldEdit', 'leadershipEdit']], ['thesis', 'Price calls', ['thesis']], ['post', 'Posts', ['sentiment', 'ticker']], ['other', 'Other', []],
   ];
   const CAT = Object.fromEntries(CATS.flatMap(c => c[2].map(k => [k, c[0]])));
@@ -187,7 +194,7 @@
     const s = SEV[q.sev] || SEV.watch;
     const where = q.source === 'Market Wrap' ? `Market Wrap · ${esc(q.area || '')}` : q.source === 'Financials audit' ? 'Financials' : esc(q.source || q.area || 'This browser');
     return `<div style="display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-family:var(--mono);font-size:9px;letter-spacing:.05em;text-transform:uppercase;margin-bottom:4px">`
-      + `<span style="color:${s.color};font-weight:700">${s.icon} ${s.label}</span><span style="color:var(--ink-faint)">${where}${q.ticker ? ' · ' + esc(q.ticker) : ''}</span>`
+      + `<span style="color:${s.color};font-weight:700">${s.icon} ${s.label}</span>${q.again ? '<span class="drv-again" style="color:var(--amber);font-weight:700">↩ ASKED AGAIN</span>' : ''}<span style="color:var(--ink-faint)">${where}${q.ticker ? ' · ' + esc(q.ticker) : ''}</span>`
       + (q.session ? `<span style="color:var(--ink-faint)">session ${esc(q.session)}</span>` : '') + `</div>`;
   }
   const btn = (label, call, kind) => `<button class="btn ${kind === 'ghost' ? 'btn-ghost' : ''}" style="font-size:10px;${kind === 'pos' ? 'background:var(--pos)' : kind === 'neg' ? 'background:var(--neg)' : ''}" onclick="${call}">${label}</button>`;
@@ -250,6 +257,10 @@
     decide(id);
     flash(`${q.ticker}: saved, and the balance sheet adds up`);
   }
+  // z402: what is wrong with the name on the card, and why an answered one is back
+  const notice = q => (q.notice ? `<div class="drv-notice" style="border-left:2px solid var(--amber);padding:2px 0 2px 9px;margin:6px 0;font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--ink);overflow-wrap:anywhere">${esc(q.notice)}</div>` : '');
+  const nameCode = c => 'last-' + String(c.last || '').toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '');
+  const lastIn = c => { const w = String(c.shows || '').split(' '), k = String(c.last || '').split(' ').length, bare = x => x.toLowerCase().replace(/[^a-z]/g, ''); for (let i = w.length - k; i >= 0; i--) if (bare(w.slice(i, i + k).join('')) === bare(c.last)) return w.slice(i, i + k).join(' '); return c.last; };
   function card(q) {
     if (q.kind === 'newticker' && window.NewTickers) return window.NewTickers.card(q);   // z376: newtickers.js
     const s = SEV[q.sev] || SEV.watch;
@@ -267,6 +278,10 @@
       // z265: one company's two people who could be one ('J. E. Davis' / 'James E. Davis' at DGX) - asked, not guessed
       body = `<div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin:4px 0">${esc(q.names[0])} <span style="color:var(--ink-faint)">·</span> ${esc(q.names[1])}${q.why ? ` <span style="color:var(--ink-faint);font-size:9.5px">(${esc(q.why)})</span>` : ''}</div>`;
       actions.push(btn('Same person', `DataReview.person('${id}','same')`, 'pos'), btn('Different people', `DataReview.person('${id}','different')`, 'ghost'));
+      if (q.bare) actions.push(btn('Not specific enough', `DataReview.person('${id}','vague')`, 'ghost'));        // z402
+    } else if (q.kind === 'name' && (q.choices || []).length) {
+      // z402: 'Chen Yu' - both words are first names and last names, and no filing settles it. Each button shows the name as it would read.
+      actions.push(...q.choices.map(c => btn(`<span style="text-transform:none;letter-spacing:.02em">${esc(c.shows)} <span style="opacity:.75">· last name ${esc(lastIn(c))}</span></span>`, `DataReview.name('${id}','${nameCode(c)}')`)), btn("Can't tell", `DataReview.name('${id}','unsure')`, 'ghost'));
     } else if (q.kind === 'holder' && q.name) {
       return holderCard(q, s);
     } else if (q.kind === 'manual' && q.values && num(q.values.manual) != null && q.fixKey && q.ticker) {
@@ -287,6 +302,7 @@
     return `<div class="company-card drv-card" style="border-left:3px solid ${s.color};margin:0 0 10px" data-rev="${esc(q.id)}">
       ${header(q)}
       <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(q.label || 'Data check')}</div>
+      ${notice(q)}
       ${q.detail ? `<div style="font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-faint);margin-bottom:6px;overflow-wrap:anywhere">${esc(q.detail)}</div>` : ''}
       ${q.fix ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--amber);margin-bottom:6px;overflow-wrap:anywhere">Fix: ${esc(q.fix)}</div>` : ''}
       ${body}
@@ -414,12 +430,12 @@
         ${line(`Running ${esc(T)}, by its filings`, who(q.officers) || 'no officer on file')}
         ${line('Same surname on file', who(q.same))}
         ${line('Other people with a stake', (q.others || []).map(o => `${esc(o[0])}${num(o[1]) ? ` ${esc(o[1].toFixed(1))}%` : ''}`).join(' · '))}</div>` : '';
-    const say = typed(q.id).role ? '' : `<div style="font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-dim);margin-bottom:6px;overflow-wrap:anywhere">No officer or director on file has this name. With a role now: ${esc(effect(q, true).replace(/^./, c => c.toLowerCase()))} No role, or only a former one: never counted. You're asked once.</div>`;
+    const say = typed(q.id).role ? '' : `<div style="font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-dim);margin-bottom:6px;overflow-wrap:anywhere">No officer or director on file has ${q.fits ? 'exactly ' : ''}this name. With a role now: ${esc(effect(q, true).replace(/^./, c => c.toLowerCase()))} No role, or only a former one: never counted. You're asked once.</div>`;
     return `<div class="company-card drv-card" style="border-left:3px solid ${s.color};margin:0 0 10px" data-rev="${esc(q.id)}">
       ${header(q)}
       <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(askRole(q.name, T))}</div>
       <div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin:4px 0;overflow-wrap:anywhere">${esc(q.name)} <span style="color:var(--ink-faint)">·</span> ${esc(stake)}</div>
-      ${help}${say}${mine ? roleForm(q) : ''}</div>`;
+      ${notice(q)}${help}${say}${mine ? roleForm(q) : ''}</div>`;
   }
   function openRole(id, on) {                    // Cancel: what was typed goes, Yes and No are back
     if (!find(id) || !owner()) return;
@@ -471,7 +487,7 @@
   }
   function section(items) {
     if (!st.feed && !st.busy && Date.now() - st.at > 60000) { st.at = Date.now(); sync(false); }
-    const list = (items || []).slice().sort((a, b) => (ORDER[a.sev] ?? 9) - (ORDER[b.sev] ?? 9) || (b.mcap || 0) - (a.mcap || 0));
+    const list = (items || []).slice().sort((a, b) => (ORDER[a.sev] ?? 9) - (ORDER[b.sev] ?? 9) || (b.again ? 1 : 0) - (a.again ? 1 : 0) || (b.mcap || 0) - (a.mcap || 0));
     const shown = list.filter(inFilter), sev = {};
     shown.forEach(q => { sev[q.sev] = (sev[q.sev] || 0) + 1; });
     const page = shown.slice(0, st.limit);
@@ -643,18 +659,34 @@
     if (more) { flash(`${more.role} saved${ans === 'yes' ? ', and the stake counts in the management score' : ', not counted in the management score'}. The leadership list and the score take it at the next SEC run (07:05 / 18:10 ET)`); return; }
     flash(ans === 'yes' ? 'Has a role - the stake counts in the management score from the next SEC run (07:05 / 18:10 ET)' : 'No role - never counted, not asked again');
   }
-  function person(id, ans) {                    // z265: the answer rides in XTRAPP beside the decision - reviewResolved[id + '#same' | '#different']
-    if (ans !== 'same' && ans !== 'different') return;
+  // the answer beside the decision, reviewResolved[id + '#' + its code]; a card that was asked again leaves its old answer to Review's history
+  function put(id, code) {
     try {
-      if (typeof loadReviewResolved === 'function' && typeof saveReviewResolved === 'function') {
-        const m = loadReviewResolved();
-        m[`${id}#${ans}`] = new Date().toISOString();
-        saveReviewResolved(m);
-      }
+      if (typeof loadReviewResolved !== 'function' || typeof saveReviewResolved !== 'function') return;
+      const m = loadReviewResolved(), q = find(id);
+      if (q && q.again) for (const k of Object.keys(m)) if (k === id || k.startsWith(id + '#')) delete m[k];
+      m[`${id}#${code}`] = new Date().toISOString();
+      saveReviewResolved(m);
     } catch (e) {}
-    say(id, ans === 'same' ? 'yes' : 'no', ans, ans === 'same' ? 'Same person' : 'Different people');
+  }
+  const PERSON = { same: ['yes', 'Same person', 'Same person - merged in the SEC leadership at the next SEC run (07:05 / 18:10 ET)'],
+    different: ['no', 'Different people', 'Different people - kept apart, not asked again'],
+    vague: ['vague', 'Not specific enough', 'Not specific enough - the name stays with the one person it fits, marked as assumed'] };        // z402
+  function person(id, ans) {                    // z265: the answer rides in XTRAPP beside the decision
+    if (!Object.prototype.hasOwnProperty.call(PERSON, ans)) return;
+    const [v, w, told] = PERSON[ans];
+    put(id, ans);
+    say(id, v, ans, w);
     decide(id);                                 // -> reviewResolved[id], XTRAPP pushed within seconds
-    flash(ans === 'same' ? 'Same person - merged in the SEC leadership at the next SEC run (07:05 / 18:10 ET)' : 'Different people - kept apart, not asked again');
+    flash(told);
+  }
+  function name(id, code) {                     // z402: which word is the last name
+    const q = find(id), c = ((q && q.choices) || []).find(x => nameCode(x) === code);
+    if (!q || (!c && code !== 'unsure')) return;
+    put(id, code);
+    say(id, c ? 'yes' : 'seen', code, c ? `Last name ${lastIn(c)}: ${c.shows}` : "Can't tell, shown as filed");
+    decide(id);
+    flash(c ? `${c.shows} - every spelling follows at the next SEC run (07:05 / 18:10 ET)` : "Can't tell - the name stays as filed, not asked again");
   }
   async function doneShown() {
     const res = resolved();
@@ -733,7 +765,7 @@
     setTimeout(() => sync(false), 6000);                       // after the app's own first loads
     setInterval(() => { if (!document.hidden) sync(false); }, 15 * 60000);
   }
-  window.DataReview = { VER, sync, apply, withFeed, store: writeQ, chips, catOf, inFilter, section, card, crossCheck, parseVal, save, saveParts, gapOf, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, holder, openRole, role, saveRole, _role: { ROLES, publicDay, publicLink, publicTitle, publicLine, counted, effect, roleError }, useSec, copyList, listText,
+  window.DataReview = { VER, sync, apply, withFeed, store: writeQ, chips, catOf, inFilter, section, card, crossCheck, parseVal, save, saveParts, gapOf, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, name, waits, lastIn, nameCode, holder, openRole, role, saveRole, _role: { ROLES, publicDay, publicLink, publicTitle, publicLine, counted, effect, roleError }, useSec, copyList, listText,
     filter: k => { st.filter = k; st.limit = st.limitP = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
     moreP: () => { st.limitP += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
     more: () => { st.limit += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); }, state: st };

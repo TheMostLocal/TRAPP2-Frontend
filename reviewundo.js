@@ -25,7 +25,7 @@
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.ReviewUndo || !window.ReviewLog) return;
-  const L = window.ReviewLog, VER = 'z396';
+  const L = window.ReviewLog, VER = 'z402';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const js = s => esc(String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
   const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`;
@@ -64,11 +64,11 @@
 
   // ---------------------------------------------------------------- the question, back as a card ----
   const TWO = {                                 // the answer -> its side, the words of the record, the words on the button
-    person: { same: ['yes', 'Same person', 'same person'], different: ['no', 'Different people', 'different people'] },
+    person: { same: ['yes', 'Same person', 'same person'], different: ['no', 'Different people', 'different people'], vague: ['vague', 'Not specific enough', 'not specific enough'] },      // z402: vague, for a last name alone
     holder: { yes: ['yes', 'Has a role', 'yes, has a role'], no: ['no', 'No role', 'no role'] },         // z396: the words; the codes stay
     newticker: { yes: ['yes', 'Accepted', 'accepted'], no: ['no', 'Not for the app', 'declined'] },
   };
-  const SOURCE = { person: ['SEC filings', 'Leadership'], holder: ['SEC filings', 'Leadership'], wrap: ['Market Wrap', ''], fin: ['Financials audit', 'Financials'], ledger: ['Bot ledger audit', 'Bot'] };
+  const SOURCE = { person: ['SEC filings', 'Leadership'], name: ['SEC filings', 'Leadership'], holder: ['SEC filings', 'Leadership'], wrap: ['Market Wrap', ''], fin: ['Financials audit', 'Financials'], ledger: ['Bot ledger audit', 'Bot'] };
   const feedHas = id => { try { return (window.DataReview.state.feed.items || []).find(x => x && x.id === id) || null; } catch (e) { return null; } };
   function rebuild(k, i) {                      // answered before the card was kept: what the id, the names and the question give
     const ref = i.ref || {}, t = i.t || '', it = { id: i.id, type: 'dataCheck', kind: k, source: (SOURCE[k] || [])[0], area: (SOURCE[k] || [])[1], sev: 'watch', ticker: t };
@@ -274,19 +274,30 @@
     tell({ id: h.r.id, at: h.r.at, g: 'back' }, `${n(list.length, 'item')} back in Review, under To decide${d.later ? `, ${d.later.toLocaleString('en-US')} of them with the next data check` : ''}.${d.notes ? ' ' + d.notes : ''}`, at);
   }
   const plain = r => !Object.keys(r.more || {}).length;
-  const other = (r, i) => { const two = TWO[r.k]; return two && two[r.a] && plain(i === r ? r : i) ? Object.keys(two).find(a => a !== r.a) : null; };
-  async function change(id, at) {
+  // z402: the answers a question takes besides the one it has -> [[code, side, words, words on the button]]: 'Not specific enough' only where a name is
+  // a last name alone; the last name's question has its own on the card
+  const lone = i => ((i.ref || {}).names || []).some(x => !String(x).replace(/^(?:mr|mrs|ms|dr|miss|sir)\.? /i, '').trim().includes(' '));
+  function others(r, i) {
+    if (r.k === 'name' && r.a) {
+      const D = window.DataReview, c = cardOf(r, i), all = ((c && c.choices) || []).map(x => [D.nameCode(x), 'yes', `Last name ${D.lastIn(x)}: ${x.shows}`, `last name ${D.lastIn(x)}`]);
+      return all.length ? all.concat([['unsure', 'seen', "Can't tell, shown as filed", "can't tell"]]).filter(x => x[0] !== r.a) : [];
+    }
+    const two = TWO[r.k];
+    if (!two || !two[r.a] || !plain(i === r ? r : i)) return [];
+    return Object.keys(two).filter(a => a !== r.a && (a !== 'vague' || lone(i) || (i !== r && lone(r)))).map(a => [a].concat(two[a]));
+  }
+  async function change(id, at, want) {
     let h = L.owner() && hit(id, at);
     if (!h) return;
-    const to = other(h.r, h.i);
-    if (to) {                                   // two answers: the other one, now
-      const [v, w, word] = TWO[h.r.k][to], now = new Date(Math.max(Date.now(), Date.parse(h.r.at) + 1)).toISOString(), m = loadReviewResolved(), i = h.i;
+    const all = others(h.r, h.i), pick = all.find(x => x[0] === want) || all[0];
+    if (pick) {                                 // a short list of answers: the other one, now
+      const [to, v, w, word] = pick, now = new Date(Math.max(Date.now(), Date.parse(h.r.at) + 1)).toISOString(), m = loadReviewResolved(), i = h.i;
       delete m[`${id}#${h.r.a}`]; m[id] = m[`${id}#${to}`] = now;
       saveReviewResolved(m);
       const it = cardOf(h.r, i), rec = { id, at: now, k: h.r.k, t: i.t || h.r.t, q: L.asked(id, i.q || h.r.q), x: i.x, v, a: to, w: h.r.k === 'newticker' && to === 'yes' ? `Accepted, goes in ${(it && it.book) || 'TRAPP2-3'}` : w, ref: i.ref || (h.r.items ? null : h.r.ref), c: i.c };
       L.add(rec);
       try { if (typeof _xtrappSoon === 'function') _xtrappSoon('review'); } catch (e) {}
-      tell(rec, `Changed to ${word}.${{ person: ' The SEC leadership follows at the next SEC run (7:05 AM / 6:10 PM ET).', holder: ' The management score follows at the next SEC run (7:05 AM / 6:10 PM ET).' }[h.r.k] || ''}`, at);
+      tell(rec, `Changed to ${word}.${{ person: ' The SEC leadership follows at the next SEC run (7:05 AM / 6:10 PM ET).', name: ' Every spelling follows at the next SEC run (7:05 AM / 6:10 PM ET).', holder: ' The management score follows at the next SEC run (7:05 AM / 6:10 PM ET).' }[h.r.k] || ''}`, at);
       return;
     }
     if (way(h.r, h.i) === 'find') { await fetched(h, [h.i]); h = hit(id, at); if (h && way(h.r, h.i) !== 'now') tell(h.r, NOCOPY, at); }
@@ -312,9 +323,9 @@
   const btn = (label, call, small) => `<button class="btn btn-ghost" style="font-size:${small ? 9 : 10}px${small ? ';padding:3px 8px' : ''}" onclick="${call}">${label}</button>`;
   const faint = t => `<span style="font-family:var(--mono);font-size:10px;line-height:1.5;color:var(--ink-faint)">${t}</span>`;
   function buttons(r, i, small) {
-    const w = way(r, i), to = other(r, i), args = `'${js(i.id)}','${js(r.at)}'`;
-    if (!w && !to) return small || L.lacks(r).includes('a way back') ? '' : faint(r.k === 'wrap' ? "That day's check is over, so it can't go back to Review." : "Nothing saved can bring the question back to Review.");
-    return (to ? btn(`Change to ${TWO[r.k][to][2]}`, `ReviewUndo.change(${args})`, small) : w === 'now' || w === 'find' ? btn('Change answer', `ReviewUndo.change(${args})`, small) : '')
+    const w = way(r, i), to = others(r, i), args = `'${js(i.id)}','${js(r.at)}'`;
+    if (!w && !to.length) return small || L.lacks(r).includes('a way back') ? '' : faint(r.k === 'wrap' ? "That day's check is over, so it can't go back to Review." : "Nothing saved can bring the question back to Review.");
+    return (to.length ? to.map(x => btn(`Change to ${esc(x[3])}`, `ReviewUndo.change(${args}${to.length > 1 ? `,'${x[0]}'` : ''})`, small)).join('') : w === 'now' || w === 'find' ? btn('Change answer', `ReviewUndo.change(${args})`, small) : '')
       + (w ? btn('Put back in Review', `ReviewUndo.back(${args})`, small) : '')
       + (w === 'later' && !small ? faint('The question returns with the next data check, if the problem is still there.') : '');
   }
