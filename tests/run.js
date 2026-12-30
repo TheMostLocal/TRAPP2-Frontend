@@ -5188,6 +5188,71 @@ test('Z359 the as-filed tooltips name a sum\'s method only when its two lines sh
   assert.ok(/Twelve months to Sep 26, 2026\.$/.test(tip(h, 'EBITDA')) && /Twelve months to Sep 26, 2026\.$/.test(tip(h, 'Free cash flow')) && !/: \./.test(h), tip(h, 'EBITDA'));
 });
 
+// ------------------------------------------------------------------------------------------------ z361 ---
+// VAL's page drawn from made-up closes. market: the S&P 500's days; own: the part of AAA's days that has nothing to do with it
+async function riskPage({ link = 0, flat = false, risk = null, bets = null, n = 252 } = {}) {
+  const day0 = Date.UTC(2021, 0, 1), series = f => { let c = 100; return Array.from({ length: 1400 }, (_, i) => ({ d: new Date(day0 + i * 864e5).toISOString().slice(0, 10), c: (c *= i ? 1 + f(i) : 1) })); };
+  const mk = i => .01 * [1, 1, -1, -1][i % 4], own = i => .01 * [1, -1, 1, -1][i % 4], H = { SPY: series(mk), AAA: series(i => (flat ? 0 : own(i) + link * mk(i))), BBB: series(own) };
+  const w = riskTab({ isOwnerDevice: () => false, getStockbookRow: t => ({ AAA: { sector: 'Healthcare' }, BBB: { sector: 'Technology' } }[t] || { sector: 'Technology' }), classifyAsset: () => 'equity',
+    loadBotState: () => ({ bets: bets || [{ status: 'open', ticker: 'AAA', direction: 'long', shares: 100, entryPrice: 100, sector: 'Healthcare' }] }), botBookValue: () => ({ cash: 60000, openMarketValue: 40000 }), _botPriceOf: () => 100,
+    botRiskMetrics: () => null, _botDailySeries: () => [], _botClosesLoading: false, _botCloseCache: { AAA: 1 }, VChart: { fetchDaily: async t => H[t] || H.SPY } });
+  if (risk) w.store['valuatio.bot.mirror.v1'] = JSON.stringify({ risk });
+  w.T._books.S.n = n; w.T.render(w.el('risk-mount')); await new Promise(r => setTimeout(r, 80));
+  return w.els['rk-book'].innerHTML;
+}
+
+test('Z361 SR-227 a book the market hardly moves says so - never "No reading" and never "0%" for a small share', async () => {
+  const beta = h => { const m = /Beta to the S&amp;P 500<\/span><b[^>]*>(.*?)<\/b><small>(.*?)<\/small>/.exec(h); assert.ok(m, h.slice(0, 200)); return [m[1], m[2]]; };
+  // AAA = its own moves + link x the market's: the market explains link^2 / (1 + link^2) of them
+  assert.deepStrictEqual(beta(await riskPage({ link: .08 })), ['Almost no link', 'the market explains under 1% of its moves over the last year'], '0.6 %, VAL over a year');
+  assert.deepStrictEqual(beta(await riskPage({ link: .08, n: 63 })), ['Almost no link', 'the market explains under 1% of its moves over the last 3 months']);
+  assert.deepStrictEqual(beta(await riskPage({ link: .17 })), ['Almost no link', 'the market explains 3% of its moves over the last year'], 'still under the floor of 5 %');
+  // over the floor the number shows as before: beta = its weight x link
+  const [b, s] = beta(await riskPage({ link: .5 })); near(+b, .05, .0051); assert.strictEqual(s, 'market explains 20% of its moves');
+  // nothing to read is worded on its own
+  assert.strictEqual(beta(await riskPage({ flat: true }))[0], 'No reading');
+  assert.ok(/const R2_FLOOR = 0\.05;/.test(src('risk.js')), 'the floor is where it was');
+});
+
+test('Z361 SR-228 a sector\'s two shares say what each is a share of: the money in positions, or the whole account', async () => {
+  const limits = { sectorCap: .15, grossCap: 1.1, netBetaCap: { dialedIn: .8, notDialedIn: .45 }, optionBookCap: .06 }, base = { at: '2026-12-30T17:00:00Z', limits, gross: .4, netBeta: .2, optionRisk: .01, dialedIn: false, drawdown: {} };
+  const bets = [{ status: 'open', ticker: 'AAA', direction: 'long', shares: 220, entryPrice: 100, sector: 'Healthcare' }, { status: 'open', ticker: 'BBB', direction: 'short', shares: 180, entryPrice: 100, sector: 'Technology' }];
+  const rows = h => [...h.matchAll(/<div class="rk-lim[^"]*"><div><span>(.*?)<\/span><b>(.*?)<\/b>/g)].map(m => `${m[1]}: ${m[2].replace(/<[^>]+>/g, '')}`);
+  let h = await riskPage({ bets, risk: { ...base, bySector: { Healthcare: .22, Technology: -.18 }, overSectorCap: ['Healthcare', 'Technology'] } });
+  assert.deepStrictEqual(rows(h), ['Health care, longs minus shorts: 22% of the account, limit 15%', 'Technology, shorts minus longs: 18% of the account, limit 15%',
+    'Shares held, long plus short: 40% of the account, limit 110%', 'Market lean, net beta: 20% of the account, limit 45%', 'Options at risk: 1.0% of the account, limit 6%']);
+  // the bars: 220 long and 180 short of 400 in positions
+  assert.ok(/55\.0% of the money in positions, /.test(h) && /45\.0% of the money in positions, /.test(h) && /Share of the money in positions</.test(h), 'the bars and their key');
+  assert.ok(/<h2>(Health care|Technology)[^<]* is \d+% of the money in positions and /.test(h) && !/of the money(?! in positions)/.test(h), 'and the heading');
+  assert.ok(/each a share of the whole account/.test(h) && /split only the money in positions/.test(h), 'the card says why the two differ');
+});
+
+test('Z361 SR-229 the options board: each expected move with its own days, sorted on 30 days for every row', async () => {
+  const vm = require('vm'), IV = (iv, d) => +(iv * Math.sqrt(d / 365) * 100).toFixed(2), chain = (iv, d, x) => Object.assign({ spot: 100, asOf: '2026-12-30T17:00:00Z', session: '2026-12-30', atmIv30: iv, dte30: d, expectedMove30Pct: IV(iv, d) }, x);
+  // LONG prints the biggest move and is the calmest of the first three; the real rows on Dec 30 ran from 16 to 79 days
+  const tickers = { LONG: chain(.30, 198), MID: chain(.40, 30), SHORT: chain(.45, 16), DEAD: chain(.90, 30, { noQuotes: true }), NEAR: { spot: 50, asOf: '2026-12-30T17:00:00Z', session: '2026-12-30', atmIv: .5, nearestExpiry: '2027-01-08', expectedMovePct: IV(.5, 9) }, BARE: { spot: 9, asOf: '2026-12-30T17:00:00Z', session: '2026-12-30', expectedMovePct: 99 } };
+  const page = async tk => {
+    const sb = { console, Math, Number, String, Array, Object, Set, JSON, isFinite, Date, Promise, setTimeout, clearTimeout, localStorage: { getItem: () => null }, document: undefined,
+      fetch: async u => (/summary\.json/.test(u) ? { ok: true, json: async () => ({ asOf: '2026-12-30T17:21:15Z', session: '2026-12-30', tickers: tk }) } : { ok: false }) };
+    sb.window = sb; vm.createContext(sb); vm.runInContext(src('optionshub.js'), sb);
+    const host = { innerHTML: '', isConnected: true, querySelectorAll: () => [], querySelector: () => null }, H = sb._optionsHub;
+    const draw = async (sort, dir) => { H._S.sort = sort; H._S.dir = dir; await sb.OptionsHub.render(host); return host.innerHTML; };
+    return { draw, H };
+  };
+  const p = await page(tickers), order = h => [...h.matchAll(/data-oh-row="([A-Z]+)"/g)].map(m => m[1]).join(' '), text = h => h.replace(/<[^>]+>/g, '');
+  let h = await p.draw('ticker', 'asc');
+  for (const [v, d] of [[.45, 16], [.40, 30], [.30, 198], [.5, 9]]) assert.ok(text(h).includes(`±${IV(v, d).toFixed(2)}% in ${d}d`), `${d} days`);
+  assert.ok(!/Sorted as if/.test(h) && /Over 30 days it would be ±12\.90%/.test(h), 'the hover holds the figure it sorts on');
+  h = await p.draw('move', 'desc');
+  assert.strictEqual(order(h), 'NEAR SHORT MID LONG BARE DEAD', 'by the same 30 days, not by the printed figures; no days or no quotes last');
+  assert.ok(h.includes('Sorted as if every expected move ran 30 days. The moves shown cover 9 to 198 days, so they won\'t read in order.'));
+  assert.strictEqual(order(await p.draw('move', 'asc')), 'LONG MID SHORT NEAR BARE DEAD');
+  assert.ok(!/30-day expiry when available/.test(h) && /the listed expiry closest to 30 days out/.test(h), 'the footnote says what the file does');
+  // when every row runs to the same day there is nothing to explain
+  assert.ok(!/Sorted as if/.test(await (await page({ A: chain(.3, 30), B: chain(.2, 30) })).draw('move', 'desc')));
+  assert.ok(/optionshub\.js\?v=20260615z3(6[1-9]|[7-9]\d)/.test(src('index.html')) && /[^\w]risk\.js\?v=20260615z3(6[1-9]|[7-9]\d)/.test(src('index.html')));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;
