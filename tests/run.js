@@ -5174,20 +5174,6 @@ test('Z359 SR-224 a US stock you open stays a dollar stock: Polygon writes \'usd
   assert.ok(ok.source === 'market' && ok.price === 343.4 && ok.localCurrency === 'USD', JSON.stringify(ok));
 });
 
-test('Z359 the as-filed tooltips name a sum\'s method only when its two lines share one (\'Sep 26, 2026: .\')', () => {
-  const document = { addEventListener() {}, getElementById: () => null, createElement: () => ({ style: {} }) }, window = {};
-  new Function('window', 'document', src('asfiled.js'))(window, document);
-  const A = window.AsFiled, tip = (h, label) => (h.match(new RegExp(`title="([^"]*)"[^>]*>\\s*<div[^>]*>${label}</div>`)) || [])[1] || '';
-  const rec = how => ({ tickers: { X: { end: '2026-09-26', how, t: { eps: 8.98, ebitda: 171.486e9, fcf: 136.056e9 }, use: {} } } });
-  const s = { ticker: 'X', currency: 'USD', price: 343.4 };
-  A._S.doc = rec({ eps: 'FY', oi: 'FY', da: 'FY', ocf: 'FY', capex: 'FY' });
-  let h = A.blockHtml(s);
-  assert.ok(/Twelve months to Sep 26, 2026: the fiscal year\./.test(tip(h, 'EBITDA')) && /Twelve months to Sep 26, 2026: the fiscal year\./.test(tip(h, 'Free cash flow')), tip(h, 'EBITDA'));
-  A._S.doc = rec({ eps: 'FY', oi: 'FY', da: '4Q', ocf: 'FY' });
-  h = A.blockHtml(s);
-  assert.ok(/Twelve months to Sep 26, 2026\.$/.test(tip(h, 'EBITDA')) && /Twelve months to Sep 26, 2026\.$/.test(tip(h, 'Free cash flow')) && !/: \./.test(h), tip(h, 'EBITDA'));
-});
-
 // ------------------------------------------------------------------------------------------------ z363 ---
 test('Z363 BRK.B in the Valuation box opens BRK-B; a foreign listing keeps its suffix (SR-232)', () => {
   const { valuationSymbol } = load(['valuationSymbol']);
@@ -5224,6 +5210,20 @@ test('Z363 earnings: the surprise is measured on the estimate the row shows - WF
   assert.ok(/\$1\.8724 \$1\.87 -0\.1% MISS/.test(t) && !/0\.8%/.test(t) && /16\.3% BEAT/.test(t), t);
   assert.ok(/2026-10-13: -0\.1%/.test(sec.innerHTML), 'the bar too');
   assert.ok(/earnings\.js\?v=20260615z36[3-9]/.test(src('index.html')));
+});
+
+test('Z359 the as-filed tooltips name a sum\'s method only when its two lines share one (\'Sep 26, 2026: .\')', () => {
+  const document = { addEventListener() {}, getElementById: () => null, createElement: () => ({ style: {} }) }, window = {};
+  new Function('window', 'document', src('asfiled.js'))(window, document);
+  const A = window.AsFiled, tip = (h, label) => (h.match(new RegExp(`title="([^"]*)"[^>]*>\\s*<div[^>]*>${label}</div>`)) || [])[1] || '';
+  const rec = how => ({ tickers: { X: { end: '2026-09-26', how, t: { eps: 8.98, ebitda: 171.486e9, fcf: 136.056e9 }, use: {} } } });
+  const s = { ticker: 'X', currency: 'USD', price: 343.4 };
+  A._S.doc = rec({ eps: 'FY', oi: 'FY', da: 'FY', ocf: 'FY', capex: 'FY' });
+  let h = A.blockHtml(s);
+  assert.ok(/Twelve months to Sep 26, 2026: the fiscal year\./.test(tip(h, 'EBITDA')) && /Twelve months to Sep 26, 2026: the fiscal year\./.test(tip(h, 'Free cash flow')), tip(h, 'EBITDA'));
+  A._S.doc = rec({ eps: 'FY', oi: 'FY', da: '4Q', ocf: 'FY' });
+  h = A.blockHtml(s);
+  assert.ok(/Twelve months to Sep 26, 2026\.$/.test(tip(h, 'EBITDA')) && /Twelve months to Sep 26, 2026\.$/.test(tip(h, 'Free cash flow')) && !/: \./.test(h), tip(h, 'EBITDA'));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
