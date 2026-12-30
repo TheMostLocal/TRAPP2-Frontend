@@ -4843,6 +4843,19 @@ test('Z350 the Fed\'s range comes from the Fed\'s own calendar when FRED can\'t 
   assert.strictEqual(await f.syncFedDecisionsFromFred(true), false, 'nothing new the second time');
 });
 
+test('Z350 the chief executive is the one in the company\'s filings, not the first officer on the feed\'s list (SR-134)', () => {
+  const s = src('secfilings.js'), i = s.indexOf('  const nameWords ='), j = s.indexOf('\n  // ----', i), { ceoNow, prettyName } = new Function(s.slice(i, j) + '; return { ceoNow, prettyName };')();
+  const co = roles => ({ leadership: { people: Object.fromEntries(roles.map(([name, title, asOf, x], k) => [k, { name, roles: [{ title, asOf, source: 'Form 4', ...x }] }])) } }), D = '2026-12-30';
+  assert.deepStrictEqual({ ...ceoNow(co([['John Ternus', 'CEO', '2026-10-02'], ['Timothy D Cook', 'Exec Chair', '2026-10-02'], ['Kevan Parekh', 'CFO', '2026-10-17']]), 'Mr. Timothy Donald Cook', D) }, { name: 'John Ternus', title: 'CEO', source: 'Form 4', asOf: '2026-10-02' });
+  // the same person under another spelling, a degree or a nickname: the page keeps its own form
+  for (const [feed, sec] of [['Mr. Satya  Nadella', 'Satya Nadella'], ["Mr. Shane M. O'Kelly", 'Shane M. OKelly'], ['Mr. Ernesto Jose Garateix CPCU', 'Ernie J. Garateix'], ['Dr. Edward C. Dowling Jr., B.Sc., M.Sc., Ph.D.', 'Edward C. Dowling'], ['Mr. Mark  Pearson FCCA', 'Mark Pearson'], ['Mr. David  Velez-Osomo', 'Osorno David Velez'], ['Ms. Natascha  Viljoen BEng (PrEng), EMBA', 'Natascha Viljoen']])
+    assert.strictEqual(ceoNow(co([[sec, 'CEO', '2026-12-01']]), feed, D), null, feed);
+  assert.strictEqual(ceoNow(co([['Rory Patrick Byrne', 'CEO', '2026-12-22']]), 'Mr. Carl Patrick McCann BBS, FCA, MA', D).name, 'Rory Patrick Byrne', 'one first name in common is not one person');
+  // left, long ago, not yet, or two people at once: not ours to say
+  assert.strictEqual(ceoNow(co([['A Gone', 'CEO', '2026-06-01', { end: '2026-06-30' }]]), 'Mr. B Other', D), null); assert.strictEqual(ceoNow(co([['A Stale', 'CEO', '2025-10-01']]), 'Mr. B Other', D), null);
+  assert.strictEqual(ceoNow(co([['Kevin D. Baney', 'CEO', '2027-03-01', { start: '2027-03-01' }]]), 'Mr. B Other', D), null); assert.strictEqual(ceoNow(co([['Clay Magouyrk', 'CEO', '2026-09-21'], ['Mike Sicilia', 'CEO', '2026-09-22']]), 'Mr. Lawrence J. Ellison', D), null);
+  assert.strictEqual(ceoNow(co([['Mr. Sugarman', 'CEO', '2026-12-24'], ['Jay Sugarman', 'CEO', '2026-12-23']]), 'Mr. B Other', D).name, 'Jay Sugarman', 'one person written twice'); assert.strictEqual(ceoNow(null, 'x', D), null);
+  assert.deepStrictEqual(['joshua ian weinstein', 'H Palmer Jr Proctor', 'Joshua W DAmaro', 'Raymond John III Adams', 'Dustin DiLullo'].map(prettyName), ['Joshua Ian Weinstein', 'H. Palmer Proctor Jr.', "Joshua W. D'Amaro", 'Raymond John Adams III', 'Dustin DiLullo']);
 // ------------------------------------------------------------------------------------------------ z351 ---
 test('Z351 the DCF pays the lenders once: a steady company is worth the same whether its lenders or its owners are asked', () => {
   const D = { terminalGrowth: .025 }, f = load(['costOfEquity', 'wacc', 'dcfCashFlow', 'dcfValue', 'fallbackDcf', 'capmJustified'], { globals: { DEFAULTS: D } });
