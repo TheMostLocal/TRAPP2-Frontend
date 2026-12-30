@@ -137,11 +137,15 @@
         ${num(now.gap) != null ? kv('AT THE OPEN', pc(now.gap), `opened ${fmt(now.open)}`, 16, col(now.gap)) + kv('FROM THE OPEN', pc(now.fromOpen), '', 16, col(now.fromOpen)) : ''}
         ${kv('THE SELL-OFF READ', esc(String(read.label || '—').toUpperCase()), `${read.on != null ? `${read.on} of ${read.of} criteria on` : ''}${now.source === 'tape' && doc.etTime && doc.etTime !== now.asOf ? ` · as of ${esc(doc.etTime)} ET` : read.provisional ? ' · counting today' : ''}`, 16, rc)}
       </div>
-      <div style="${mono};font-size:11px;color:var(--ink);margin-top:10px;line-height:1.6">${runLine(doc, now)}</div>
+      <div style="${mono};font-size:11px;color:var(--ink);margin-top:10px;line-height:1.6">${runLine(doc, now)}${askBtn(doc, `${SPX}:headline`)}</div>${askPanel(doc, `${SPX}:headline`)}
       ${doc.proxy ? `<div style="${mono};font-size:10px;color:var(--amber);margin-top:6px;line-height:1.5">Read on ETFs: ${esc(Object.entries(doc.proxy).filter(([k, v]) => k !== v).map(([k, v]) => `${k} = ${v}`).join(' · '))} (TRAPP2) - the macro book (TRAPP2-1) can't be read, so no VIX, rates, dollar, commodities or crypto until it is back.</div>` : ''}
       ${macro ? `<div style="${small};margin-top:6px">The slower read - early warning (credit, lending, labour, valuation data, ${esc(macro.date || '')}): ${esc(String(macro.level || '').toUpperCase())} risk, ${esc(macro.regime || '')}.</div>` : ''}
     </section>`;
   }
+
+  // z357: counting on a run (trendsask.js, STATUS §1r entry 103 stage 1) - an Ask button and its panel
+  const askBtn = (doc, id) => (window.TrendsAsk && TrendsAsk.fact(doc, id) ? TrendsAsk.button(id) : '');
+  const askPanel = (doc, id) => (window.TrendsAsk ? TrendsAsk.panel(doc, id) : '');
 
   function notableCard(doc) {
     const all = doc.notable || [];
@@ -150,7 +154,7 @@
     const rows = items.map(n => `<div style="display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--rule);${mono};font-size:11px;line-height:1.5">
         <span style="flex:0 0 34px;color:${n.sev >= 3 ? 'var(--neg)' : n.sev === 2 ? 'var(--amber)' : 'var(--ink-faint)'};letter-spacing:-1px" title="${n.sev >= 3 ? 'rare' : n.sev === 2 ? 'notable' : 'context'}">${SEV[n.sev] || '●'}</span>
         <span style="flex:0 0 64px;color:var(--ink-faint);text-transform:uppercase;font-size:9px;padding-top:2px">${esc(tag(n.kind))}</span>
-        <span style="flex:1">${esc(n.text)}</span></div>`).join('');
+        <span style="flex:1">${esc(n.text)}${window.TrendsAsk && TrendsAsk.askable(n) ? ' ' + askBtn(doc, n.id) : ''}</span></div>${askPanel(doc, n.id)}`).join('');
     const more = all.length > 10 ? `<div style="margin-top:8px"><button type="button" class="btn btn-ghost" data-tt-all="1" style="font-size:10px">${S.showAll ? 'Show the top 10' : `Show all ${all.length}`}</button></div>` : '';
     return card('notable', `Notable today <span style="${small}">(${all.length}; ●●● rare in the record · ●● notable · ● context)</span>`, rows || `<div style="${small}">Nothing unusual.</div>`, more);
   }
@@ -313,6 +317,7 @@
     if (!host._tt) {
       host._tt = true;
       host.addEventListener('click', e => {
+        if (window.TrendsAsk && TrendsAsk.onClick(e, S.doc)) return;          // z357
         const a = e.target.closest('[data-tt-open],[data-tt-all],[data-tt-refresh]');
         if (!a || !host.contains(a)) return;
         e.preventDefault();
@@ -324,10 +329,17 @@
         if (typeof loadValuation === 'function') loadValuation();
       });
     }
+    if (!host._ttAsk) {                                                     // z357: the question box
+      host._ttAsk = true;
+      host.addEventListener('submit', e => { if (window.TrendsAsk) TrendsAsk.onSubmit(e, S.doc); });
+      host.addEventListener('input', e => { if (window.TrendsAsk) TrendsAsk.onInput(e); });
+    }
     if (!S.doc) host.innerHTML = `<section class="company-card" style="margin:0 0 12px"><div style="${small}">Loading today's trends…</div></section>`;
     load(false).then(paint);
     if (!S.timer) S.timer = setInterval(() => {
       if (!S.host || !S.host.offsetParent) return;                      // only while the tab is on screen
+      const ae = typeof document !== 'undefined' && document.activeElement;
+      if (ae && ae.closest && ae.closest('[data-tt-askform]')) return;   // z357: not while a question is being typed
       load(false).then(paint);
     }, 120e3);
   }
