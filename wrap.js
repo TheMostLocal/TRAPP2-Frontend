@@ -511,7 +511,7 @@
   }
   function checksView() {
     const w = st.wrap, list = allChecks(), n = counts(list);
-    const rvLine = (w && w.review) ? `<div class="wrap-note" style="color:var(--ink-dim)">Review: <strong>${w.review.open}</strong> open (every error / stale check + every Financials card) · ${w.review.reviewed} reviewed · <button class="btn btn-ghost wrap-review" type="button" data-review="1" style="padding:2px 8px;font-size:9.5px">Open Review →</button></div>` : '';
+    const rvLine = (w && w.review) ? `<div class="wrap-note" style="color:var(--ink-dim)">Review: <strong>${(w.review.total || w.review.open).toLocaleString('en-US')}</strong> cards open · ${w.review.reviewed} reviewed · <button class="btn btn-ghost wrap-review" type="button" data-review="1" style="padding:2px 8px;font-size:9.5px">Open Review →</button></div>` : '';
     const fix = window.FixList ? `<div style="margin:0 0 12px"><button class="btn wrap-fix" type="button" data-fix="1" style="font-size:10px">Open the full list, company by company →</button></div>` : '';
     let h = `<div class="wrap-sec">${fix}<div class="wrap-chips">${['error', 'stale', 'divergence', 'watch', 'ok'].map(k => `<span class="wrap-chip" style="border-color:${SEV[k].color};color:${SEV[k].color}">${SEV[k].icon} ${n[k] || 0} ${k}</span>`).join('')}</div>`
       + '<div class="wrap-note">error = fix the data · stale = older than its schedule · divergence = two independent measures disagree (not an error) · watch = worth a look</div>'

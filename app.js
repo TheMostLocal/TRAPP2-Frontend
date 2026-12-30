@@ -36865,7 +36865,7 @@ function renderReviewHub() {
           <button class="btn" style="font-size:9px;background:var(--pos);padding:3px 10px" onclick="reviewAutoApproveAll()" title="Accept the system's current value for the ${modelQueue.length} pending items of this list at once (data checks are decided one by one, in DATA CHECKS)">✓✓ Auto-approve ${whole ? 'all' : 'these'} (${modelQueue.length.toLocaleString('en-US')})</button>
         </span>
       </div>
-      <div class="gt-section-sub">The system is unsure about these. Your call retrains the model so it recognizes the phrasing next time. Check one or more and "Approve selected", or "Auto-approve all" to accept every current value at once.</div>
+      <div class="gt-section-sub">The system is unsure about these. Your call retrains the model so it recognizes the phrasing next time. Check one or more and "Approve selected", or "Auto-approve" to accept the current value of every item it counts.</div>
       ${modelShown.map(([q, card]) => card(q)).join('')}
       ${modelCards.length > modelShown.length ? `<div style="text-align:center"><button class="btn btn-ghost" style="font-size:10px" onclick="DataReview.moreP()">Show ${Math.min(20, modelCards.length - modelShown.length)} more of ${(modelCards.length - modelShown.length).toLocaleString('en-US')}</button></div>` : ''}
     </div>` : !whole ? '' : `
