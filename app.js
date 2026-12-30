@@ -1165,6 +1165,25 @@ function isoCcy(code) {
   const c = String(code == null ? '' : code).trim();
   return /^[a-z]{3}$/.test(c) ? c.toUpperCase() : (c || null);
 }
+// z365 (SR-240, the 12-30 site check: ZC=F read 'Last $443.25' beside 'Open $4.45'): a future the exchange quotes in US
+// CENTS - corn, wheat and soybeans a bushel, coffee, sugar and cotton a pound: 'USX' in the books' currency column. The
+// valuation took its 443.25 for dollars, because the column only reached the book row, while the quote strip divided
+// the same day's open, high and low by 100. True when the book row, or the stock's own book line, says US cents; the
+// page then shows every price of it in dollars ($4.4325), as the Stock Book does.
+function usCentsQuote(ticker, stock) {
+  const t = String(ticker || '').toUpperCase().trim();
+  if (!t) return false;
+  const cents = c => c === 'USX' || c === 'USd';
+  const row = (typeof getStockbookRow === 'function') ? getStockbookRow(t) : null;
+  if (row && cents(String(row.currency || '').trim())) return true;
+  if (stock && String(stock.ticker || '').toUpperCase() === t) {
+    if (cents(String(stock.currency || '').trim())) return true;
+    const sr = stock.sheetRow;
+    if (sr && cents(String(sr.currency || '').trim())) return true;
+  }
+  return false;
+}
+if (typeof window !== 'undefined') window.usCentsQuote = usCentsQuote;
 
 function _fxRateToUSD(currency) {
   if (!currency || currency === 'USD') return 1;
@@ -1324,7 +1343,8 @@ function ensureRowNormalized(row) {
 function _valuationToUsd(stock) {
   if (!stock || !stock.ticker || stock._usdNormalized) return stock;
   if (typeof rowUnitKind === 'function' && rowUnitKind(stock) !== 'money') return stock;
-  const ccy = (stock.currency && stock.currency !== 'USD') ? stock.currency : _tickerLocalCurrency(stock.ticker);
+  let ccy = (stock.currency && stock.currency !== 'USD') ? stock.currency : _tickerLocalCurrency(stock.ticker);
+  if ((!ccy || ccy === 'USD') && typeof usCentsQuote === 'function' && usCentsQuote(stock.ticker, stock)) ccy = stock.currency = 'USX';   // z365: corn's 443.25 is cents
   if (!ccy || ccy === 'USD') return stock;
   const row = (typeof getStockbookRow === 'function') ? getStockbookRow(stock.ticker) : null;
   if (row) { try { ensureRowNormalized(row); } catch (e) {} }
@@ -6910,7 +6930,7 @@ function renderSummary(s) {
   if (_pInstClass === 'fx' && s.price != null) {
     updateFxPriceDisplay(s);   // shared with the invert toggle; honors chart state
   } else {
-    priceEl.textContent = fmt$(s.price);
+    priceEl.textContent = fmt$(s.price, usCentsQuote(s.ticker, s) ? 4 : 2);   // z365: a cents future to the quarter cent ($4.4325)
     if (s.price != null && Math.abs(s.price) >= 1e6) priceEl.title = exactValue(s.price, true);
     else priceEl.removeAttribute('title');
   }
@@ -14987,6 +15007,9 @@ function _priceChartFormat(tk, inv, axis = false) {   // axis: whole units above
   const row = (typeof getStockbookRow === 'function') ? getStockbookRow(tk) : null;
   if (kind === 'fx') return v => (inv ? (+v).toPrecision(5) : fmtFxRate(v));
   if (kind === 'index') return v => (+v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // z365 (SR-240): a future quoted in US cents is drawn in dollars (its history is turned at 1/100 before it is drawn), to
+  // the quarter cent - '$4.4325', the same unit as the quote above it
+  if (typeof usCentsQuote === 'function' && usCentsQuote(tk, state.stock)) return v => { const a = Math.abs(+v); return (+v < 0 ? '−' : '') + '$' + a.toLocaleString('en-US', { minimumFractionDigits: axis ? 2 : 4, maximumFractionDigits: 4 }); };
   // z325 (SR-86, Claude Duet): the history's unit is the TRADING currency (GBp stays pence). A book row normalized to
   // dollars, or one with no currency column, said nothing here, so 2222.SR's riyal closes read '$26.28' beside a $7.01
   // quote and 7203.T's yen '$3,563.00': the listing's own currency comes from its exchange suffix when the row has none.
@@ -15025,8 +15048,9 @@ function _renderPriceChartShared() {
   if (!wrap || !h || h.length < 2 || !(window.VChart && window.VChart.mountSeriesChart)) return false;
   const tk = String(state.priceChart.ticker || (state.stock && state.stock.ticker) || '').toUpperCase();
   const isFx = /=X$/.test(tk), inv = isFx && fxInvertOn(tk);
+  const cross = isFx ? fxCrossSides(tk) : null, sub = !isFx && usCentsQuote(tk, state.stock) ? 0.01 : 1;   // z365
   const invBtn = document.getElementById('fx-invert-toggle');
-  if (invBtn) { invBtn.style.display = isFx ? '' : 'none'; invBtn.classList.toggle('active', inv); }
+  if (invBtn) { invBtn.style.display = isFx ? '' : 'none'; invBtn.classList.toggle('active', inv); fxInvertTitle(invBtn, cross); }
   const tx = v => (inv && v > 0 ? 1 / v : v);
   const daily = h.filter(p => p && p.date && +p.price > 0).map(p => ({ d: String(p.date).slice(0, 10), c: tx(+p.price) })).sort((a, b) => (a.d < b.d ? -1 : 1));
   if (daily.length < 2) return false;
@@ -15036,7 +15060,8 @@ function _renderPriceChartShared() {
   ['price-chart-canvas', 'price-chart-tooltip', 'price-range-control'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
   let fmt = _priceChartFormat(tk, inv), axisFmt = _priceChartFormat(tk, inv, true);
   const row = (typeof getStockbookRow === 'function') ? getStockbookRow(tk) : null;
-  let title = `${tk}${row && row.name ? ' · ' + row.name : ''}${inv ? ' · inverted (value vs the dollar)' : ''}`;
+  // z365 (SR-241): a pair with no dollar in it is not 'value vs the dollar' - its title names the currencies it is in
+  let title = `${tk}${row && row.name ? ' · ' + row.name : ''}${cross ? ` · ${inv ? `inverted (${cross.base} per ${cross.quote})` : `${cross.quote} per ${cross.base}`}` : inv ? ' · inverted (value vs the dollar)' : ''}`;
   let series = daily, live = _priceChartLive(tk, tx, daily[daily.length - 1].d), note = '', key = 'valuation-price';
   let ranges = ['1D', '1W', '1M', '3M', '6M', 'YTD', '1Y', '5Y', 'ALL'];
   // z217: UNITS - each close over the chosen asset's close that day (numeraire.js); its history loads first
@@ -15045,10 +15070,13 @@ function _renderPriceChartShared() {
   if (NUM && NUM.pending) NUM.pending.then(() => { try { if (String(state.priceChart.ticker || '').toUpperCase() === tk) renderPriceChart(); } catch (e) {} });
   const inUnits = !!(NUM && NUM.daily && NUM.daily.length >= 2);
   if (inUnits) { series = NUM.daily; live = NUM.live; fmt = NUM.fmt; axisFmt = NUM.axisFmt; title = NUM.title; ranges = NUM.ranges; note = NUM.note; key = 'valuation-price-units'; }
+  // z365 (SR-240): a cents future's closes, today's price and its 1D bars in dollars (UNITS reads the cents itself)
+  const subTx = v => v * sub;
+  if (!inUnits && sub !== 1) { series = daily.map(p => ({ d: p.d, c: p.c * sub })); live = _priceChartLive(tk, subTx, daily[daily.length - 1].d); }
   window.VChart.mountSeriesChart(mount, {
     key, ticker: tk, title, note,
     daily: series, range: '1Y', ranges, bars: inUnits ? false : undefined,
-    live, fmt, axisFmt, tx: inv && !inUnits ? tx : null,
+    live, fmt, axisFmt, tx: inv && !inUnits ? tx : !inUnits && sub !== 1 ? subTx : null,
     onWindow: pts => { try { if (pts && pts.length >= 2) renderPriceChartStats(pts.map(p => ({ date: p.t, price: p.v })), inv && !inUnits, fmt); } catch (e) {} },
   });
   return true;
@@ -15084,6 +15112,8 @@ function renderPriceChart() {
   }
   if (_fxInverted) {
     data = data.map(d => ({ ...d, price: (d.price && d.price > 0) ? 1 / d.price : d.price }));
+  } else if (!_isFx && usCentsQuote(_tk, state.stock)) {                // z365 (SR-240): cents to dollars, as the shared chart
+    data = data.map(d => ({ ...d, price: d.price != null && isFinite(d.price) ? d.price * 0.01 : d.price }));
   }
 
   const padL = 60, padR = 20, padT = 16, padB = 36;
@@ -15269,8 +15299,16 @@ function renderPriceChartStats(data, fxInverted = false, fmtFn = null) {
     <div><div class="l">Range High</div><div class="v">${fv(high)}</div></div>
     <div><div class="l">Range Low</div><div class="v">${fv(low)}</div></div>
     <div><div class="l">Data Points</div><div class="v">${data.length}</div></div>
-    ${fxInverted ? `<div><div class="l">View</div><div class="v" style="font-size:10px">$/unit (inverted)</div></div>` : ''}
+    ${_fxViewCell(state.priceChart && state.priceChart.ticker, fxInverted)}
   `;
+}
+
+// z365 (SR-241): the View cell under the chart - a dollar pair turned over reads '$/unit (inverted)' as before; a pair with
+// no dollar names its two currencies either way ('GBP per EUR', or 'EUR per GBP (inverted)')
+function _fxViewCell(tk, inverted) {
+  const c = fxCrossSides(tk);
+  const txt = c ? (inverted ? `${c.base} per ${c.quote} (inverted)` : `${c.quote} per ${c.base}`) : inverted ? '$/unit (inverted)' : '';
+  return txt ? `<div><div class="l">View</div><div class="v" style="font-size:10px">${txt}</div></div>` : '';
 }
 
 // Range button handlers
@@ -15344,8 +15382,21 @@ async function ceoFromFilings(ticker, feedName) {
 function fxInvertOn(tk) {
   const t = String(tk || '').toUpperCase(), c = state.priceChart || {};
   if (c.fxInvertFor === t && (c.fxInvert === true || c.fxInvert === false)) return c.fxInvert;
+  if (typeof fxCrossSides === 'function' && fxCrossSides(t)) return false;                 // z365 (SR-241): no dollar in it - EUR/GBP as quoted, about 0.83 GBP per EUR
   const p = t.replace('=X', '');
   return !(p.length === 6 && p.slice(3) === 'USD');
+}
+// z365 (SR-241, the 12-30 site check: EURGBP=X opened turned over, titled 'inverted (value vs the dollar)', 1.1988): a pair
+// with no dollar on either side - its base and quote currencies; null for a dollar pair (EURUSD=X, USDJPY=X, JPY=X)
+function fxCrossSides(tk) {
+  const m = /^([A-Z]{3})([A-Z]{3})=X$/.exec(String(tk || '').toUpperCase().trim());
+  return m && m[1] !== 'USD' && m[2] !== 'USD' && m[1] !== m[2] ? { base: m[1], quote: m[2] } : null;
+}
+// the Invert button's hover text: the page's own words for a dollar pair, the two currencies for a pair without one
+function fxInvertTitle(btn, cross) {
+  if (!btn) return;
+  if (btn.dataset.dollarTitle == null) btn.dataset.dollarTitle = btn.title || '';
+  btn.title = cross ? `Turn the rate over: ${cross.quote} per ${cross.base} (as quoted) or ${cross.base} per ${cross.quote}` : btn.dataset.dollarTitle;
 }
 
 // Hover tooltip
@@ -21332,8 +21383,9 @@ function renderTodayStrip(stock) {
 
   // z134: an index is a level (no "$"); an FX pair its market quote
   const _kind = (typeof rowUnitKind === 'function' && stock && stock.ticker) ? rowUnitKind({ ticker: stock.ticker }) : 'money';
-  const fmtPrice = (v) => v == null ? '—' : _kind === 'index' ? (+v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : _kind === 'fx' && typeof fmtFxRate === 'function' ? fmtFxRate(v) : fmt$(v);
-  const fmtChange = (v) => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(_kind === 'fx' || (Math.abs(v) > 0 && Math.abs(v) < 0.01) ? 4 : 2);   // z258: an FX pair's +0.0042, not +0.00
+  const _cents = _kind === 'money' && usCentsQuote(stock.ticker, stock);   // z365: every figure in dollars, to the quarter cent
+  const fmtPrice = (v) => v == null ? '—' : _kind === 'index' ? (+v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : _kind === 'fx' && typeof fmtFxRate === 'function' ? fmtFxRate(v) : fmt$(v, _cents ? 4 : 2);
+  const fmtChange = (v) => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(_kind === 'fx' || _cents || (Math.abs(v) > 0 && Math.abs(v) < 0.01) ? 4 : 2);   // z258: an FX pair's +0.0042, not +0.00
   const fmtPct = (v) => v == null ? '—' : (v >= 0 ? '+' : '') + (v * 100).toFixed(2) + '%';
   const fmtVol = (v) => {
     if (v == null) return '—';

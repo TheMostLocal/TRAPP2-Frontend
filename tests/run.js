@@ -2496,7 +2496,7 @@ test('Z298 SR-86 the TA chart prints a foreign listing in its own currency (yen)
   assert.deepStrictEqual(localCcy('005930.KS'), { code: 'KRW', sym: '₩' });
   assert.strictEqual(localCcy('AAPL'), null);
   assert.ok(ta.includes("if (LOCAL) { const a = Math.abs(v);") && ta.includes('LOCAL = U ? null : localCcy(T);'));
-  assert.ok(src('index.html').includes('tachart.js?v=20260615z298'));
+  assert.ok(/tachart\.js\?v=20260615z(29[89]|3\d\d)/.test(src('index.html')));   // z365: or a later build
 });
 test('Z298 SR-88 the Food & Agriculture chain names Ingredion by its own ticker (INGR), not Inter Parfums (IPAR)', () => {
   const a = src('app.js');
@@ -4060,6 +4060,172 @@ test('Z333 SR-85 Pattern Read never shows the previous ticker: a slow load shows
   sec.style.display = ''; els['s-tic'].textContent = '—'; host.innerHTML = 'PATTERN READ · ETH-USD'; host.dataset.t = 'ETH-USD';
   await T.renderPrediction();
   assert.strictEqual(host.innerHTML, '', 'no ticker shown: the old read is cleared');
+});
+
+// ------------------------------------------------------------------------------------------------ z365 ---
+// The 12-30 site check (STATUS §1r entry 166): SR-240 ZC=F's quote bar mixed cents and dollars, SR-241 EURGBP=X opened
+// turned over 'vs the dollar', SR-85 Pattern Read kept the ticker before for the seconds a new one loads.
+function z365Kit(rows, state) {
+  const app = src('app.js');
+  const pre = /const EXCHANGE_SUFFIX_CURRENCY = \{[\s\S]*?\n\};/.exec(app)[0] + '\n' + /const CCY_SYMBOL = \{[\s\S]*?\};/.exec(app)[0] +
+    "\nconst ccySymbol = c => CCY_SYMBOL[c] || (c + ' ');\nconst _fxRateToUSD = c => (c === 'USD' ? 1 : null);";
+  return load(['usCentsQuote', '_isCnIndexCode', 'rowUnitKind', '_tickerLocalCurrency', '_restoreLocalRow', 'normalizeRowToUSD', 'ensureRowNormalized',
+    '_sourcesToUsd', '_valuationToUsd', '_priceChartFormat', 'fxCrossSides', 'fxInvertOn', 'fxInvertTitle', '_fxViewCell'],
+    { pre, globals: { getStockbookRow: t => rows[String(t || '').toUpperCase()] || null, state, fmtFxRate: v => (+v).toFixed(4) } });
+}
+test('Z365 SR-240 a future quoted in US cents is valued in dollars: ZC=F 443.25 cents reads $4.4325, a dollar future is left alone', () => {
+  const rows = { 'ZC=F': { ticker: 'ZC=F', price: 443, currency: 'USX' }, 'CL=F': { ticker: 'CL=F', price: 76.87, currency: 'USD' } };
+  const K = z365Kit(rows, { priceChart: {} });
+  const corn = { ticker: 'ZC=F', price: 443.25, currency: 'USD', priorClose: 445.75, high52: 543, low52: 402, sheetRow: { currency: 'USX' } };
+  assert.ok(K.usCentsQuote('ZC=F', corn) && K.usCentsQuote('zc=f') && !K.usCentsQuote('CL=F') && !K.usCentsQuote('AAPL', { ticker: 'AAPL', currency: 'USD' }));
+  K._valuationToUsd(corn);
+  near(corn.price, 4.4325, 1e-9, 'price'); near(corn.priorClose, 4.4575, 1e-9, 'prev close');
+  near(corn.high52, 5.43, 1e-9, 'high'); near(corn.low52, 4.02, 1e-9, 'low');
+  assert.ok(corn.currency === 'USX' && corn._usdNormalized && corn._fxRate === 0.01, JSON.stringify(corn));
+  near(rows['ZC=F'].price, 4.43, 1e-9, 'the book row the strip reads, in dollars too');
+  // no book row yet: the stock's own book line says cents
+  const wheat = { ticker: 'ZW=F', price: 548.75, currency: 'USD', sheetRow: { currency: 'USX' } };
+  K._valuationToUsd(wheat); near(wheat.price, 5.4875, 1e-9);
+  // a dollar future, and a price that already came in dollars, stay as they are
+  const oil = { ticker: 'CL=F', price: 76.87, currency: 'USD' }; K._valuationToUsd(oil); assert.strictEqual(oil.price, 76.87);
+  const already = { ticker: 'ZC=F', price: 4.4325, currency: 'USD' }; K._valuationToUsd(already); near(already.price, 4.4325, 1e-9, 'not turned twice');
+  // the six the books quote in cents (master.csv, 12-30): corn, wheat, soybeans, coffee, sugar, cotton - by their column, not a list
+  assert.ok(!/ZC=F|KC=F/.test(extract('usCentsQuote')), 'read from the books\' currency column');
+});
+test('Z365 SR-240 the quote strip, the header and the price chart print a cents future in one unit, to the quarter cent', () => {
+  const row = { ticker: 'ZC=F', price: 443, currency: 'USX', rawRow: { priceopen: '445', high: '446', low: '443', closeyest: '445.75', change: '-2.5', changepct: '-0.56', volume: '39000', date: '2026-12-30' } };
+  const rows = { 'ZC=F': row }, state = { priceChart: {}, stock: null };
+  const K = z365Kit(rows, state);
+  const stock = { ticker: 'ZC=F', price: 443.25, currency: 'USD', sheetRow: { currency: 'USX' } };
+  K._valuationToUsd(stock); state.stock = stock;
+  const els = {}, el = id => (els[id] = els[id] || { id, style: {}, textContent: '', className: '' });
+  const fmt$ = (n, dec = 2) => (n == null || !isFinite(n) ? '—' : (n < 0 ? '-' : '') + '$' + Math.abs(n).toFixed(dec));
+  const strip = new Function('document', 'getStockbookRow', 'rowUnitKind', 'usCentsQuote', 'fmt$', 'fmtFxRate', extract('renderTodayStrip') + '\nreturn renderTodayStrip;')(
+    { getElementById: el }, t => rows[t] || null, K.rowUnitKind, K.usCentsQuote, fmt$, v => String(v));
+  strip(stock);
+  const shown = ['today-last', 'today-open', 'today-high', 'today-low', 'today-prevclose'].map(id => el(id).textContent);
+  assert.deepStrictEqual(shown, ['$4.4325', '$4.4500', '$4.4600', '$4.4300', '$4.4575'], 'the 12-30 strip read $443.25 beside $4.45');
+  assert.strictEqual(el('today-change').textContent, '-0.0250');
+  assert.ok(extract('renderSummary').includes('fmt$(s.price, usCentsQuote(s.ticker, s) ? 4 : 2)'), 'the header price too ($443.25 on 12-30)');
+  // the chart: dollars to the quarter cent, never '$443.25' or 'USX 443.25'
+  const f = K._priceChartFormat('ZC=F', false), ax = K._priceChartFormat('ZC=F', false, true);
+  assert.strictEqual(f(4.4325), '$4.4325'); assert.strictEqual(ax(4.5), '$4.50');
+  assert.strictEqual(K._priceChartFormat('CL=F', false)(76.87), '$76.87', 'a dollar future as before');
+});
+test('Z365 SR-240 the shared price chart turns a cents future\'s closes, today\'s price and its 1D bars into dollars (UNITS reads the cents itself)', () => {
+  const row = { ticker: 'ZC=F', price: 443, currency: 'USX' };
+  const state = { priceChart: { ticker: 'ZC=F', history: [{ date: '2026-12-29', price: 445.75 }, { date: '2026-12-30', price: 443.25 }] }, stock: { ticker: 'ZC=F', currency: 'USX' } };
+  const rows = { 'ZC=F': row };
+  const K = z365Kit(rows, state);
+  let cfg = null, numSeen = null;
+  const els = {}, el = id => (els[id] = els[id] || { id, style: {}, classList: { toggle() {} }, dataset: {}, title: '', appendChild() {} });
+  const wrap = el('wrap'); const sec = { querySelector: () => wrap };
+  const document = { getElementById: id => (id === 'price-chart-section' ? sec : id === 'price-vchart' ? el(id) : el(id)), createElement: () => ({ style: {} }) };
+  const run = (numeraire) => new Function('document', 'state', 'window', 'getStockbookRow', 'fxInvertOn', 'fxCrossSides', 'fxInvertTitle', 'usCentsQuote', '_priceChartFormat',
+    '_priceChartLive', 'renderPriceChartStats', extract('_renderPriceChartShared') + '\nreturn _renderPriceChartShared;')(
+    document, state, { VChart: { mountSeriesChart: (m, c) => { cfg = c; } }, Numeraire: numeraire }, t => rows[t] || null, K.fxInvertOn, K.fxCrossSides, K.fxInvertTitle,
+    K.usCentsQuote, K._priceChartFormat, (tk, tx) => ({ d: '2026-12-31', v: tx(442.5), label: 'live' }), () => {})();
+  assert.strictEqual(run(null), true);
+  near(cfg.daily[cfg.daily.length - 1].c, 4.4325, 1e-9, 'last close'); near(cfg.live.v, 4.425, 1e-9, 'today');
+  near(cfg.tx(446), 4.46, 1e-9, '1D bars'); assert.strictEqual(cfg.fmt(cfg.daily[1].c), '$4.4325');
+  // with UNITS on, the unit module gets the closes as the books hold them (cents) and converts them itself
+  run({ active: () => true, chart: (tk, daily) => { numSeen = daily; return null; } });
+  assert.strictEqual(numSeen[1].c, 443.25);
+});
+test('Z365 SR-241 a pair without the dollar opens as quoted and says its currencies: EURGBP=X 0.834 GBP per EUR, not \'inverted (value vs the dollar)\'', () => {
+  const state = { priceChart: { ticker: 'EURGBP=X', history: [{ date: '2026-12-29', price: 0.8351 }, { date: '2026-12-30', price: 0.8342 }] }, stock: { ticker: 'EURGBP=X' } };
+  const K = z365Kit({}, state);
+  assert.strictEqual(K.fxInvertOn('EURGBP=X'), false, 'the 12-30 chart opened at 1.1988');
+  assert.ok(!K.fxInvertOn('EURJPY=X') && !K.fxInvertOn('AUDJPY=X') && !K.fxInvertOn('GBPCHF=X'), 'every cross');
+  // the dollar pairs as they were: quoted in dollars as quoted, the others turned to dollars a unit
+  assert.ok(!K.fxInvertOn('EURUSD=X') && !K.fxInvertOn('GBPUSD=X') && K.fxInvertOn('USDJPY=X') && K.fxInvertOn('JPY=X') && K.fxInvertOn('USDKRW=X'));
+  // your toggle for the pair still wins
+  state.priceChart.fxInvertFor = 'EURGBP=X'; state.priceChart.fxInvert = true; assert.strictEqual(K.fxInvertOn('EURGBP=X'), true); delete state.priceChart.fxInvertFor;
+  assert.deepStrictEqual(K.fxCrossSides('eurgbp=x'), { base: 'EUR', quote: 'GBP' });
+  assert.ok(K.fxCrossSides('EURUSD=X') === null && K.fxCrossSides('USDJPY=X') === null && K.fxCrossSides('JPY=X') === null && K.fxCrossSides('ZC=F') === null);
+  assert.ok(/GBP per EUR</.test(K._fxViewCell('EURGBP=X', false)) && /EUR per GBP \(inverted\)/.test(K._fxViewCell('EURGBP=X', true)));
+  assert.ok(/\$\/unit \(inverted\)/.test(K._fxViewCell('USDJPY=X', true)) && K._fxViewCell('EURUSD=X', false) === '', 'dollar pairs as before');
+  const btn = { title: 'Toggle between USD/foreign (rate) and foreign/USD (decimal value vs the dollar)', dataset: {} };
+  K.fxInvertTitle(btn, K.fxCrossSides('EURGBP=X')); assert.ok(/GBP per EUR/.test(btn.title) && !/USD/.test(btn.title), btn.title);
+  K.fxInvertTitle(btn, null); assert.ok(/vs the dollar/.test(btn.title), 'a dollar pair gets the page\'s own words back');
+  // the chart: drawn as quoted, titled with its currencies
+  let cfg = null;
+  const els = {}, el = id => (els[id] = els[id] || { id, style: {}, classList: { toggle() {} }, dataset: {}, title: '', appendChild() {} });
+  const sec = { querySelector: () => el('wrap') };
+  const draw = tk => { state.priceChart.ticker = tk; state.stock = { ticker: tk };
+    return new Function('document', 'state', 'window', 'getStockbookRow', 'fxInvertOn', 'fxCrossSides', 'fxInvertTitle', 'usCentsQuote', '_priceChartFormat',
+    '_priceChartLive', 'renderPriceChartStats', extract('_renderPriceChartShared') + '\nreturn _renderPriceChartShared;')(
+    { getElementById: id => (id === 'price-chart-section' ? sec : el(id)), createElement: () => ({ style: {} }) }, state,
+    { VChart: { mountSeriesChart: (m, c) => { cfg = c; } } }, () => null, K.fxInvertOn, K.fxCrossSides, K.fxInvertTitle, K.usCentsQuote, K._priceChartFormat, () => null, () => {})(); };
+  draw('EURGBP=X');
+  assert.ok(/GBP per EUR/.test(cfg.title) && !/vs the dollar|inverted/.test(cfg.title) && cfg.tx === null, cfg.title);
+  near(cfg.daily[1].c, 0.8342, 1e-9, 'as quoted');
+  draw('USDJPY=X');
+  assert.ok(/inverted \(value vs the dollar\)/.test(cfg.title), 'a dollar pair\'s title as before: ' + cfg.title);
+});
+test('Z365 SR-240 the market statistics read a cents future in dollars: 52W $4.02 - $5.43 and -18.4 % from the high, not -99 %', () => {
+  const window = {};
+  const document = { addEventListener() {}, getElementById: () => null, querySelector: () => null, readyState: 'complete' };
+  const rows = { 'ZC=F': { ticker: 'ZC=F', currency: 'USX' } };
+  const K = z365Kit(rows, { priceChart: {} });
+  new Function('window', 'document', 'setTimeout', 'console', 'fetch', 'usCentsQuote', 'fmt$', fs.readFileSync(path.join(ROOT, 'derived.js'), 'utf8'))(
+    window, document, () => 0, { log() {}, warn() {} }, async () => ({ ok: false }), K.usCentsQuote, (n, d = 2) => '$' + (+n).toFixed(d));
+  const M = window.MarketStats;
+  M._S.doc = { tickers: { 'ZC=F': { px: 443.25, d: '2026-12-30', l52: [402, '2026-08-12'], h52: [543, '2026-03-02'], m50: 444.57, m200: 459.08, ath: [831.25, '2022-05-12'], dv20: 1.73e9, n: 6600, f: '2000-07-17' },
+                          'CL=F': { px: 76.87, d: '2026-12-30', l52: [60, '2026-04-08'], h52: [90, '2026-01-30'] } } };
+  const h = M.blockHtml({ ticker: 'ZC=F', price: 4.4325, currency: 'USX', priceSource: 'Yahoo (live)' });
+  assert.ok(h.includes('$4.02 – $5.43') && h.includes('$4.45') && h.includes('$4.59') && h.includes('$8.31'), 'range and averages in dollars');
+  assert.ok(/−18\.4%|-18\.4%/.test(h) && !/99\.\d%/.test(h), 'from the 52-week high');
+  assert.ok(!/USX/.test(h) && !/\$443|\$402\.00/.test(h), 'no cents with a dollar sign, no USX');
+  const oil = M.blockHtml({ ticker: 'CL=F', price: 76.87, currency: 'USD', priceSource: 'Yahoo (live)' });
+  assert.ok(oil.includes('$60.00 – $90.00'), 'a dollar future as before');
+});
+test('Z365 SR-240 the TA chart prints a cents future in dollars and says so; a dollar listing\'s chart is unchanged', () => {
+  const ta = src('tachart.js');
+  const usdM = /  let CENTS = 1;\n  function usd\(v, d\) \{[\s\S]*?\n  \}\n/.exec(ta), axM = /  function axisLabel\(v, mode, step\) \{[\s\S]*?\n  \}\n/.exec(ta);
+  assert.ok(usdM && axM, 'usd() and axisLabel() in tachart.js');
+  const mk = cents => new Function('fin', 'num', 'usdRaw', 'uNum', `let UNIT = null, LOCAL = null;\n${usdM[0]}\n${axM[0]}\nCENTS = ${cents};\nreturn { usd, axisLabel };`)(
+    v => v != null && isFinite(v), (v, d) => Number(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }),
+    (v, d) => { const a = Math.abs(v); if (d == null) d = a >= 1000 ? 0 : a >= 1 ? 2 : a >= 0.01 ? 3 : 4; return (v < 0 ? '−$' : '$') + Number(a).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }, a => String(a));
+  const c = mk(0.01), d = mk(1);
+  assert.strictEqual(c.usd(443.25), '$4.4325', 'was $443.25');
+  assert.strictEqual(c.axisLabel(450, 'price', 10), '$4.50'); assert.strictEqual(c.axisLabel(443.25, 'price', 0.25), '$4.4325');
+  assert.strictEqual(c.axisLabel(5, 'pct', 1), '+5%', 'a percent axis is a percent');
+  assert.strictEqual(d.usd(443.25), '$443.25'); assert.strictEqual(d.axisLabel(450, 'price', 10), '$450');
+  assert.ok(ta.includes("CENTS = !U && !LOCAL && typeof usCentsQuote === 'function'") && /exchange quotes \$\{esc\(T\)\} in US cents/.test(ta));
+});
+test('Z365 SR-85 Pattern Read names the ticker being loaded at once, not the one before (SOL-USD showed \'no pattern scan for 7203.T\', 12-30)', async () => {
+  const els = { 's-tic': { textContent: '7203.T' }, 'fetch-btn': { disabled: false }, ticker: { value: '7203.T' } };
+  const host = { dataset: {}, innerHTML: '', title: '', querySelector: () => null };
+  const sec = { style: {}, insertBefore() {}, appendChild() {}, querySelector: () => null };
+  const document = { addEventListener() {}, getElementById: id => els[id] || null, querySelector: s => (s === '#price-chart-section' ? sec : s === '#pat-pred' ? host : null),
+                     createElement: () => ({ style: {} }), head: { appendChild() {} } };
+  let observed = null;
+  class MutationObserver { constructor(f) { observed = f; } observe() {} }
+  const window = { RegimeCertainty: { load: async () => ({ dialedIn: false }) } };
+  new Function('window', 'document', 'setInterval', 'console', 'MutationObserver', fs.readFileSync(path.join(ROOT, 'patterns.js'), 'utf8'))(window, document, () => 0, { log() {} }, MutationObserver);
+  const T = window.__patternsTest;
+  T.P.current = { templates: { flat_base: { direction: 'bullish', kind: 'pattern', label: 'Flat Base' } },
+    tickers: { 'SOL-USD': { dt: '2026-12-29', cand: { flat_base: { p: '1111111', ok: true, pv: [['2026-12-28', 1, 'H']] } } } } };
+  T.P.stats = { templates: {} }; T.P.signals = { signals: [] }; T.P.loadedAt = Date.now();
+  await T.renderPrediction();
+  assert.ok(/no pattern scan for 7203\.T/.test(host.innerHTML), host.innerHTML);
+  // the visitor opens SOL-USD: the button reads 'Loading…', the summary still says 7203.T while the quote loads
+  els.ticker.value = 'sol-usd '; els['fetch-btn'].disabled = true;
+  assert.strictEqual(T.loadingTicker(), 'SOL-USD');
+  assert.ok(typeof observed === 'function', 'the line follows the button and the summary, not only the poll');
+  observed();
+  assert.ok(/PATTERN READ · SOL-USD/.test(host.innerHTML) && /reading/.test(host.innerHTML) && !/7203/.test(host.innerHTML), 'at once: ' + host.innerHTML);
+  await T.renderPrediction();                                  // more polls while it loads change nothing
+  assert.ok(!/7203/.test(host.innerHTML), host.innerHTML);
+  // the quote lands: the summary says SOL-USD, the button is back - its own read
+  els['s-tic'].textContent = 'SOL-USD'; els['fetch-btn'].disabled = false;
+  await T.renderPrediction();
+  assert.ok(/PATTERN READ · SOL-USD/.test(host.innerHTML) && /Flat Base/.test(host.innerHTML), host.innerHTML);
+  // a reload of the ticker on screen keeps its read
+  els['fetch-btn'].disabled = true; els.ticker.value = 'SOL-USD';
+  await T.renderPrediction();
+  assert.ok(/Flat Base/.test(host.innerHTML), 'the same ticker again: ' + host.innerHTML);
 });
 
 // ------------------------------------------------------------------------------------------------ z326 ---

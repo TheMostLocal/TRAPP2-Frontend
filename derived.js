@@ -155,9 +155,20 @@
       <div style="font-family:var(--mono);font-size:13px;font-weight:500;color:${color || 'var(--ink)'};overflow-wrap:anywhere">${value}</div>
       ${sub ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px;line-height:1.35">${sub}</div>` : ''}</div>`;
 
+  // z365 (SR-240): a future the exchange quotes in US cents (corn's 443.25) has its closes in cents in market.json, while the
+  // valuation's price is in dollars ($4.4325, app.js usCentsQuote): the closes are turned at 1/100 here and read in dollars
+  const centsK = s => (typeof usCentsQuote === 'function' && s && usCentsQuote(s.ticker, s) ? 0.01 : 1);
+  function inDollars(e, k) {
+    if (k === 1) return e;
+    const p = a => (Array.isArray(a) ? [a[0] * k].concat(a.slice(1)) : a);
+    return Object.assign({}, e, { px: e.px != null ? e.px * k : e.px, h52: p(e.h52), l52: p(e.l52), ath: p(e.ath),
+      m50: e.m50 != null ? e.m50 * k : e.m50, m200: e.m200 != null ? e.m200 * k : e.m200, dv20: e.dv20 != null ? e.dv20 * k : e.dv20 });
+  }
   function blockHtml(s) {
-    const e = s && entry(s.ticker);
+    const k = centsK(s);
+    const e = s && entry(s.ticker) && inDollars(entry(s.ticker), k);
     if (!e) return null;
+    if (k !== 1) s = Object.assign({}, s, { currency: 'USD' });      // its figures are dollars now
     const u = unit(s.ticker);
     const px = num(s.price) || e.px;
     // z325 (SR-162, Claude Duet): 'live price' only for a live quote - XLE's books' saved price (z308's 'last saved
