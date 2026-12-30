@@ -6808,7 +6808,7 @@ test('Z402 an answered card that is asked again: open until it has a newer answe
 test('Z402 which word is the last name: two readings and "Can\'t tell", saved by their code, changed and put back', () => {
   const two = { ...CHENYU, id: 'name:TV:azcarraga-de-emilio', ticker: 'TV', name: 'De Azcárraga Emilio', choices: [{ last: 'de azcarraga', shows: 'Emilio De Azcárraga' }, { last: 'emilio', shows: 'De Azcárraga Emilio' }] };
   const d = undoDevice({ queue: [CHENYU, two] }), R = d.DataReview, id = CHENYU.id, res = () => d.loadReviewResolved(), h = R.card(CHENYU);
-  assert.deepStrictEqual([...h.matchAll(/DataReview\.name\('[^']+','([\w-]+)'\)"[^>]*>(.*?)<\/button>/g)].map(m => [m[1], text(m[2])]), [['last-yu', 'Chen Yu · last name Yu '], ['last-chen', 'Yu Chen · last name Chen '], ['unsure', "Can't tell"]]);
+  assert.deepStrictEqual([...h.matchAll(/DataReview\.name\('[^']+','([\w-]+)'\)"[^>]*>(.*?)<\/button>/g)].map(m => [m[1], text(m[2]).trim()]), [['last-yu', 'Chen Yu · last name Yu'], ['last-chen', 'Yu Chen · last name Chen'], ['unsure', "Can't tell"]]);
   assert.ok(!/✓ Reviewed/.test(h)); assert.deepStrictEqual([R.nameCode(two.choices[0]), R.lastIn(two.choices[1])], ['last-de-azcarraga', 'Emilio']);
   d.tick(); R.name(id, 'last-smith'); assert.ok(d.q().includes(id), 'only what the card offers');
   R.name(id, 'last-chen'); assert.deepStrictEqual(Object.keys(res()).sort(), [id, id + '#last-chen']);
