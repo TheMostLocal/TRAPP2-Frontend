@@ -19,6 +19,9 @@
 //                  link, note} - the holder card's role (its own build) says them with the answer: say(id, { v, a, w, more })
 //      left        fields of the same card still open after this answer (the card stayed in Review)
 //      c           the card itself, short (keep()), so that it can go back to Review: 30 days, the newest 300,000 characters
+//      got         z388: this answer had been saved without its question, and both came back from another copy: { q: 'xtrapp' | 'feed' |
+//                  'fix', on: when that copy was saved, a: what the answer was read from } (reviewfind.js)
+//      miss        z388: on such a row that is in no copy: { at, why }        ack   you said you checked it: no fault any more
 //      of          on an undo ('a: undo', v 'back'): the time of the answer that was taken back; items [{ id, of }] for a bulk press;
 //                  p: 1 = it answered part of a card (left), so only those fields came back
 //      old         1 = decided before z369: rebuilt from the id and the time, nothing else was saved
@@ -33,16 +36,21 @@
 //  that to reviewResolved, so neither another device nor an older XTRAPP file can bring an answer back; settle() puts the
 //  answers this list knows into a reviewResolved that lacks them. An item shows once, as it stands: its newest answer, with
 //  the ones before it under it; one that was put back has its own chip and is no longer counted as answered.
+//
+//  z388 - NO ROW WITHOUT ITS CONTEXT (owner 12-30: "it shouldn't be leaving the context out again ... The admin is the fixer").
+//  reviewfind.js brings back what was saved without its question. lacks() says what an answered item is short of (the question,
+//  your answer, a way back); one that is short of anything is a fault: it has its own chip here, a line on top of Review, and
+//  faults() lists it for any admin page: [{ id, at, k, kind, t, q, lacks: [...], why }]; showFaults() opens them here.
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.ReviewLog) return;
 
-  const VER = 'z384', KEY = 'valuatio.reviewHistory.v1';
+  const VER = 'z388', KEY = 'valuatio.reviewHistory.v1';
   const ROOM = 300000;                          // characters on a device before the oldest records are shortened (to about 200 each; localStorage is shared with the whole app)
   const WHOLE = 100;                            // the newest records are never shortened
   const PAGE = 30;
-  const CARD = { days: 30, room: 300000, max: 3000 };   // z384: how long, how much and how big a card is kept
+  const CARD = { days: 400, room: 300000, max: 3000 };  // z384: how long, how much and how big a card is kept (z388: 30 days was too short, only the room counts now)
   const KIND = { person: 'One person or two', holder: 'Holder: management or not', missing: 'Missing figure', manual: "Your value vs the SEC's",
     disagree: 'SEC vs Yahoo', symbols: 'Ticker lists', xchk: 'Google Sheet check', ledger: 'Bot ledger', wrap: 'Market Wrap check', fin: 'Financials check',
     fieldEdit: 'Field edit', leadershipEdit: 'Leadership edit', news: 'News ticker', newsFix: 'News fix', newsRemoved: 'Removed article', newsReport: 'Reported article',
@@ -261,6 +269,7 @@
       } catch (e) {}
     }
     if (absorb() || news) refresh();
+    if (api.found) api.found.soon(5000);        // z388: an old tab or another device may have sent answers without their question
     return news;
   }
   function add(rec) {
@@ -269,6 +278,11 @@
     for (const k of Object.keys(r)) if (r[k] == null || r[k] === '') delete r[k];
     save(merge(load(), [r]));
     return r;
+  }
+
+  function replace(recs) {                      // z388: the same answers with more to say (reviewfind.js): each takes the place of its row
+    const m = new Map(recs.filter(ok).map(r => [keyOf(r), r]));
+    return save(trim(load().map(r => m.get(keyOf(r)) || r).sort(byTime)));
   }
 
   // ---------------------------------------------------------------- what a card was ----
@@ -339,7 +353,7 @@
   function record(it, s, at) {
     const d = describe(it), old = prior.get(String(it.id));
     const ref = Object.assign({}, d.ref, s && s.ref, old && JSON.stringify(old).length <= CARD.max ? { was: old } : null);
-    const r = { id: String(it.id), at, k: kindOf(it), t: it.ticker || it.matchedTicker || it.primaryTicker || '', q: clip(d.q, 220), x: clip(d.x, 240), v: (s && s.v) || 'none', a: (s && s.a) || '',
+    const r = { id: String(it.id), at, k: kindOf(it), t: it.ticker || it.matchedTicker || it.primaryTicker || (it.type === 'news' && (/^Ticker fixed to ([^,\s]+)/.exec((s && s.w) || '') || [])[1]) || '', q: clip(d.q, 220), x: clip(d.x, 240), v: (s && s.v) || 'none', a: (s && s.a) || '',
       w: clip((s && s.w) || 'Left Review without an answer', 300), left: (s && s.left) || null, ref: Object.keys(ref).length ? ref : null, more: extras(s && s.more) };
     if (r.k === 'missing' && s && s.ref) r.x = '';   // the answer names the same fields
     for (const k of Object.keys(r)) if (r[k] == null || r[k] === '') delete r[k];
@@ -404,10 +418,29 @@
   const count = () => rows().reduce((c, r) => c + (counts(r) ? many(r) : 0), 0);
   const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`;
 
+  // z388: what an answered item is short of. Nothing is short of anything when it was put back, left without an answer, or was checked by you.
+  function lacks(r) {
+    if (!r || r.ack || r.a === 'undo' || r.v === 'none' || r.g === 'back' || (r.n && !r.items)) return [];
+    const its = r.items || [r], out = [];
+    if (its.some(i => !(i.q || r.q))) out.push('the question');
+    if (groupOf(r) === 'lost') out.push('your answer');
+    if (typeof api.wayBack === 'function' && its.some(i => !api.wayBack(r, i))) out.push('a way back');
+    return out;
+  }
+  const whyOf = r => (api.found && api.found.why(r)) || (r.old ? 'Valuatio saved only the time of this answer.' : `The app saved this answer without ${lacks(r).join(' or ')}.`);
+  const faulty = () => (owner() ? rows().filter(r => lacks(r).length) : []);
+  const faults = () => faulty().map(r => ({ id: r.id, at: r.at, k: r.k || 'other', kind: kindLabel(r.k), t: r.t || '', q: r.q || '', lacks: lacks(r), why: whyOf(r) }));
+  function top() {                              // over both views: a newer Valuatio is out · answers that need you
+    const f = api.found && api.found.state.busy ? 0 : faulty().length;
+    return (api.found ? api.found.oldTab() : '') + (f && !(st.view === 'answered' && st.ans === 'fix') ? `<div style="font-family:var(--mono);font-size:11px;line-height:1.55;color:var(--ink);margin:0 0 12px">${n(f, 'answered item')} ${f === 1 ? 'is' : 'are'} missing the question, your answer or a way back. <button class="btn btn-ghost" style="font-size:10px;margin-left:6px" onclick="ReviewLog.showFaults()">Show ${f === 1 ? 'it' : 'them'}</button></div>` : '');
+  }
+  function showFaults() { if (!owner()) return; st.view = 'answered'; st.ans = 'fix'; st.kind = 'all'; st.q = ''; st.now = {}; st.limit = PAGE; if (typeof renderReviewHub === 'function') renderReviewHub(); }
+
   function tabs(open) {                         // on top of the hub, for the owner; a visitor gets nothing
     if (!owner()) return '';
+    if (api.found) { Promise.resolve(api.found.newer()).catch(() => {}); }
     const b = (k, label, c) => `<button class="seg-btn ${st.view === k ? 'active' : ''}" style="font-size:10.5px;padding:8px 14px" aria-pressed="${st.view === k}" onclick="ReviewLog.go('${k}')">${label} · <span id="rvl-n-${k}">${c.toLocaleString('en-US')}</span></button>`;
-    return `<div class="seg-control" id="rvl-tabs" style="margin:0 0 16px">${b('open', 'To decide', open)}${b('answered', 'Answered', count())}</div>`;
+    return `<div class="seg-control" id="rvl-tabs" style="margin:0 0 16px">${b('open', 'To decide', open)}${b('answered', 'Answered', count())}</div><div id="rvl-top">${top()}</div>`;
   }
   function found() {                            // newest first, after the search and the kind; then by answer
     const words = st.q.toLowerCase().split(/\s+/).filter(Boolean), out = [];
@@ -436,6 +469,7 @@
   }
   function row(r) {
     const g = groupOf(r), A = ANS[g], faint = 'font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-faint);overflow-wrap:anywhere';
+    const short = lacks(r), got = r.got && api.found ? api.found.origin(r) : '', busy = r.old && !r.miss && api.found && api.found.state.busy;
     const back = g === 'back' ? putBack(r.items ? r.items[0].id : r.id, r) : '', before = r.items || r.left ? [] : index().past.get(r.id) || [], now = st.now[nowKey(r)];
     return `<div class="company-card rvl-row" data-rvl="${esc(r.id)}" data-at="${esc(r.at)}" data-answer="${esc(r.a || '')}" style="border-left:3px solid ${A.color};margin:0 0 10px">
       <div style="display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-family:var(--mono);font-size:9px;letter-spacing:.05em;text-transform:uppercase;margin-bottom:5px">
@@ -443,13 +477,17 @@
         <span style="color:var(--ink-faint);margin-left:auto;text-transform:none;letter-spacing:0;white-space:nowrap">${esc(when(r.at))}</span></div>
       ${r.how === 'bulk' ? pressed(r) : ''}${r.q ? `<div style="font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(r.q)}</div>` : ''}
       ${r.x ? `<div style="${faint};margin-bottom:5px">${esc(r.x)}</div>` : ''}
-      ${r.w ? `<div style="font-family:var(--mono);font-size:11px;line-height:1.5;color:var(--ink-dim);overflow-wrap:anywhere">${g === 'none' ? '' : g === 'back' ? 'Your answer was: ' : 'Your answer: '}<b style="color:var(--ink)">${esc(r.w)}</b>${r.how === 'bulk' ? ' <span style="color:var(--ink-faint)">· in bulk</span>' : ''}${r.left ? ` <span style="color:var(--ink-faint)">· ${n(r.left, 'field')} stayed open</span>` : ''}</div>` : ''}
+      ${r.w ? `<div style="font-family:var(--mono);font-size:11px;line-height:1.5;color:var(--ink-dim);overflow-wrap:anywhere">${g === 'none' ? '' : g === 'back' ? 'Your answer was: ' : api.found && api.found.guess(r) ? 'Your answer, worked out: ' : 'Your answer: '}<b style="color:var(--ink)">${esc(r.w)}</b>${r.how === 'bulk' ? ' <span style="color:var(--ink-faint)">· in bulk</span>' : ''}${r.left ? ` <span style="color:var(--ink-faint)">· ${n(r.left, 'field')} stayed open</span>` : ''}</div>` : ''}
       ${details(r.more) ? `<div class="rvl-more" style="font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--ink-dim);overflow-wrap:anywhere">${details(r.more)}</div>` : ''}
-      ${r.old ? `<div style="${faint}">${r.w ? "The rest of the card wasn't" : `The ${r.q ? 'full ' : ''}question and your answer weren't`} saved at the time.</div>` : r.s ? `<div style="${faint}">Shortened on this device to save space. XTRAPP keeps the whole record.</div>` : ''}
+      ${got ? `<div class="rvl-got" style="${faint}">${esc(got)}</div>` : ''}
+      ${busy ? `<div style="${faint}">Looking for the question in your saved copies…</div>` : short.length ? `<div class="rvl-short" style="font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--amber);overflow-wrap:anywhere">Missing: ${esc(short.join(', '))}. ${esc(whyOf(r))}</div>` : ''}
+      ${r.ack ? `<div style="${faint}">You marked this as checked on ${esc(when(r.ack))}.</div>` : ''}
+      ${r.old && !busy && !short.length && !r.ack ? `<div style="${faint}">Saved before Valuatio kept the whole card.</div>` : r.s ? `<div style="${faint}">Shortened on this device to save space. XTRAPP keeps the whole record.</div>` : ''}
       ${back ? `<div style="${faint}">You put ${r.items ? 'these' : 'this'} back in Review on ${esc(when(back))}.</div>` : ''}
       ${before.length ? `<div style="${faint}">Before that: ${before.slice(-3).reverse().map(p => `${esc(p.w || 'answer not saved')}, ${esc(when(p.at))}${p.back ? ' (put back)' : ''}`).join(' · ')}</div>` : ''}
       ${now ? `<div class="rvl-now" style="font-family:var(--mono);font-size:11px;line-height:1.55;color:var(--amber);margin-top:4px;overflow-wrap:anywhere">${esc(now.say)}</div>` : ''}
       ${act(api.rowAction, r, null, '8px')}
+      ${short.length && !busy && api.found ? `<div class="rvl-help" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${api.found.help(r)}</div>` : ''}
     </div>`;
   }
   function details(m) {                         // 'Role: Chairman (current), since 1997 · note · source forbes.com'
@@ -461,13 +499,14 @@
     return [role ? `Role: ${esc(role)}` : '', x.note ? esc(x.note) : '', link].filter(Boolean).join(' · ');
   }
   function chips(list) {
-    const c = { all: 0 };
+    const c = { all: 0 }, f = list.filter(r => lacks(r).length).length;
     for (const r of list) { const g = groupOf(r); c[g] = (c[g] || 0) + many(r); if (counts(r)) c.all += many(r); }
     const b = (k, label) => `<button class="seg-btn ${st.ans === k ? 'active' : ''}" style="font-size:9.5px" aria-pressed="${st.ans === k}" onclick="ReviewLog.answer('${k}')">${label} · ${(c[k] || 0).toLocaleString('en-US')}</button>`;
-    return b('all', 'All') + Object.keys(ANS).filter(k => ['yes', 'no', 'chg'].includes(k) || c[k] || st.ans === k).map(k => b(k, ANS[k].label)).join('');
+    return b('all', 'All') + Object.keys(ANS).filter(k => ['yes', 'no', 'chg'].includes(k) || c[k] || st.ans === k).map(k => b(k, ANS[k].label)).join('')
+      + (f || st.ans === 'fix' ? `<button class="seg-btn ${st.ans === 'fix' ? 'active' : ''}" style="font-size:9.5px;color:var(--amber)" aria-pressed="${st.ans === 'fix'}" onclick="ReviewLog.answer('fix')">To fix · ${f.toLocaleString('en-US')}</button>` : '');
   }
   function body(list) {
-    const shown = list.filter(r => (st.ans === 'all' ? counts(r) : groupOf(r) === st.ans) || st.now[nowKey(r)]), page = shown.slice(0, st.limit);
+    const shown = list.filter(r => (st.ans === 'all' ? counts(r) : st.ans === 'fix' ? lacks(r).length : groupOf(r) === st.ans) || st.now[nowKey(r)]), page = shown.slice(0, st.limit);
     if (!shown.length) return `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">${count() ? 'Nothing answered fits this search and filter.' : 'Nothing answered yet. What you accept, decline or change in Review shows here.'}</div></div>`;
     return page.map(r => row(r)).join('')
       + (shown.length > page.length ? `<div style="text-align:center"><button class="btn btn-ghost" style="font-size:10px" onclick="ReviewLog.more()">Show ${Math.min(PAGE, shown.length - page.length)} more of ${(shown.length - page.length).toLocaleString('en-US')}</button></div>` : '');
@@ -479,9 +518,12 @@
     return `<option value="all">Every kind</option>` + Object.keys(c).sort((a, b) => kindLabel(a).localeCompare(kindLabel(b))).map(k => `<option value="${esc(k)}"${st.kind === k ? ' selected' : ''}>${esc(kindLabel(k))} · ${c[k]}</option>`).join('');
   }
   function notes() {
-    const old = load().filter(r => r.old).length;
+    const all = load(), back = all.filter(r => r.got), old = all.filter(r => r.old && !r.ack), F = api.found, faint = 'font-family:var(--mono);font-size:10px;line-height:1.6;color:var(--ink-faint);margin:0 0 12px';
+    const by = l => { const c = {}; for (const r of l) { const k = kindLabel(r.k); c[k] = (c[k] || 0) + 1; } return Object.keys(c).sort((a, b) => c[b] - c[a] || a.localeCompare(b)).map(k => `${c[k]} ${k}`).join(' · '); };
     return (st.err ? `<div style="font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--red, var(--neg));margin:0 0 10px">${esc(st.err)}</div>` : '')
-      + (old ? `<div style="font-family:var(--mono);font-size:10px;line-height:1.6;color:var(--ink-faint);margin:0 0 12px">${n(old, 'older answer')} from before this page: only the item's id and the date were kept, so most don't say what you answered.</div>` : '');
+      + (F && F.state.busy ? `<div id="rvl-found" style="${faint}">Looking for the question behind ${n(old.length, 'older answer')} in your saved copies. It takes a few seconds, once.</div>`
+        : back.length || old.length ? `<div id="rvl-found" style="${faint}">${n(back.length + old.length, 'older answer')} had been saved with only the time. ${back.length ? `${back.length === 1 && !old.length ? 'It is' : `${back.length.toLocaleString('en-US')} ${back.length === 1 ? 'is' : 'are'}`} back in full: ${esc(by(back))}.` : ''}${old.length ? ` ${old.length.toLocaleString('en-US')} still ${old.length === 1 ? 'lacks' : 'lack'} part of the card: ${esc(by(old))}.` : ''}</div>` : '')
+      + (F && F.state.err && old.length && !F.state.busy ? `<div style="font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--amber);margin:0 0 12px">${esc(F.state.err)} <button class="btn btn-ghost" style="font-size:10px;margin-left:6px" onclick="ReviewFind.again()">Look again</button></div>` : '');
   }
   function show(el) {                           // renderReviewHub asks first: is the answered view on screen?
     if (!owner()) { st.view = 'open'; return false; }
@@ -501,7 +543,7 @@
       return true;
     }
     put('rvl-n-open', openCount().toLocaleString('en-US')); put('rvl-n-answered', count().toLocaleString('en-US'));   // the search box keeps its focus
-    put('rvl-kind', kinds()); put('rvl-chips', chips(list)); put('rvl-notes', notes()); put('rvl-list', body(list));
+    put('rvl-top', top()); put('rvl-kind', kinds()); put('rvl-chips', chips(list)); put('rvl-notes', notes()); put('rvl-list', body(list));
     return true;
   }
   const openCount = () => { try { return loadReviewQueue().length; } catch (e) { return 0; } };
@@ -510,12 +552,13 @@
   }
   function go(v) {
     st.view = v === 'answered' && owner() ? 'answered' : 'open'; st.now = {};
-    if (st.view === 'answered') absorb();
+    if (st.view === 'answered') { absorb(); if (api.found) api.found.soon(50); }
     if (typeof renderReviewHub === 'function') renderReviewHub();
   }
 
   const api = window.ReviewLog = { VER, KEY, load, save, merge, mergeIn, add, say, bulk, took, part, absorb, describe, fromId, tabs, show, go, state: st, rowAction: null, itemAction: null,
     live, settle, undo, was, card, rows, index, FEED, owner, refresh,                             // z384: for reviewundo.js
+    replace, record, fieldName, figure, lacks, faults, showFaults, top, found: null, wayBack: null,                                // z388: found = reviewfind.js, wayBack = reviewundo.js
     answer: k => { st.ans = k; st.now = {}; st.limit = PAGE; refresh(); },
     kind: k => { st.kind = k; st.now = {}; st.limit = PAGE; refresh(); },
     search: q => { st.q = String(q || ''); st.now = {}; st.limit = PAGE; refresh(); },
