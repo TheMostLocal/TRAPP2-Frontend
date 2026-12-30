@@ -111,7 +111,7 @@
     xchk: q => ({ g: 'manual', say: plain(q), why: q.detail }),
     ledger: q => ({ g: 'ledger', say: q.label, why: q.detail, how: q.fix }),
     person: q => ({ g: 'person', say: `${(q.names || []).join(' or ')}: one person or two?`, why: String(q.detail || '').split(/\. The SEC leadership /)[0] }),
-    holder: q => ({ g: 'holder', say: `${q.name || 'A holder'}${isNum(q.pct) && q.pct <= 100 ? ` holds ${q.pct.toFixed(1)}%` : ', stake not known'}${q.form ? ` (${q.form}${q.date ? ', ' + day(q.date) : ''})` : ''}.` }),
+    holder: q => ({ g: 'holder', say: `${q.name || 'A holder'}${isNum(q.pct) && q.pct <= 100 ? ` holds ${q.pct.toFixed(1)}%` : ', stake not known'}${q.form ? ` (${q.form}${q.date ? ', ' + day(q.date) : ''})` : ''}.${(q.older || []).map(o => ` Before that${isNum(o.pct) && o.pct <= 100 ? ` ${o.pct.toFixed(1)}%` : ', stake not known'}${o.form ? ` (${o.form}${o.date ? ', ' + day(o.date) : ''})` : ''}.`).join('')}` }),
     newticker: q => ({ g: 'newticker', co: q.name, say: `${[q.exchange, q.secType].filter(Boolean).join(' ').toLowerCase().replace(/^./, c => c.toUpperCase()) || 'Listed'}${isNum(q.mcap) ? `, $${fig(q.mcap)}` : ''}${isNum(q.n) ? `, named in ${n(q.n, 'story', 'stories')}` : ''}.` }),
   };
   const plain = q => String(q.label || q.detail || 'Data check').replace(q.ticker ? new RegExp('^' + q.ticker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ':? ') : /^$/, '').replace(/^./, c => c.toUpperCase());

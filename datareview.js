@@ -147,9 +147,12 @@
     const res = resolved(), stored = storedQ(), byId = new Map(rawQ().map(x => [x && x.id, x])), next = new Map(), fixes = (window.FinMerge && window.FinMerge.loadFixes()) || {};
     for (const it of f.items) {
       if (!it || !it.id || res[it.id]) continue;
+      // z398: one holder with two filings is one question (UA: Prem Watsa, 13D 2026-12-23 and 13G 2025-12-22) - the newest filing asks it, the card keeps the older one's stake
+      const twin = next.get(it.id), old = x => ({ form: x.form || '', date: x.date || '', pct: x.pct });
+      if (twin && String(twin.date || '') >= String(it.date || '')) { if (twin.date !== it.date || twin.pct !== it.pct) twin.older = (twin.older || []).concat(old(it)); continue; }
       const cur = byId.get(it.id), fields = it.kind === 'missing' && Array.isArray(it.fields) && it.fields.length ? openFields(it, fixes) : null;
       if (fields && !fields.length) continue;
-      next.set(it.id, Object.assign({}, it, it.kind === 'holder' ? holderItem(it) : null, fields ? { fields } : null, cur && cur.back ? { back: cur.back } : null, { type: 'dataCheck', feed: true, queuedAt: (cur && cur.queuedAt) || new Date().toISOString(), feedAt: f.generatedAt }));
+      next.set(it.id, Object.assign({}, it, it.kind === 'holder' ? holderItem(it) : null, fields ? { fields } : null, cur && cur.back ? { back: cur.back } : null, twin ? { older: [old(twin)].concat(twin.older || []) } : null, { type: 'dataCheck', feed: true, queuedAt: (cur && cur.queuedAt) || new Date().toISOString(), feedAt: f.generatedAt }));
     }
     const own = stored.filter(x => x && !res[x.id] && (next.has(x.id) || !x.feed)).map(x => next.get(x.id) || x), has = new Set(own.map(x => x.id));
     writeQ(own.concat([...next.values()].filter(x => !has.has(x.id))));      // cleared at the source: gone, not "decided"

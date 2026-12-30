@@ -294,7 +294,7 @@
     if (mods) L.push('modules: ' + mods);
     const list = allChecks(), n = counts(list);
     L.push('', `CHECKS - ${['error', 'stale', 'divergence', 'watch', 'ok'].map(k => `${n[k] || 0} ${k}`).join(' · ')}`);
-    if (w && w.review) L.push(`REVIEW - ${w.review.total || w.review.open} cards open in Review (data/review/open.json${w.review.rest ? ' + rest.json' : ''}) · ${w.review.reviewed} reviewed`);
+    if (w && w.review) L.push(`REVIEW - ${openCards(w)} cards open in Review (data/review/open.json${w.review.rest ? ' + rest.json' : ''}) · ${w.review.reviewed} reviewed`);
     list.forEach(c => {
       const s = SEV[c.sev] || SEV.watch;
       const rv = c.reviewed ? ` [${reviewedLabel(c)}]` : c.review ? ' [in Review]' : '';
@@ -511,7 +511,7 @@
   }
   function checksView() {
     const w = st.wrap, list = allChecks(), n = counts(list);
-    const rvLine = (w && w.review) ? `<div class="wrap-note" style="color:var(--ink-dim)">Review: <strong>${(w.review.total || w.review.open).toLocaleString('en-US')}</strong> cards open · ${w.review.reviewed} reviewed · <button class="btn btn-ghost wrap-review" type="button" data-review="1" style="padding:2px 8px;font-size:9.5px">Open Review →</button></div>` : '';
+    const rvLine = (w && w.review) ? `<div class="wrap-note" style="color:var(--ink-dim)">Review: <strong>${openCards(w).toLocaleString('en-US')}</strong> cards open · ${w.review.reviewed} reviewed · <button class="btn btn-ghost wrap-review" type="button" data-review="1" style="padding:2px 8px;font-size:9.5px">Open Review →</button></div>` : '';
     const fix = window.FixList ? `<div style="margin:0 0 12px"><button class="btn wrap-fix" type="button" data-fix="1" style="font-size:10px">Open the full list, company by company →</button></div>` : '';
     let h = `<div class="wrap-sec">${fix}<div class="wrap-chips">${['error', 'stale', 'divergence', 'watch', 'ok'].map(k => `<span class="wrap-chip" style="border-color:${SEV[k].color};color:${SEV[k].color}">${SEV[k].icon} ${n[k] || 0} ${k}</span>`).join('')}</div>`
       + '<div class="wrap-note">error = fix the data · stale = older than its schedule · divergence = two independent measures disagree (not an error) · watch = worth a look</div>'
@@ -531,6 +531,10 @@
   function emptyView() {
     return `<div class="wrap-sec"><div class="wrap-headline">No market wrap yet.</div><div class="wrap-small" style="margin-top:8px">${esc(st.wrapErr || 'Loading…')}</div>`
       + (owner() ? '<div class="wrap-note">The Checks tab still shows what this browser reads, and Copy report still works.</div>' : '') + '</div>';
+  }
+  function openCards(w) {                       // z398: the cards Review shows here, once it has read them; until then what the run wrote
+    const f = window.DataReview && window.DataReview.state && window.DataReview.state.feed;
+    return f && typeof loadReviewQueue === 'function' ? loadReviewQueue().filter(q => q && q.type === 'dataCheck').length : w.review.total || w.review.open;
   }
   function mine() {                             // z398: the owner's parts of the drawer, shown or hidden as this device is now
     const on = owner();

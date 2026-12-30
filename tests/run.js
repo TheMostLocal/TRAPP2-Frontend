@@ -6657,6 +6657,15 @@ test('Z398 To decide, All and the categories: one number, every item in exactly 
   const bots = c.bot; d.saveReviewQueue([...d.loadReviewQueue()].filter(q => R.catOf(q) !== 'bot')); R.filter('bot'); assert.strictEqual(check(1441 - bots, 'an emptied category').c.bot, 0);
 });
 
+test('Z398 one holder with two filings is one question: the newest filing asks it, whichever comes first, and the older stake stays on it', async () => {
+  const h = (date, form, pct, t) => ({ id: `holder:${t}:prem-watsa`, type: 'dataCheck', area: 'Leadership', kind: 'holder', sev: 'watch', ticker: t, name: 'Prem Watsa', pct, form, date, label: `${t}: ${form}`, detail: '' });
+  const d = feedDevice({ open: feedFile([h('2026-12-23', '13D', 11.491, 'UA'), h('2025-12-22', '13G', 7.09, 'UA'), h('2025-12-22', '13G', 7.09, 'UAA'), h('2026-12-23', '13D', 11.491, 'UAA'), h('2026-05-27', '13G', 10.4, 'PSBD'), h('2026-05-27', '13G', 10.4, 'PSBD')]) });
+  await d.DataReview.sync(true);
+  const q = JSON.parse(JSON.stringify(d.loadReviewQueue()));
+  assert.deepStrictEqual(q.map(x => [x.ticker, x.form, x.pct, (x.older || []).map(o => o.pct)]), [['UA', '13D', 11.491, [7.09]], ['UAA', '13D', 11.491, [7.09]], ['PSBD', '13G', 10.4, []]]);
+  assert.strictEqual(catCounts(d.html()).all, 3);
+});
+
 test('Z398 a bulk button covers what it says and no more, with a category on or off', async () => {
   const make = async () => { const d = feedDevice({ open: feedFile([feedCard(1), feedCard(2), feedCard(3, { id: 'holder:T3:x', kind: 'holder', source: 'SEC filings', name: 'A B', fields: undefined })]) }, { queue: [Z369.news, Z369.news2, Z369.thesis, Z369.post] }); await d.DataReview.sync(true); d.tick(); return d; };
   const num = (h, re) => +(re.exec(h) || [])[1];
