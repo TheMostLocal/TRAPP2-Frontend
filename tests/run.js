@@ -5493,6 +5493,260 @@ test('Z361 SR-229 the options board: each expected move with its own days, sorte
   assert.ok(/optionshub\.js\?v=20260615z3(6[1-9]|[7-9]\d)/.test(src('index.html')) && /[^\w]risk\.js\?v=20260615z3(6[1-9]|[7-9]\d)/.test(src('index.html')));
 });
 
+// ------------------------------------------------------------------------------------------------ z369 ---
+// One of Collin's devices: its own storage, the shipped Review functions of app.js, reviewlog.js, finmerge.js and datareview.js,
+// and a GitHub that holds one file. `now` moves with every decision, so each has its own time.
+function reviewDevice({ gh = {}, queue = [], owner = true, resolved = {}, inputs = {}, token = 'x' } = {}) {
+  const vm = require('vm'), store = {}, body = { innerHTML: '', offsetParent: {}, querySelector: () => null };
+  if (queue.length) store['valuatio.reviewQueue.v1'] = JSON.stringify(queue);
+  if (Object.keys(resolved).length) store['valuatio.reviewResolved.v1'] = JSON.stringify(resolved);
+  if (token) store['valuatio.github.token'] = token;
+  let now = Date.parse('2026-12-30T19:00:00.000Z');
+  class D extends Date { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } }
+  const sb = { console: { log() {}, warn() {}, error() {} }, JSON, Math, Array, Set, Map, Object, String, Number, Promise, isFinite, parseFloat, encodeURIComponent, decodeURIComponent, escape, unescape, Date: D,
+    btoa: s => Buffer.from(s, 'latin1').toString('base64'), atob: s => Buffer.from(s, 'base64').toString('latin1'), setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0,
+    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { if (sb.full && String(v).length > sb.full) throw new Error('QuotaExceededError'); store[k] = String(v); }, removeItem: k => { delete store[k]; } },
+    document: { readyState: 'complete', hidden: false, querySelector: () => null, querySelectorAll: () => sb.checked || [], getElementById: id => (id === 'review-body' ? body : id in inputs ? { value: inputs[id], style: {} } : null) },
+    navigator: {}, flashStatus: () => {}, escapeHtml: s => String(s == null ? '' : s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), confirm: () => true, appConfirm: async () => true, isOwnerDevice: () => sb.owner, owner, updateReviewBadge: () => {},
+    retrainLexicon: () => {}, acceptPost: () => {}, setOverride: () => {}, clearOverrideField: () => {}, setArticleFix: () => {}, articleKey: a => a.url, renderNewsFeed: () => {}, renderProbabilityTab: () => {}, saveTheses: () => {}, _thesisTombstone: () => {}, _thesisDeleted: () => false,
+    _thesesLive: () => sb.state.probability.theses, approveNewsFix: () => {}, revertNewsFix: () => {}, newsReportFix: () => {}, state: { news: { items: [] }, probability: { theses: [] } }, XTRAPP_EDITS_QUEUE_KEY: 'q', _researchCache: null,
+    _xtrappSoon: () => {}, _renderXtrappSyncBadge: () => {}, _xtSetDirty: () => {}, _xtSync: {}, XTRAPP_FILE_API: 'https://api.github.com/repos/o/XTRAPP/contents/data/xtrapp_data.json', XTRAPP_FILE_EDIT: '', GH_TOKEN_KEY: 'valuatio.github.token',
+    getGitHubToken: () => store['valuatio.github.token'], _ghUrls: () => ({ api: 'https://api.github.com/repos/o/XTRAPP/contents/data/xtrapp_data.json', edit: '' }),
+    open: () => {}, isPermanentEditField: () => true,
+    fetch: async (u, o = {}) => {                // GitHub's contents API: a PUT needs the sha of what it replaces; over 1 MB the content comes only raw
+      if (!/XTRAPP/.test(u)) return { ok: false, status: 404 };
+      if (o.method === 'PUT') { const b = JSON.parse(o.body); if ((b.sha || null) !== (gh.text == null ? null : 's' + gh.n)) return { ok: false, status: 409, json: async () => ({ message: 'sha' }) }; gh.text = Buffer.from(b.content, 'base64').toString('utf8'); gh.n = (gh.n || 0) + 1; return { ok: true, status: 200, json: async () => ({}) }; }
+      if (gh.text == null) return { ok: false, status: 404, json: async () => ({}) };
+      if (/raw/.test(o.headers.Accept)) return gh.rawFails ? { ok: false, status: 502 } : { ok: true, status: 200, text: async () => gh.text };
+      return { ok: true, status: 200, json: async () => Object.assign({ sha: 's' + gh.n }, gh.big ? { content: '', encoding: 'none' } : { content: Buffer.from(gh.text, 'utf8').toString('base64').replace(/(.{60})/g, '$1\n'), encoding: 'base64' }) };
+    } };
+  sb.window = sb;
+  vm.createContext(sb);
+  const app = src('app.js');
+  const fns = ['_reviewSay', 'saveReviewQueue', 'loadReviewQueue', '_reviewQueueRaw', 'loadReviewResolved', 'saveReviewResolved', 'renderReviewHub', 'reviewConfirm', 'reviewResolveTicker', 'reviewDismiss', 'reviewFieldEditApprove', 'reviewFieldEditReject', '_reviewApproveOne',
+    'reviewApproveSelected', 'reviewAutoApproveAll', '_findQueuedArticle', 'reviewNewsConfirm', 'reviewNewsFix', 'reviewNewsBad', '_findThesisForReview', '_dequeue', '_afterThesisFix', 'reviewThesisConfirm', 'reviewThesisFixTicker', 'reviewThesisFlip', 'reviewThesisDelete',
+    'reviewGenericOption', 'recordFieldEdit', '_buildXtrappPayload', '_xtKeepHistory', 'pushXtrappToGitHub', '_ghCommit'].map(n => extract(n)).join('\n');
+  vm.runInContext("const REVIEW_QUEUE_KEY = 'valuatio.reviewQueue.v1', REVIEW_RESOLVED_KEY = 'valuatio.reviewResolved.v1'; const _lsJson = () => null; let _newsMemCache = null; const loadEditLog = () => ({}), saveEditLog = () => {};\n" + fns, sb);
+  for (const f of ['reviewlog.js', 'finmerge.js', 'datareview.js']) vm.runInContext(src(f), sb);
+  // the lines of the real XTRAPP load that touch Review's decisions, in their order
+  const a = app.indexOf('    // z137: decisions (tombstones) merge FIRST'), b = app.indexOf('    // z137: theses travel too', a);
+  vm.runInContext('function _loadReview(j) {\n' + app.slice(a, b) + '\n}', sb);
+  sb.tick = (ms = 60000) => { now += ms; };
+  sb.load = () => sb._loadReview(JSON.parse(gh.text));
+  sb.log = () => JSON.parse(store['valuatio.reviewHistory.v1'] || '[]');
+  sb.store = store; sb.bodyEl = body;
+  return sb;
+}
+const Z369 = {
+  person: { id: 'person:DGX:davis+davis-james', type: 'dataCheck', feed: true, source: 'SEC filings', area: 'Leadership', kind: 'person', sev: 'divergence', ticker: 'DGX', label: "DGX: one person or two? 'J. E. Davis' and 'James E. Davis'", detail: "'J. E. Davis' - CEO (Form 4) · 'James E. Davis' - CEO (10-Q)", names: ['J. E. Davis', 'James E. Davis'], why: 'an initial' },
+  person2: { id: 'person:A:adam-elinoff+adam-elinoff-stewart', type: 'dataCheck', feed: true, source: 'SEC filings', kind: 'person', ticker: 'A', label: "A: one person or two? 'Adam S. Elinoff' and 'Adam Stewart Elinoff'", names: ['Adam S. Elinoff', 'Adam Stewart Elinoff'] },
+  holder: { id: 'holder:TSLA:elon-musk', type: 'dataCheck', feed: true, source: 'SEC filings', kind: 'holder', ticker: 'TSLA', name: 'Elon R. Musk', pct: 12.9, label: 'TSLA: is Elon R. Musk management?' },
+  manual: { id: 'fin:AVGO:manual:abc', type: 'dataCheck', source: 'Financials audit', area: 'Financials', kind: 'manual', ticker: 'AVGO', label: 'AVGO: your revenue and the filing differ', values: { manual: 5.1e10, sec: 5.2e10 }, fixKey: 'income|2026-10-31|revenue' },
+  manual2: { id: 'fin:ORCL:manual:def', type: 'dataCheck', source: 'Financials audit', area: 'Financials', kind: 'manual', ticker: 'ORCL', label: 'ORCL: your EPS and the filing differ', values: { manual: 4.5, sec: 4.34 }, fixKey: 'income|2026-05-31|epsdiluted' },
+  disagree: { id: 'fin:KO:disagree:1', type: 'dataCheck', source: 'Financials audit', area: 'Financials', kind: 'disagree', ticker: 'KO', label: 'KO: revenue, SEC and Yahoo differ', values: { sec: 4.7e10, yahoo: 4.6e10 }, stmt: 'income', period: '2025-12-31', field: 'revenue' },
+  disagree2: { id: 'fin:PEP:disagree:1', type: 'dataCheck', source: 'Financials audit', area: 'Financials', kind: 'disagree', ticker: 'PEP', label: 'PEP: revenue, SEC and Yahoo differ', values: { sec: 9.1e10, yahoo: 9.2e10 }, stmt: 'income', period: '2025-12-31', field: 'revenue' },
+  missing: { id: 'fin:T:missing:77', type: 'dataCheck', source: 'Financials audit', area: 'Financials', kind: 'missing', ticker: 'T', label: 'T: 3 financial fields missing', fields: [
+    { stmt: 'balanceQuarterly', period: '2026-09-30', field: 'inventory', label: 'Inventory', suggested: { value: 2.27e9, how: 'x' } }, { stmt: 'income', period: '2025-12-31', field: 'grossProfit', label: 'Gross profit' }, { stmt: 'income', period: '2025-12-31', field: 'sellingExpenses', label: 'Selling expenses' }] },
+  wrap: { id: 'wrap:stale-cpi:2026-12-30', type: 'dataCheck', feed: true, source: 'Market Wrap', area: 'Inputs', kind: 'wrap', sev: 'stale', label: 'CPI is behind its schedule', detail: 'due Dec 10' },
+  post: { id: 'post-1', type: 'sentiment', text: 'NVDA to $500 <b>soon</b>', author: '@a', primaryTicker: 'NVDA', brainGuess: 'bullish', confidence: 0.4, tickers: [{ ticker: 'NVDA' }] },
+  post2: { id: 'post-2', type: 'sentiment', text: 'banks look tired', author: '@b', brainGuess: 'bullish', confidence: 0.3 },
+  which: { id: 'post-3', type: 'ticker', text: 'META or MSFT?', author: '@c', brainGuess: 'bullish', confidence: 0.3, tickers: [{ ticker: 'META' }, { ticker: 'MSFT' }] },
+  news: { id: 'rev-news-1798650000000', type: 'news', headline: 'Apple opens a store', matchedTicker: 'AAPL', source: 'Reuters', articleKey: 'https://x/1', url: 'https://x/1', allTickers: ['AAPL'] },
+  news2: { id: 'rev-news-1798650000001', type: 'news', headline: 'Ford recalls trucks', matchedTicker: 'FORD', source: 'AP', articleKey: 'https://x/2', url: 'https://x/2', allTickers: ['FORD'] },
+  news3: { id: 'rev-news-1798650000002', type: 'news', headline: 'Click here', matchedTicker: 'X', source: 'spam', articleKey: 'https://x/3', url: 'https://x/3', allTickers: ['X'] },
+  edit: { id: 'rev-fieldedit-BRK-B-1798650000000', type: 'fieldEdit', ticker: 'BRK-B', source: 'editor', changes: [{ field: 'sector', label: 'Sector', oldValue: 'Industrials', newValue: 'Financials', oldDisplay: 'Industrials', newDisplay: 'Financials' }] },
+  edit2: { id: 'rev-fieldedit-GE-1798650000001', type: 'fieldEdit', ticker: 'GE', source: 'editor', changes: [{ field: 'ceo', label: 'CEO', oldValue: 'A', newValue: 'B', oldDisplay: 'A', newDisplay: 'B' }] },
+  thesis: { id: 'rev-thesis-1', type: 'thesis', thesisId: 't1', ticker: 'MU', strike: 200, direction: 'above', targetDate: '2027-06-30T00:00:00Z', sourceText: 'MU 200 by June', allTickers: ['MU'] },
+  thesis2: { id: 'rev-thesis-2', type: 'thesis', thesisId: 't2', ticker: 'MV', strike: 50, direction: 'above', targetDate: '2027-06-30T00:00:00Z', sourceText: 'MV 50', allTickers: ['MV'] },
+  thesis3: { id: 'rev-thesis-3', type: 'thesis', thesisId: 't3', ticker: 'F', strike: 9, direction: 'above', targetDate: '2027-06-30T00:00:00Z', allTickers: ['F'] },
+  thesis4: { id: 'rev-thesis-4', type: 'thesis', thesisId: 't4', ticker: 'GM', strike: 60, direction: 'above', targetDate: '2027-06-30T00:00:00Z', allTickers: ['GM'] },
+  fix: { id: 'rev-newsFix-1798650000003', type: 'newsFix', key: 'https://x/9', ticker: 'GM', label: 'News ticker fix: GM', detail: '"GM cuts" → GM', options: [{ label: 'Approve fix', action: 'approveNewsFix' }, { label: 'Revert', action: 'revertNewsFix' }] },
+  fix2: { id: 'rev-newsFix-1798650000004', type: 'newsFix', key: 'https://x/8', ticker: 'F', label: 'News ticker fix: F', options: [{ label: 'Approve fix', action: 'approveNewsFix' }, { label: 'Revert', action: 'revertNewsFix' }] },
+  grade: { id: 'rev-grade-1798650000005', type: 'grade', ticker: 'PLUG', reason: 'flagged from Research for data/grade review' },
+};
+
+test('Z369 every kind of Review item keeps its whole record when it is answered: what was asked, the answer, when; reviewResolved is as before', async () => {
+  const Z = Z369, d = reviewDevice({ queue: Object.values(Z), inputs: { 'drv-fin_T_missing_77-1': '1.5B', 'newsfix-rev-news-1798650000001': 'f' } }), R = d.DataReview, t0 = '2026-12-30T19:01:00.000Z';
+  d.tick();
+  const steps = [
+    ['person', () => R.person(Z.person.id, 'same'), 'yes', 'same', 'Same person'], ['person2', () => R.person(Z.person2.id, 'different'), 'no', 'different', 'Different people'],
+    ['holder', () => R.holder(Z.holder.id, 'yes'), 'yes', 'yes', 'Management'],
+    ['manual', () => R.done(Z.manual.id), 'yes', 'keep', 'Kept yours, 51.00B'], ['manual2', () => R.useSec(Z.manual2.id), 'chg', 'sec', "Used the SEC's 4.34 in place of yours"],
+    ['disagree', () => R.done(Z.disagree.id), 'yes', 'keep', 'Kept the SEC figure, 47.00B'], ['disagree2', () => R.useYahoo(Z.disagree2.id), 'chg', 'yahoo', "Used Yahoo's 92.00B in place of the SEC's 91.00B"],
+    ['wrap', () => R.done(Z.wrap.id), 'seen', 'reviewed', 'Marked reviewed'],
+    ['post', () => d.reviewConfirm('post-1', 'bullish'), 'yes', 'bullish', 'Bullish'], ['post2', () => d.reviewConfirm('post-2', 'bearish'), 'chg', 'bearish', 'Bearish, where the model read bullish'], ['which', () => d.reviewDismiss('post-3'), 'seen', 'skip', 'Skipped'],
+    ['news', () => d.reviewNewsConfirm(Z.news.id), 'yes', 'correct', 'All correct: AAPL'], ['news2', () => d.reviewNewsFix(Z.news2.id), 'chg', 'ticker', 'Ticker fixed to F'], ['news3', () => d.reviewNewsBad(Z.news3.id), 'no', 'bad', 'Bad article, hidden from future pulls'],
+    ['edit', () => d.reviewFieldEditApprove(Z.edit.id), 'yes', 'approve', 'Approved and verified'], ['edit2', () => d.reviewFieldEditReject(Z.edit2.id), 'no', 'revert', 'Reverted to the source'],
+    ['thesis', () => d.reviewThesisConfirm(Z.thesis.id), 'yes', 'correct', 'Correct'], ['thesis2', () => d.reviewThesisFixTicker(Z.thesis2.id, 'mu'), 'chg', 'ticker', 'Ticker changed to MU, was MV'],
+    ['thesis3', () => d.reviewThesisFlip(Z.thesis3.id), 'chg', 'flip', 'Direction flipped to below'], ['thesis4', () => d.reviewThesisDelete(Z.thesis4.id), 'no', 'delete', 'Thesis deleted'],
+    ['fix', () => d.reviewGenericOption(Z.fix.id, 0), 'yes', 'approveNewsFix', 'Approve fix'], ['fix2', () => d.reviewGenericOption(Z.fix2.id, 1), 'no', 'revertNewsFix', 'Revert'], ['grade', () => d.reviewDismiss(Z.grade.id, 'ok'), 'yes', 'ok', 'OK, confirmed'],
+  ];
+  assert.deepStrictEqual(new Set(steps.map(s => s[0]).concat('missing')), new Set(Object.keys(Z)), 'every kind is answered here');
+  for (const [k, press, v, a, w] of steps) {
+    const at = new d.Date().toISOString(), n = d.log().length;
+    press();
+    const r = d.log().find(x => x.id === Z[k].id);
+    assert.ok(r && d.log().length === n + 1, k);
+    assert.deepStrictEqual([r.v, r.a, r.w, r.at, r.how], [v, a, w, at, undefined], k);
+    assert.ok(r.q && r.k === (Z[k].kind || Z[k].type) && (r.t || '') === (Z[k].ticker || Z[k].matchedTicker || Z[k].primaryTicker || ''), k + ' ' + JSON.stringify(r));
+    assert.strictEqual(d.loadReviewResolved()[Z[k].id], at, 'reviewResolved: the id and its time, as before');
+    await null; d.tick();
+  }
+  // a card with three open fields: two answers leave it open, the last one closes it - three records, none lost
+  R.suggested(Z.missing.id, 0); d.tick(); R.save(Z.missing.id); d.tick();
+  assert.ok(!d.loadReviewResolved()[Z.missing.id], 'still open');
+  R.na(Z.missing.id, 0);
+  const m = d.log().filter(r => r.id === Z.missing.id).map(r => [r.v, r.a, r.w, r.left || 0, r.ref.fix.join()]);
+  assert.deepStrictEqual(m, [
+    ['yes', 'suggested', 'Used the suggested value. Inventory, quarter ending 2026-09-30: 2.27B', 2, 'balanceQuarterly|2026-09-30|inventory'],
+    ['chg', 'value', 'Entered Selling expenses, year ending 2025-12-31: 1.50B', 1, 'income|2025-12-31|sellingExpenses'],
+    ['no', 'na', 'Marked not applicable: Gross profit, year ending 2025-12-31', 0, 'income|2025-12-31|grossProfit']]);
+  // what an undo needs is in the record, and people_review.py's ids are what they were
+  const by = id => d.log().find(r => r.id === id);
+  assert.deepStrictEqual([by(Z.person.id).ref.names.join(' / '), by(Z.edit.id).ref.fields[0], by(Z.thesis.id).ref.thesis, by(Z.manual2.id).ref.fix[0], by(Z.fix2.id).ref.key], ['J. E. Davis / James E. Davis', 'sector', 't1', 'income|2026-05-31|epsdiluted', 'https://x/8']);
+  const keys = Object.keys(d.loadReviewResolved()).filter(k => /^(person|holder):/.test(k)).sort();
+  assert.deepStrictEqual(keys, ['holder:TSLA:elon-musk', 'holder:TSLA:elon-musk#yes', 'person:A:adam-elinoff+adam-elinoff-stewart', 'person:A:adam-elinoff+adam-elinoff-stewart#different', 'person:DGX:davis+davis-james', 'person:DGX:davis+davis-james#same']);
+  assert.strictEqual(d.loadReviewQueue().length, 0); assert.ok(d.log().every(r => r.at >= t0));
+});
+
+test('Z369 one press for many items is marked in bulk, and an item that leaves without an answer says so - no answer is guessed', async () => {
+  const Z = Z369;
+  let d = reviewDevice({ queue: [Z.wrap, Z.person, Z.manual, Object.assign({}, Z.wrap, { id: 'wrap:other:2026-12-30' })] }), by = id => d.log().find(r => r.id === id);
+  await d.DataReview.doneShown();
+  assert.deepStrictEqual(d.log().map(r => [r.k, r.v, r.w, r.how, (r.items || [r]).map(x => x.id).join()]), [['wrap', 'seen', 'Marked reviewed', 'bulk', Z.wrap.id + ',wrap:other:2026-12-30'], ['manual', 'seen', 'Marked reviewed', 'bulk', Z.manual.id]], 'three reviewed at once, the question left open');
+  assert.strictEqual(d.loadReviewQueue().length, 1);
+  await null; d.tick(); d.DataReview.person(Z.person.id, 'same');
+  assert.strictEqual(by(Z.person.id).how, undefined, 'the next one is one by one again');
+  // two cards with Yahoo's figure, each value kept beside its card
+  d = reviewDevice({ queue: [Z.disagree, Z.disagree2] }); await d.DataReview.useYahooShown();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(d.log().map(r => [r.v, r.a, r.w, r.items.map(x => [x.t, x.w, x.ref.fix[0]])]))), [['chg', 'yahoo', "Used Yahoo's figures", [['KO', "Used Yahoo's 46.00B in place of the SEC's 47.00B", 'income|2025-12-31|revenue'], ['PEP', "Used Yahoo's 92.00B in place of the SEC's 91.00B", 'income|2025-12-31|revenue']]]]);
+  // everything pending at once: one record per kind, 300 articles in one of them, each still findable and counted
+  const lots = Array.from({ length: 300 }, (_, i) => Object.assign({}, Z.news, { id: `rev-news-${1798650001000 + i}`, headline: `Headline ${i} of the day`, matchedTicker: 'T' + i, articleKey: 'https://x/n' + i, url: 'https://x/n' + i, allTickers: ['T' + i] }));
+  d = reviewDevice({ queue: [Z.post, Z.which, Z.edit, Z.thesis, Z.fix, Z.grade, Z.person, ...lots] });
+  await d.reviewAutoApproveAll();
+  assert.ok(d.log().length === 7 && d.log().every(r => r.how === 'bulk' && r.v === 'yes'), JSON.stringify(d.log().map(r => [r.k, r.v, r.w, r.how])));
+  const big = d.log().find(r => r.items); assert.ok(big.k === 'news' && big.items.length === 300 && big.w === 'All correct' && JSON.stringify(big).length < 30000);
+  d.ReviewLog.go('answered'); let h = d.bodyEl.innerHTML;
+  assert.ok(/Answered · <span id="rvl-n-answered">306</.test(h) && /<summary[^>]*>300 items in one press</.test(h) && /Accepted · 306/.test(h) && /The first 200 of 300/.test(h));
+  d.bodyEl.innerHTML = ''; d.ReviewLog.search('t271 headline'); d.renderReviewHub(); h = d.bodyEl.innerHTML;
+  assert.ok(/<details open[\s\S]*1 item found of 300 in one press[\s\S]*Headline 271 of the day/.test(h) && /Accepted · 1</.test(h) && !/Headline 27 of/.test(h));
+  assert.strictEqual(d.ReviewLog.absorb(), 0, 'the cards of a press have their record: no date-only rows beside it');
+  assert.strictEqual(by(Z.which.id).w, 'Approved as read: META'); assert.strictEqual(by(Z.grade.id).w, 'Approved as shown');
+  d = reviewDevice({ queue: [Z.edit, Z.edit2] }); d.checked = [{ dataset: { rev: Z.edit.id } }]; d.reviewApproveSelected();
+  assert.deepStrictEqual(d.log().map(r => [r.v, r.how]), [['yes', undefined]], 'one ticked item is one by one');
+  // an edit made again before the first was answered, and an item pushed out by the queue's 500 limit
+  d = reviewDevice({}); d.recordFieldEdit('GE', 'sector', 'Industrials', { oldValue: 'Energy' }); d.tick(); d.recordFieldEdit('GE', 'sector', 'Aerospace', { oldValue: 'Industrials' });
+  assert.deepStrictEqual(d.log().map(r => [r.v, r.a, r.x]), [['none', 'replaced', 'sector: Energy → Industrials']]);
+  await null; d.saveReviewQueue([]);
+  assert.deepStrictEqual([d.log()[1].v, d.log()[1].w], ['none', 'Left Review without an answer']);
+  d.ReviewLog.go('answered');
+  assert.ok(/Nothing answered yet/.test(d.bodyEl.innerHTML) && /Left without an answer · 2/.test(d.bodyEl.innerHTML), 'not counted as answered');
+});
+
+test('Z369 the history has no 120-day cut, and what was decided before it shows its date and what the id tells, never a guess', () => {
+  const at = '2026-12-20T15:00:00.000Z', d = reviewDevice({ resolved: { 'person:DGX:davis+davis-james': at, 'person:DGX:davis+davis-james#same': '2026-12-20T14:59:59.990Z', 'person:GE:a-b+a-c': at, 'holder:TSLA:elon-musk': at, 'holder:TSLA:elon-musk#no': at,
+    'fin:AVGO:manual:abc': at, 'fin:JNJ:stale:x': at, 'wrap:stale-cpi:2026-12-18': at, 'rev-fieldedit-BRK-B-1798650000000': at, 'rev-news-1798650000000': at, 'rev-1798650000000': at, 'ledger:BRK-B-2026-10-29-runner-1-opt:exit-stale-quote': at, 'xchk:MU:eps:2026-11-30': at, 'symbols:TRAPP2-2:01ab': at, 'post-77': at } });
+  d.ReviewLog.go('answered');
+  const L = d.log(), r = id => { const x = L.filter(y => y.id === id); assert.strictEqual(x.length, 1, id); return x[0]; }, g = id => [r(id).k, r(id).t || '', r(id).v || '', r(id).w || ''];
+  assert.ok(L.length === 13 && L.every(x => x.old === 1));
+  assert.deepStrictEqual(g('person:DGX:davis+davis-james'), ['person', 'DGX', 'yes', 'Same person']); assert.strictEqual(r('person:DGX:davis+davis-james').at, at);
+  assert.deepStrictEqual(g('person:GE:a-b+a-c'), ['person', 'GE', '', ''], 'a bare Reviewed: no answer'); assert.deepStrictEqual(g('holder:TSLA:elon-musk'), ['holder', 'TSLA', 'no', 'Outside holder']);
+  assert.deepStrictEqual([g('fin:AVGO:manual:abc'), g('fin:JNJ:stale:x'), g('wrap:stale-cpi:2026-12-18'), g('rev-fieldedit-BRK-B-1798650000000'), g('rev-news-1798650000000'), g('rev-1798650000000'), g('ledger:BRK-B-2026-10-29-runner-1-opt:exit-stale-quote'), g('xchk:MU:eps:2026-11-30'), g('symbols:TRAPP2-2:01ab'), g('post-77')].map(x => x.join('|')),
+    ['manual|AVGO||', 'fin|JNJ||', 'wrap|||', 'fieldEdit|BRK-B||', 'news|||', 'fieldEdit|||', 'ledger|BRK-B||', 'xchk|MU||', 'symbols|||', 'other|||']);
+  const h = d.bodyEl.innerHTML;
+  assert.ok(/13 older answers from before this page: only the item&#39;s id and the date were kept|13 older answers from before this page: only the item's id and the date were kept/.test(h) && /Answer not saved · 11/.test(h) && (h.match(/your answer weren't saved at the time/g) || []).length === 11, 'said plainly');
+  // half a year on: reviewResolved forgets, the history doesn't
+  d.tick(200 * 864e5); d.saveReviewResolved(d.loadReviewResolved());
+  assert.strictEqual(Object.keys(d.loadReviewResolved()).length, 0, 'reviewResolved keeps its 120 days');
+  d.ReviewLog.mergeIn([]); assert.strictEqual(d.log().length, 13);
+  // the real record of the same decision arrives from another device: it takes the date-only row's place
+  d.ReviewLog.mergeIn([{ id: 'rev-news-1798650000000', at, k: 'news', q: 'Apple opens a store', v: 'yes', a: 'correct', w: 'All correct: AAPL' }]);
+  assert.deepStrictEqual(d.log().filter(x => x.id === 'rev-news-1798650000000').map(x => [x.w, x.old]), [['All correct: AAPL', undefined]]);
+});
+
+test('Z369 two devices keep both histories: a push joins what the file holds first, whichever way it saves, and never replaces a file it could not read', async () => {
+  const Z = Z369, ids = x => x.map(r => r.id).sort(), file = gh => ids(JSON.parse(gh.text).reviewHistory);
+  for (const [how, opt] of [['pushXtrappToGitHub', {}], ['pushXtrappToGitHub', { big: true }], ['_ghCommit', {}], ['_ghCommit', { big: true }]]) {
+    const gh = Object.assign({}, opt), A = reviewDevice({ gh, queue: [Z.person, Z.news] }), B = reviewDevice({ gh, queue: [Z.holder] });
+    const push = d => how === '_ghCommit' ? d._ghCommit({ repo: 'XTRAPP', path: 'data/xtrapp_data.json', branch: 'main' }, d._buildXtrappPayload(), 'x') : d.pushXtrappToGitHub({ auto: true });
+    A.DataReview.person(Z.person.id, 'different'); assert.strictEqual(await push(A), true);
+    // B has not loaded A's answer, and saves over the whole file
+    B.tick(5000); B.DataReview.holder(Z.holder.id, 'yes'); assert.strictEqual(await push(B), true);
+    assert.deepStrictEqual(file(gh), [Z.holder.id, Z.person.id], how + JSON.stringify(opt) + ' keeps both');
+    assert.deepStrictEqual(ids(B.log()), [Z.holder.id, Z.person.id], 'and B now has A\'s');
+    A.tick(9000); A.reviewNewsBad(Z.news.id); A.load();
+    assert.deepStrictEqual(ids(A.log()), [Z.holder.id, Z.person.id, Z.news.id].sort(), 'A learns B\'s on load, its own unsent answer stays');
+    assert.strictEqual(A.log().find(r => r.id === Z.person.id).w, 'Different people');
+    await push(A); B.load(); assert.deepStrictEqual(B.log(), A.log(), 'the same list on both');
+  }
+  // the file can't be read: nothing is replaced, and the answer waits on the device
+  const gh = { big: true }, A = reviewDevice({ gh, queue: [Z.person] }), B = reviewDevice({ gh, queue: [Z.holder] });
+  A.DataReview.person(Z.person.id, 'same'); await A.pushXtrappToGitHub({ auto: true });
+  gh.rawFails = true; const was = gh.text; B.DataReview.holder(Z.holder.id, 'no');
+  assert.strictEqual(await B.pushXtrappToGitHub({ auto: true }), false); assert.strictEqual(gh.text, was); assert.ok(/HTTP 502/.test(B._xtSync.lastError) && B.log().length === 1);
+  // a broken file has nothing to keep and doesn't stop the save; another repo's file is left alone
+  const g2 = { text: '{broken', n: 1 }, C = reviewDevice({ gh: g2, queue: [Z.holder] }); C.DataReview.holder(Z.holder.id, 'no');
+  assert.strictEqual(await C.pushXtrappToGitHub({ auto: true }), true); assert.deepStrictEqual(file(g2), [Z.holder.id]);
+  assert.strictEqual(await C._xtKeepHistory({ positions: [] }, { content: '', encoding: 'none' }, 'https://x', {}), false);
+});
+
+test('Z369 the Answered view: the owner\'s device only, newest first, accepted and declined apart, search and filters, no button that does nothing', async () => {
+  const Z = Z369, fresh = o => { const d = reviewDevice(Object.assign({ queue: [Z.person, Z.person2, Z.post, Z.news3, Z.edit, Z.wrap] }, o)); d.DataReview.person(Z.person.id, 'same'); d.tick(); d.DataReview.person(Z.person2.id, 'different'); d.tick(); d.reviewConfirm('post-1', 'bullish'); d.tick(); d.reviewNewsBad(Z.news3.id); return d; };
+  const v = fresh({ owner: false, token: '' });                              // a visitor: not one trace on the page, whatever is pressed
+  v.renderReviewHub(); assert.ok(/PENDING REVIEW/.test(v.bodyEl.innerHTML) && !/rvl|ReviewLog|Answered|ANSWERED/.test(v.bodyEl.innerHTML));
+  v.ReviewLog.go('answered'); assert.ok(!/rvl|ReviewLog|Answered|ANSWERED/.test(v.bodyEl.innerHTML) && v.ReviewLog.tabs(3) === '');
+  const d = fresh(), html = () => { d.bodyEl.innerHTML = ''; d.renderReviewHub(); return d.bodyEl.innerHTML; }, rows = h => [...h.matchAll(/<div class="company-card rvl-row" data-rvl="([^"]*)" data-at="[^"]*" data-answer="([^"]*)"/g)].map(m => m[1] + ' ' + m[2]);
+  assert.ok(/To decide · <span id="rvl-n-open">2</.test(html()) && /Answered · <span id="rvl-n-answered">4</.test(html()) && /PENDING REVIEW/.test(html()), 'the switch sits on top of the hub');
+  d.ReviewLog.go('answered');
+  assert.ok(!/PENDING REVIEW|LEXICON/.test(html()));
+  assert.deepStrictEqual(rows(html()), [Z.news3.id + ' bad', 'post-1 bullish', Z.person2.id + ' different', Z.person.id + ' same'], 'newest first');
+  assert.ok(/✓ Accepted<\/span>[\s\S]{0,200}One person or two · DGX[\s\S]{0,300}Dec 30, 2026, 2:00 PM ET[\s\S]{0,400}J\. E\. Davis[\s\S]{0,700}Your answer: <b[^>]*>Same person</.test(html()));
+  assert.ok(html().includes('&quot;NVDA to $500 &lt;b&gt;soon&lt;/b&gt;&quot;') && !html().includes('<b>soon'), 'a card\'s text is text');
+  assert.ok(/All · 4[\s\S]*Accepted · 2[\s\S]*Declined · 2[\s\S]*Changed · 0/.test(html()));
+  d.ReviewLog.answer('no'); assert.deepStrictEqual(rows(html()), [Z.news3.id + ' bad', Z.person2.id + ' different']);
+  d.ReviewLog.kind('person'); assert.deepStrictEqual(rows(html()), [Z.person2.id + ' different']); assert.ok(/<option value="person" selected>One person or two · 2</.test(html()));
+  d.ReviewLog.answer('all'); d.ReviewLog.search('davis SAME'); assert.deepStrictEqual(rows(html()), [Z.person.id + ' same']); d.ReviewLog.search('zzz'); assert.ok(/Nothing answered fits this search and filter/.test(html()));
+  d.ReviewLog.search(''); d.ReviewLog.kind('all');
+  const list = h => h.slice(h.indexOf('id="rvl-list"'));
+  assert.ok(!/<button/.test(list(html())), 'no button on a row until there is one that works');
+  d.ReviewLog.rowAction = r => (r.k === 'person' ? `<button>Undo ${r.a}</button>` : ''); assert.strictEqual((list(html()).match(/<button>Undo/g) || []).length, 2, 'the place for the undo (entry 168)'); d.ReviewLog.rowAction = null;
+  // answered twice: both stay, the older one says so; details beside an answer (a role, dates, a source) show when they are there
+  d.tick(); d.ReviewLog.add({ id: Z.person.id, k: 'person', t: 'DGX', q: 'x', v: 'no', a: 'different', w: 'Different people' });
+  assert.ok(rows(html()).filter(x => x.startsWith(Z.person.id)).length === 2 && (html().match(/You answered this again on Dec 30, 2026/g) || []).length === 1);
+  const say = (id, more) => { d.localStorage.setItem('valuatio.reviewQueue.v1', JSON.stringify([Object.assign({}, Z.holder, { id })])); d.ReviewLog.say(id, { v: 'yes', a: 'yes', w: 'Management', more }); d.saveReviewQueue([]); return d.log().find(r => r.id === id); };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(say('holder:TV:a', { role: ' Chairman ', status: 'current', from: 1997, source: 'https://www.forbes.com/profile/x/?a=1', note: '', other: 1 }).more)), { role: 'Chairman', status: 'current', from: '1997', source: 'https://www.forbes.com/profile/x/?a=1' });
+  assert.ok(/Role: Chairman \(current\), since 1997 · source <a href="https:\/\/www\.forbes\.com\/profile\/x\/\?a=1"[^>]*>forbes\.com</.test(html()));
+  assert.strictEqual(say('holder:TV:b', { source: 'javascript:alert(1)', status: 'maybe' }).more, undefined, 'a link only as https, current or former only');
+  // signed out on the Answered view: the next draw is the plain hub
+  d.owner = false; assert.ok(!/rvl/.test(html()) && /Nothing pending review/.test(html()));
+});
+
+test('Z369 the history stays small on a device: the oldest lose their details, never the answer or the date; XTRAPP keeps them whole; a full storage loses nothing', async () => {
+  const at = i => new Date(Date.parse('2026-01-01T00:00:00Z') + i * 36e5).toISOString(), many = Array.from({ length: 2000 }, (_, i) => ({ id: `person:T${i}:a-b+a-c`, at: at(i), k: 'person', t: 'T' + i, q: `T${i}: one person or two? 'Aaaaaaa Bbbbbbbbb' and 'Aaaaaaa Cccccccc'`, x: 'x'.repeat(200), v: 'yes', a: 'same', w: 'Same person', ref: { names: ['a', 'b'] } }));
+  const gh = {}, d = reviewDevice({ gh, queue: [Z369.holder] }); d.ReviewLog.save(many);
+  let L = d.log();
+  assert.ok(d.store['valuatio.reviewHistory.v1'].length < 440000 && L.length === 2000, 'all 2,000: ' + d.store['valuatio.reviewHistory.v1'].length);
+  assert.ok(L[0].s === 1 && !L[0].x && L.every((r, i) => r.a === 'same' && r.at === at(i) && r.t === 'T' + i) && L.slice(-100).every(r => r.x && !r.s));
+  gh.text = JSON.stringify({ _schema: 'valuatio-xtrapp-v1', reviewHistory: many }); gh.n = 1;
+  d.DataReview.holder(Z369.holder.id, 'yes'); assert.strictEqual(await d.pushXtrappToGitHub({ auto: true }), true);
+  const F = JSON.parse(gh.text).reviewHistory; assert.ok(F.length === 2001 && F.filter(r => r.k === 'person').every(r => r.x && !r.s), 'the file keeps every record whole');
+  assert.ok(d.log().length === 2001 && d.log()[0].s === 1);
+  const f = reviewDevice({ queue: [Z369.holder] }); f.full = 60; f.DataReview.holder(Z369.holder.id, 'yes');
+  // a press over 9,000 articles: on a device the list goes last, its count stays
+  const p = reviewDevice({ queue: [] }); p.ReviewLog.save([{ id: 'bulk:news:correct:1', at: at(0), k: 'news', v: 'yes', a: 'correct', w: 'All correct', how: 'bulk', items: Array.from({ length: 9000 }, (_, i) => ({ id: `rev-news-${1798650001000 + i}`, t: 'T' + i, q: 'Headline '.repeat(9) })) }].concat(many.slice(1, 101)));
+  assert.ok(p.log()[0].n === 9000 && !p.log()[0].items && p.store['valuatio.reviewHistory.v1'].length < 300000); p.ReviewLog.go('answered'); p.ReviewLog.kind('news'); p.bodyEl.innerHTML = ''; p.renderReviewHub(); assert.ok(/9,000 items in one press/.test(p.bodyEl.innerHTML) && /XTRAPP keeps the whole record/.test(p.bodyEl.innerHTML));
+  assert.ok(!f.store['valuatio.reviewHistory.v1'] && f._buildXtrappPayload().reviewHistory.length === 1, 'refused by the browser: still on its way to XTRAPP'); f.ReviewLog.go('answered'); assert.ok(/storage is full/.test(f.bodyEl.innerHTML));
+});
+
+test('Z369 wiring - the file loads before app.js, the builds match, and the history rides only in XTRAPP', () => {
+  const ix = src('index.html'), app = src('app.js');
+  assert.ok(ix.indexOf('<script src="reviewlog.js?v=20260615z369"></script>') > 0 && ix.indexOf('src="reviewlog.js') < ix.indexOf('src="app.js?v='));
+  assert.ok(/datareview\.js\?v=20260615z(369|3[7-9]\d)/.test(ix) && !src('datareview.js').includes('reviewDismiss(id);'));
+  assert.ok(!app.includes('reviewDismiss(\'${q.id}\')">✓ OK'), 'OK and Skip are two answers');
+  assert.strictEqual((app.match(/reviewHistory:/g) || []).length, 1, 'one payload carries it'); assert.ok(app.includes('window.ReviewLog.mergeIn(j.reviewHistory)'));
+  assert.ok(!/fetch\(|supabase/i.test(src('reviewlog.js').replace(/^\s*\/\/.*$/gm, '')), 'the module sends nothing anywhere itself');
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;
