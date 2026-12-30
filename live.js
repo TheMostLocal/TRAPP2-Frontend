@@ -30,7 +30,8 @@
     const ctl = typeof AbortController === 'function' ? new AbortController() : null;
     const tm = ctl ? setTimeout(() => ctl.abort(), ms) : null;
     try {
-      const r = await fetch(p.u + path, { headers: { apikey: p.a, Authorization: 'Bearer ' + p.a, Accept: 'application/json' }, cache: 'no-store', signal: ctl ? ctl.signal : undefined });
+      // z345 (⏰ 168 (a)): the key on apikey; Bearer only when it is a legacy JWT (a new sb_publishable_ key is not)
+      const r = await fetch(p.u + path, { headers: Object.assign((k => (/^eyJ[\w-]*\.[\w-]+\.[\w-]+$/.test(String(k || '')) ? { apikey: k, Authorization: 'Bearer ' + k } : { apikey: k }))(p.a), { Accept: 'application/json' }), cache: 'no-store', signal: ctl ? ctl.signal : undefined });
       return r.ok ? await r.json() : null;
     } catch (e) { return null; } finally { if (tm) clearTimeout(tm); }
   }

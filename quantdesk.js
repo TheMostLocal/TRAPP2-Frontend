@@ -32,7 +32,8 @@
       const u = (an || (typeof getSupabaseUrl === 'function' ? getSupabaseUrl() : '') || '').replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
       const a = an ? (typeof getAnalyticsSupabaseAnon === 'function' ? getAnalyticsSupabaseAnon() : '') : (typeof getSupabaseAnon === 'function' ? getSupabaseAnon() : '');
       if (!u || !a) return null;
-      const r = await fetch(u + path, { headers: { apikey: a, Authorization: 'Bearer ' + a }, cache: 'no-store' });
+      // z345 (⏰ 168 (a)): the key on apikey; Bearer only when it is a legacy JWT (a new sb_publishable_ key is not)
+      const r = await fetch(u + path, { headers: (k => (/^eyJ[\w-]*\.[\w-]+\.[\w-]+$/.test(String(k || '')) ? { apikey: k, Authorization: 'Bearer ' + k } : { apikey: k }))(a), cache: 'no-store' });
       return r.ok ? await r.json() : null;
     } catch (e) { return null; }
   }
@@ -71,7 +72,7 @@
       const u = (an || (typeof getSupabaseUrl === 'function' ? getSupabaseUrl() : '') || '').replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
       const a = an ? (typeof getAnalyticsSupabaseAnon === 'function' ? getAnalyticsSupabaseAnon() : '') : (typeof getSupabaseAnon === 'function' ? getSupabaseAnon() : '');
       if (!u || !a) return null;
-      const res = await fetch(u + path, { method: 'HEAD', headers: { apikey: a, Authorization: 'Bearer ' + a, Prefer: 'count=exact', Range: '0-0' }, cache: 'no-store' });
+      const res = await fetch(u + path, { method: 'HEAD', headers: Object.assign((k => (/^eyJ[\w-]*\.[\w-]+\.[\w-]+$/.test(String(k || '')) ? { apikey: k, Authorization: 'Bearer ' + k } : { apikey: k }))(a), { Prefer: 'count=exact', Range: '0-0' }), cache: 'no-store' });   // z345
       const m = /\/(\d+)\s*$/.exec(res.headers.get('content-range') || '');
       return m ? +m[1] : null;
     } catch (e) { return null; }

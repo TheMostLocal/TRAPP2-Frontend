@@ -597,12 +597,13 @@ test('Z244 only the owner\'s device writes analytics_kv - a visitor\'s app (publ
   assert.strictEqual(sent.length, 1);
   assert.strictEqual(sent[0][1][0].key, 'probability:NVDA');
   // signed in as the owner and the analytics tables in the PORT project: the write carries the owner's session, else the anon key
-  const hdr = (sess, portUrl) => load(['_analyticsWriteHeaders'], { globals: {
-    getAnalyticsSupabaseAnon: () => 'anon-key', _portAuthGet: () => sess, getPortSupabaseUrl: () => portUrl, getAnalyticsSupabaseUrl: () => 'https://gixs.supabase.co' } })._analyticsWriteHeaders();
+  const ANON = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.YW5vbg';   // z345: a legacy (JWT) anon key keeps Bearer; see Z345
+  const hdr = (sess, portUrl) => load(['_sbIsJwt', '_sbAuthHeaders', '_analyticsWriteHeaders'], { globals: {
+    getAnalyticsSupabaseAnon: () => ANON, _portAuthGet: () => sess, getPortSupabaseUrl: () => portUrl, getAnalyticsSupabaseUrl: () => 'https://gixs.supabase.co' } })._analyticsWriteHeaders();
   assert.strictEqual(hdr({ access_token: 'owner-jwt' }, 'https://gixs.supabase.co').Authorization, 'Bearer owner-jwt');
-  assert.strictEqual(hdr({ access_token: 'owner-jwt' }, 'https://other.supabase.co').Authorization, 'Bearer anon-key');
-  assert.strictEqual(hdr(null, 'https://gixs.supabase.co').Authorization, 'Bearer anon-key');
-  assert.strictEqual(hdr(null, '').apikey, 'anon-key');
+  assert.strictEqual(hdr({ access_token: 'owner-jwt' }, 'https://other.supabase.co').Authorization, 'Bearer ' + ANON);
+  assert.strictEqual(hdr(null, 'https://gixs.supabase.co').Authorization, 'Bearer ' + ANON);
+  assert.strictEqual(hdr(null, '').apikey, ANON);
   assert.ok(/not-owner/.test(src('pages/probability.js')), 'the Calls sync button says why nothing was sent');
 });
 
@@ -1151,7 +1152,7 @@ test('Z317 what is missing is said: no yearly block yet, a market without a year
 test('Z317 the tab, the report and the versions', () => {
   const s = src('wrap.js'), h = src('index.html'), L = yearTab().lines(YR());
   assert.ok(s.includes("['yearly', 'Yearly']") && s.includes("window.WrapYear.view(w)") && s.includes('window.WrapYear.lines(w)'));
-  assert.ok(h.indexOf('wrapyear.js?v=') > 0 && h.indexOf('wrapyear.js?v=') < h.indexOf('"wrap.js?v=') && h.includes('"wrap.js?v=20260615z317"'));
+  assert.ok(h.indexOf('wrapyear.js?v=') > 0 && h.indexOf('wrapyear.js?v=') < h.indexOf('"wrap.js?v=') && /"wrap\.js\?v=20260615z(31[7-9]|3[2-9]\d)"/.test(h));
   assert.ok(L[1].startsWith('YEARLY - 2026 (to date) (2025-12-31 -> 2026-12-24, 247 sessions)') && L.some(x => x.startsWith('LAST YEAR - 2025: the S&P 500 +16.39%')));
 });
 
@@ -1838,7 +1839,7 @@ test('z285 the management card names the proxy it read; board reasons show with 
   assert.ok(S.mgmtHtml('IMMX', m).includes('proxy (DEF 14A) 2026-04-20 unreadable'));
   delete m.window.proxy;
   assert.ok(S.mgmtHtml('IMMX', m).includes('no proxy (DEF 14A) read yet'));
-  assert.ok(/secfilings\.js\?v=20260615z2(8[5-9]|9\d)/.test(src('index.html')));   // z285 or later
+  assert.ok(/secfilings\.js\?v=20260615z(2(8[5-9]|9\d)|3\d\d)/.test(src('index.html')));   // z285 or later
 });
 
 test('z286 the management score from Supabase first, the GitHub shard as the fallback', async () => {
@@ -2092,7 +2093,7 @@ test('z289 segments: parts under their parent on the filings card; revenue by pl
   assert.ok(card.includes('data-geo="1"'), card.slice(0, 300));
   const b = src('businessweb.js');
   assert.ok(b.includes("['china', 'Revenue from China (10-Q / 10-K)', r => r.china > 0]") && b.includes("th('companies', 'china', 'China %'") && /colspan="1[6-9]"/.test(b));   // z290 added a column
-  assert.ok(+((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 289 && src('index.html').includes('secfilings.js?v=20260615z289'));
+  assert.ok(+((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 289 && /secfilings\.js\?v=20260615z(289|29\d|3\d\d)/.test(src('index.html')));
 });
 
 test('z290 the bot records the Business Web on each trade (context only); the Bets strip shows its grades; the books\' ETFs column', async () => {
@@ -3422,7 +3423,7 @@ function fakeAuth() {
   const reply = (status, j) => ({ ok: status < 300, status, json: async () => { if (j === undefined) throw new Error('no body'); return j; } });
   const grant = (id, user) => { const t = ++n, s = sessions.get(id) || { user, access: [] }; s.access.push(`at-${t}`); s.refresh = `rt-${t}`; sessions.set(id, s); return { access_token: `at-${t}`, refresh_token: `rt-${t}`, expires_in: 3600, user: { id: user, email: `${user}@example.com` } }; };
   srv.fetch = async (url, opt) => {
-    const u = new URL(url), method = (opt && opt.method) || 'GET', path = u.pathname, bearer = opt.headers.Authorization.replace('Bearer ', '');
+    const u = new URL(url), method = (opt && opt.method) || 'GET', path = u.pathname, bearer = (opt.headers.Authorization || '').replace('Bearer ', '');   // z345: a non-JWT key sends no Bearer (sign-in / refresh don't need one)
     log.push(`${method} ${path}${u.search}`);
     if (srv.down) throw new TypeError('Failed to fetch');
     const mine = [...sessions].find(([, s]) => s.access.includes(bearer));
@@ -3458,7 +3459,7 @@ function authBrowser(srv) {
   localStorage.setItem('valuatio.cashPosition.v1', '94640');
   localStorage.setItem('valuatio.sheet.url', 'https://sheet.example/a.csv');
   const names = ['getPortSupabaseUrl', 'getPortSupabaseAnon', 'portSupabaseConfigured', '_portAuthGet', '_portAuthSave', 'portAuthSignedIn', 'portAuthEmail',
-    '_portAuthPost', '_portAuthErr', 'portAuthEnsureFresh', 'portAuthSignIn', 'portAuthSignOut', 'portAuthRender'];
+    '_sbIsJwt', '_sbAuthHeaders', '_portAuthPost', '_portAuthErr', 'portAuthEnsureFresh', 'portAuthSignIn', 'portAuthSignOut', 'portAuthRender'];
   const f = load(names, { pre: Z312_CONSTS.join('\n') + '\nlet _portAuthRefreshing = null;', globals: { localStorage, fetch: srv.fetch, document: { getElementById: el } } });
   const btn = /\ndocument\.getElementById\('port-auth-signout-btn'\)\?\.addEventListener\([\s\S]*?\n\}\);\n/.exec(src('app.js'))[0];
   new Function('document', 'portAuthSignOut', 'portAuthRender', 'flashStatus', btn)({ getElementById: el }, f.portAuthSignOut, f.portAuthRender, m => said.push(m));
@@ -4150,7 +4151,7 @@ test('Z332 the calendar: a phone grid, the Fed decision\'s result, report number
   const c = src('calendar.js');
   assert.ok(c.includes("['ALL', 'Every company']") && c.includes('function fedResult(o)') && c.includes('function numbers(r)'));
   assert.ok(c.includes('.cal-mini{display:block') && c.includes('.cal-full{display:none}') && c.includes('.cal-rep{display:none}'));
-  assert.ok(/calendar\.js\?v=20260615z33\d/.test(src('index.html')) && /quantdesk\.js\?v=20260615z33\d/.test(src('index.html')) && /headcount\.js\?v=20260615z33\d/.test(src('index.html')));
+  assert.ok(/calendar\.js\?v=20260615z33\d/.test(src('index.html')) && /quantdesk\.js\?v=20260615z3[3-9]\d/.test(src('index.html')) && /headcount\.js\?v=20260615z33\d/.test(src('index.html')));
   assert.ok(/const VALUATIO_BUILD = '20260615z33\d'/.test(src('app.js')));
 });
 
@@ -4548,6 +4549,42 @@ test('Z344 SR-199: Communication Services is XLC and Materials is XLB (they were
   assert.ok(/XLC:\s+\['META'/.test(app) && /XLB:\s+\['LIN'/.test(app));
   assert.ok(app.includes("const useKey = fredKey || (viaKeyProxy ? KEY_VIA_PROXY : '');"));
   assert.ok(!/add a free FRED API key|Add a FRED API key|Add a free FRED API key/.test(app), 'no prompt asks the user for a FRED key');
+});
+
+// ------------------------------------------------------------------------------------------------ z345 ---
+test("Z345 Supabase keys (STATUS ⏰ 168 (a)): the key always on apikey; Bearer = a session's token, or the key itself only when it is a legacy JWT", () => {
+  const LEGACY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.c2lnbmF0dXJl', PUB = 'sb_publishable_abc123XYZ', SESS = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1In0.c2Vzcw';
+  const { _sbIsJwt, _sbAuthHeaders, _portSupabaseHeaders, _analyticsSupabaseHeaders, _analyticsWriteHeaders } =
+    load(['_sbIsJwt', '_sbAuthHeaders', '_portSupabaseHeaders', '_analyticsSupabaseHeaders', '_analyticsWriteHeaders'], {
+      pre: 'let K = "", S = null; const getPortSupabaseAnon = () => K, getAnalyticsSupabaseAnon = () => K, _portAuthGet = () => S;' +
+           'const getPortSupabaseUrl = () => "https://p.supabase.co", getAnalyticsSupabaseUrl = () => "https://p.supabase.co";' +
+           'globalThis.__z345 = { set: (k, s) => { K = k; S = s; } };' });
+  const set = globalThis.__z345.set; delete globalThis.__z345;
+  assert.ok(_sbIsJwt(LEGACY) && !_sbIsJwt(PUB) && !_sbIsJwt('') && !_sbIsJwt(null));
+  assert.strictEqual(JSON.stringify(_sbAuthHeaders(LEGACY)), JSON.stringify({ apikey: LEGACY, Authorization: 'Bearer ' + LEGACY }), 'legacy: unchanged');
+  assert.strictEqual(JSON.stringify(_sbAuthHeaders(PUB)), JSON.stringify({ apikey: PUB }), 'publishable: apikey only');
+  assert.strictEqual(JSON.stringify(_sbAuthHeaders(PUB, SESS)), JSON.stringify({ apikey: PUB, Authorization: 'Bearer ' + SESS }), "a session's token still goes on Bearer");
+  set(LEGACY, null);
+  assert.strictEqual(_portSupabaseHeaders().Authorization, 'Bearer ' + LEGACY);
+  assert.strictEqual(_analyticsSupabaseHeaders().Authorization, 'Bearer ' + LEGACY);
+  assert.strictEqual(_analyticsWriteHeaders().Authorization, 'Bearer ' + LEGACY);
+  set(PUB, null);
+  for (const h of [_portSupabaseHeaders(), _analyticsSupabaseHeaders(), _analyticsWriteHeaders({ Prefer: 'x' })]) {
+    assert.strictEqual(h.apikey, PUB); assert.ok(!('Authorization' in h), 'no Bearer for a publishable key');
+  }
+  set(PUB, { access_token: SESS });
+  assert.strictEqual(_portSupabaseHeaders().Authorization, 'Bearer ' + SESS);
+  assert.strictEqual(_analyticsWriteHeaders().Authorization, 'Bearer ' + SESS, "the owner's session on the same project");
+  // the modules: no unconditional Bearer of the public key left, and their inline rule behaves the same
+  for (const f of ['live.js', 'quantdesk.js', 'secfilings.js', 'wrap.js']) {
+    const s = src(f);
+    assert.ok(!/Authorization: 'Bearer ' \+ (a|p\.a)\b/.test(s), f + ': no unconditional Bearer');
+    const rule = new Function('return ' + s.match(/\(k => \(\/\^eyJ[^\n]*?: \{ apikey: k \}\)\)/)[0])();
+    assert.strictEqual(JSON.stringify(rule(LEGACY)), JSON.stringify({ apikey: LEGACY, Authorization: 'Bearer ' + LEGACY }), f);
+    assert.strictEqual(JSON.stringify(rule(PUB)), JSON.stringify({ apikey: PUB }), f);
+  }
+  const app = src('app.js');
+  assert.ok(!/'Authorization': `Bearer \$\{anon\}`|Bearer \$\{bearer \|\| anon\}|Bearer \$\{sess \? sess\.access_token : anon\}/.test(app), 'app.js: no unconditional anon Bearer');
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
