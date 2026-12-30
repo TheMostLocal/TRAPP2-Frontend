@@ -86,6 +86,12 @@
     return { count: hits.length, last: hits[hits.length - 1] || null, worst, since: s.dates[0] };
   }
 
+  function extremes(s, dir, k = 3) {          // z358: the biggest one-day moves, close to close
+    const all = [];
+    for (let i = 1; i < s.closes.length; i++) { const r = s.closes[i] / s.closes[i - 1] - 1; if (dir === 'up' ? r > 0 : dir === 'down' ? r < 0 : r) all.push({ d: s.dates[i], r }); }
+    return all.sort((a, b) => Math.abs(b.r) - Math.abs(a.r)).slice(0, k);
+  }
+
   // ---- the closes -------------------------------------------------------------------------------------------------
   function series(rows) {                      // TRAPP2-1 rows [{date, close}] or the long file's [date, o, h, l, close, ...]
     const by = {};
@@ -108,22 +114,43 @@
   }
 
   // ---- the question -----------------------------------------------------------------------------------------------
-  function parse(text) {
-    const t = ' ' + String(text || '').toLowerCase().replace(/[,?!]/g, ' ') + ' ';
+  // z358 (Opus, the look-over of z357): "7 lower days in a row" - the box's own example - was read without its 7 and counted
+  // the fact's own run instead; "3 down days", "fallen", "ten days", "the 1980s", "the last 20 years", "the biggest drop"
+  // likewise. In "will Monday be green?" green is the question, not the run. Weeks, months and years are not counted: said.
+  const NUMBER = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, twenty: 20 };
+  const UP = 'up|higher|green|positive|gain|gains|gained|rise|rises|risen|rose|rising|climb|climbs|climbed|rally|rallies|winning|win|advance|advances|advanced';
+  const DOWN = 'down|lower|red|negative|drop|drops|dropped|fall|falls|fell|fallen|falling|loss|losses|losing|lose|lost|decline|declines|declined|sell-?off';
+  const dirOf = s => { const u = new RegExp(`\\b(${UP})\\b`).test(s), d = new RegExp(`\\b(${DOWN})\\b`).test(s); return u !== d ? (u ? 'up' : 'down') : null; };
+  const runOf = s => {                         // the length of a run: "7 lower days", "9-day", "a run of 10", "9+"
+    const m = new RegExp(`\\b(\\d{1,2})\\s*(?:\\+|or more|or longer)?[\\s-]*(?:(?:${UP}|${DOWN}|straight|consecutive|trading)\\s+){0,3}(?:straight|consecutive|days?|sessions?|closes?|in a row)\\b`).exec(s)
+           || /\b(?:runs?|streaks?) of (\d{1,2})\b/.exec(s) || /\b(\d{1,2})\s*(?:\+|or more\b|or longer\b)/.exec(s);
+    return m && +m[1] >= 1 && +m[1] <= 40 ? +m[1] : null;
+  };
+  function parse(text, now) {
+    let t = ' ' + String(text || '').toLowerCase().replace(/[,?!]/g, ' ') + ' ';
+    t = t.replace(new RegExp(`\\b(${Object.keys(NUMBER).join('|')})\\b`, 'g'), w => NUMBER[w]);
     const q = { kind: 'count', year: null, all: false, n: null, dir: null, pct: null, read: false };
-    const yr = /\b(1[89]\d\d|20\d\d)\b/.exec(t);
-    if (yr) { q.year = +yr[1]; q.read = true; }
+    const cut = m => { t = t.replace(m, ' '); };
+    const back = /\b(?:last|past)\s+(\d{1,3})\s+years?\b/.exec(t), decade = /\b(1[89]\d0|20\d0)s\b/.exec(t), yr = /\b(1[89]\d\d|20\d\d)\b/.exec(t);
+    if (back) { q.year = (now ? +String(now).slice(0, 4) : new Date().getUTCFullYear()) - +back[1]; q.read = true; cut(back[0]); }
+    else if (decade || yr) { q.year = +(decade || yr)[1]; q.read = true; cut((decade || yr)[0]); }
     if (/\b(ever|all of history|all history|all time|all-time|record start|record starts|whole record|beginning)\b/.test(t)) { q.all = true; q.read = true; }
     const p = /(\d+(?:\.\d+)?)\s*(%|percent|per cent)/.exec(t);
-    if (p) { q.pct = +p[1]; q.kind = 'moves'; q.read = true; }
-    const up = /\b(up|higher|green|gain|gains|gained|rise|rises|rose|rally|rallies|winning|win)\b/.test(t);
-    const dn = /\b(down|lower|red|drop|drops|dropped|fall|falls|fell|loss|losses|losing|lose|decline|declines|sell-?off)\b/.test(t);
-    if (up !== dn) { q.dir = up ? 'up' : 'down'; q.read = true; }
-    const rest = t.replace(yr ? yr[0] : '\u0000', ' ').replace(p ? p[0] : '\u0000', ' ');
-    const nn = /\b(\d{1,2})\s*(?:\+|or more)?\s*(?:straight|days?|sessions?|closes?|in a row|-day|-session)\b/.exec(rest) || /\bruns? of (\d{1,2})\b/.exec(rest);
-    if (nn && +nn[1] >= 1 && +nn[1] <= 40) { q.n = +nn[1]; q.read = true; }
-    if (q.kind !== 'moves' && /\b(longest|record|most in a row)\b/.test(t)) { q.kind = 'longest'; q.read = true; }
-    if (q.kind !== 'moves' && /\b(next|after|then|follow|followed|tomorrow|monday|tuesday|wednesday|thursday|friday|will)\b/.test(t)) { q.kind = 'next'; q.read = true; }
+    if (p) { q.pct = +p[1]; q.kind = 'moves'; q.read = true; cut(p[0]); }
+    q.dir = dirOf(t);
+    if (q.dir) q.read = true;
+    if (q.kind !== 'moves') { q.n = runOf(t); if (q.n) q.read = true; }
+    const most = /\b(biggest|largest|worst|best|steepest)\b/.test(t), aRun = /\b(runs?|streaks?|in a row)\b/.test(t);
+    if (q.kind !== 'moves' && most && !aRun) {
+      q.kind = 'biggest'; q.read = true; q.dir = q.dir || (/\bworst\b/.test(t) ? 'down' : /\bbest\b/.test(t) ? 'up' : null);
+    } else if (q.kind !== 'moves' && (most || /\b(longest|record|most in a row)\b/.test(t))) { q.kind = 'longest'; q.read = true; }
+    else if (q.kind !== 'moves' && /\b(next|after|then|follow|followed|tomorrow|monday|tuesday|wednesday|thursday|friday|will)\b/.test(t)) {
+      q.kind = 'next'; q.read = true;
+      const run = (/\bafter\b(.*)$/.exec(t) || [])[1];      // "after 9 green days" names the run; "will it be green" does not
+      q.dir = run ? dirOf(run) : null; q.n = run ? runOf(run) : null;
+    }
+    if (/\blast time\b/.test(t)) q.read = true;             // a count's answer names the last one
+    if (/\b(weeks?|months?|years?|weekly|monthly|yearly|quarters?)\b/.test(t)) q.other = true;
     return q;
   }
 
@@ -150,6 +177,10 @@
       nums.push(m.count);
       out.push(`${esc(nm)}: <strong>${n0(m.count)}</strong> session${m.count === 1 ? '' : 's'} that ${dw} ${q.pct}% or more, close to close, since ${when(real)}.`);
       if (m.last) out.push(`The last: ${when(m.last.d)} (${pct(m.last.r)}). The biggest: ${when(m.worst.d)} (${pct(m.worst.r)}).`);
+    } else if (q.kind === 'biggest') {
+      const x = extremes(s, q.dir), what = q.dir === 'up' ? 'rise' : q.dir === 'down' ? 'fall' : 'move';
+      if (!x.length) out.push(`No one-day ${what} since ${when(real)}.`);
+      else out.push(`${esc(nm)}: the biggest one-day ${what} since ${when(real)}, close to close, is <strong>${pct(x[0].r)}</strong> (${when(x[0].d)})${x.length > 1 ? `; then ${x.slice(1).map(y => `${pct(y.r)} (${when(y.d)})`).join(' and ')}` : ''}.`);
     } else if (q.kind === 'longest') {
       const c = runContext(s, dir, 1);
       if (c.record) out.push(`${esc(nm)}: the longest run of ${word(dir)} closes since ${when(real)} is <strong>${c.record.n}</strong> (${span(c.record.from, c.record.to)}).`);
@@ -225,11 +256,11 @@
     if (A.open !== id) return '';
     const f = fact(doc, id);
     if (!f) return `<div style="${small}">This fact can't be counted any more (the run changed with the newest close) - tap Ask on today's runs.</div>`;
-    return `<div data-tt-askpanel="${esc(id)}" style="margin:6px 0 8px 44px;padding:8px 10px;border:1px solid var(--rule);border-radius:6px">
+    return `<div data-tt-askpanel="${esc(id)}" style="margin:6px 0 8px clamp(0px, 5vw - 18px, 44px);padding:8px 10px;border:1px solid var(--rule);border-radius:6px">
       <div style="${small}">Counted in your browser from the saved daily closes - no AI, no key, nothing sent. About: the ${esc(f.name)}, runs of ${f.n} or more ${word(f.dir)} closes. Close to close; a flat close ends a run; the run in progress is left out.</div>
       <div>${btn('data-tt-askq="all"', 'Since the record starts')}${btn('data-tt-askq="2000"', 'Since 2000')}${btn('data-tt-askq="longest"', 'The longest')}${btn('data-tt-askq="next"', 'What came next')}</div>
       <form data-tt-askform="${esc(id)}" style="display:flex;gap:6px;margin-top:6px">
-        <input name="q" type="text" value="${esc(A.q)}" maxlength="120" autocomplete="off" placeholder="e.g. how many since 1920? · 7 lower days in a row · days down 5% or more" style="flex:1;min-width:0;${mono};font-size:11px;padding:4px 6px">
+        <input name="q" type="text" value="${esc(A.q)}" maxlength="120" autocomplete="off" placeholder="e.g. how many since 1920? · 7 lower days in a row · days down 5% or more" style="flex:1;min-width:0;${mono};font-size:11px;padding:6px 8px;background:var(--bg-elev);color:var(--ink);border:1px solid var(--rule);border-radius:2px">
         <button type="submit" class="btn" style="font-size:10px">Count</button>
       </form>
       <div data-tt-askout style="${mono};font-size:11px;line-height:1.6;margin-top:6px">${A.busy ? 'Counting…' : A.out}</div>
@@ -241,8 +272,9 @@
     if (!f) return;
     const q = text === 'all' ? Object.assign(parse(''), { all: true }) : text === '2000' ? Object.assign(parse(''), { year: 2000 })
             : text === 'longest' ? Object.assign(parse(''), { kind: 'longest', all: true }) : text === 'next' ? Object.assign(parse(''), { kind: 'next' }) : parse(text);
-    if (text && !['all', '2000', 'longest', 'next'].includes(text) && !q.read) {
-      A.out = `I count from saved closes only, so I read a year (since 1990), a number of days in a row, up or down, a % move (days down 5% or more), "longest" or "what came next". Nothing in that question was one of those.`;
+    if (text && !['all', '2000', 'longest', 'next'].includes(text) && (!q.read || q.other)) {
+      A.out = q.other ? `I count daily closes only, not weeks, months or years on their own. Try "7 lower days in a row since 1990", "days down 5% or more in the last 20 years" or "the biggest drop since 1987".`
+        : `I count from saved closes only, so I read a year (since 1990, the last 20 years), a number of days in a row, up or down, a % move (days down 5% or more), "longest", "the biggest drop" or "what came next". Nothing in that question was one of those.`;
       repaint(); return;
     }
     A.busy = true; A.out = ''; repaint();
@@ -271,6 +303,6 @@
   function onInput(e) { if (e.target && e.target.name === 'q' && e.target.closest('[data-tt-askform]')) A.q = e.target.value; }
 
   window.TrendsAsk = { askable, button, panel, onClick, onSubmit, onInput, fact,
-                       _runs: runs, _runContext: runContext, _forward: forward, _moves: moves, _series: series, _join: join, _from: from,
-                       _parse: parse, _answer: answer, _A: A, build: 'z357' };
+                       _runs: runs, _runContext: runContext, _forward: forward, _moves: moves, _extremes: extremes, _series: series, _join: join, _from: from,
+                       _parse: parse, _answer: answer, _A: A, build: 'z358' };
 })();

@@ -33,7 +33,12 @@
   const usd = v => (v == null || !isFinite(v) ? '—' : `${v < 0 ? '−' : ''}$${Math.abs(v).toFixed(2)}`);
   const pct = (v, d = 1) => (v == null || !isFinite(v) ? '—' : `${v < 0 ? '−' : ''}${Math.abs(100 * v).toFixed(d)}%`);
   const x = (v, d = 1) => (v == null || !isFinite(v) ? '—' : `${v.toFixed(d)}×`);
-  const HOW = { FY: 'the fiscal year', '4Q': 'four quarters', 'FY~': 'the fiscal year (the latest quarter could not be chained)' };
+  const HOW = { FY: 'the fiscal year', '4Q': 'four quarters', 'FY~': 'the fiscal year (the latest quarter could not be chained)',
+    'FY+YTD': 'the fiscal year + this year to date − the same months a year earlier' };                 // z358: z354's construct
+  // z358: records that are shown and never used (z354) - a foreign company's dollar translation, a period long gone
+  // (s = the stock: the book's own row says the reporting currency, so a file from before z354 is read right too)
+  const apart = (e, s) => { const q = (e && e.q) || [], c = String(((s && s.sheetRow) || {}).financialcurrency || '').toUpperCase();
+    return q.includes('fx') || (c && c !== 'USD') ? 'fx' : q.includes('stale') ? 'stale' : null; };
   const how = h => HOW[h] || (/^FY\+(\d)Q$/.test(h || '') ? `the fiscal year + ${h[3]} quarter${h[3] === '1' ? '' : 's'} since − the same a year earlier` : (h || ''));
 
   function load() {
@@ -57,7 +62,7 @@
     if (!s || !s.ticker || s._asFiledDone) return s;
     const e = entry(s.ticker);
     s._asFiledDone = !!S.doc;
-    if (!e || !usdListing(s)) return s;
+    if (!e || !usdListing(s) || apart(e, s)) return s;                            // z358: Alibaba's P/E read 102 (12), Toyota's 68 (10)
     const eps = num((e.t || {}).eps);
     if ((e.use || {}).eps === 'sec' && eps != null) {
       if (num(s.eps) != null && num(s.eps) !== eps) s._epsYahoo = num(s.eps);
@@ -94,7 +99,7 @@
   function renderCells(s) {
     const e = entry(s.ticker);
     ['s-eps', 's-pe'].forEach(id => { const el = document.getElementById(id); if (el) el.querySelectorAll('.asfiled-tag').forEach(n => n.remove()); });
-    if (!e || !usdListing(s)) return;
+    if (!e || !usdListing(s) || apart(e, s)) return;
     const eps = num((e.t || {}).eps), px = num(s.price);
     const end = (e.te || {}).eps || e.end;
     const yv = ((e.y || {}).eps || [])[0], gap = num(((e.y || {}).eps || [])[1]);
@@ -120,7 +125,7 @@
       <div style="font-family:var(--mono);font-size:9px;text-transform:uppercase;letter-spacing:0.16em;color:var(--ink-dim);margin-bottom:3px">${label}</div>
       <div style="font-family:var(--mono);font-size:13px;font-weight:500;color:${color || 'var(--ink)'};overflow-wrap:anywhere">${value}</div>
       ${sub ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px;line-height:1.35">${sub}</div>` : ''}</div>`;
-  const BAND = { agree: ['✓', 'var(--pos)'], near: ['≈', 'var(--ink-dim)'], check: ['≠', 'var(--amber)'], newer: ['newer', 'var(--ink-dim)'], older: ['older', 'var(--ink-faint)'], only: ['', ''], partial: ['', ''] };
+  const BAND = { agree: ['✓', 'var(--pos)'], near: ['≈', 'var(--ink-dim)'], check: ['≠', 'var(--amber)'], newer: ['newer', 'var(--ink-dim)'], older: ['older', 'var(--ink-faint)'], only: ['', ''], partial: ['', ''], unproven: ['?', 'var(--amber)'], fx: ['', ''], stale: ['', ''] };
   function vsYahoo(e, key, fmt) {
     const y = ((e.y || {})[key]);
     if (!y) return '';
@@ -137,6 +142,8 @@
     const px = num(s.price) || num(e.px);
     const mcLive = num(s.marketCap) || (e.mc && e.px && px ? e.mc[0] * px / e.px : null);
     const endOf = k => te[k] || e.end;
+    const off = apart(e, s);                                                       // z358: 'fx' | 'stale' | null
+    const OFF = { fx: 'a translation · not used', stale: 'too old · not used' };
     const cells = [];
     // z356 (SR-130, Claude Duet): a figure whose own twelve months end more than a quarter before the record's is not
     // the company's current one - Deere has filed no OperatingIncomeLoss since its 10-K for the year to Oct 27, 2024,
@@ -151,8 +158,8 @@
           'var(--ink-dim)', `${title} The newest filings (to ${day(e.end)}) report no such line; the last one filed is for the twelve months to ${day(endOf(key))}, shown here for reference and not used.`));
         return;
       }
-      const usable = !(key in use) || use[key] === 'sec';
-      const sub = [vsYahoo(e, key, key === 'eps' ? usd : big), endOf(key) !== e.end ? `to ${day(endOf(key))}` : ''].filter(Boolean).join(' · ');
+      const usable = !off && (!(key in use) || use[key] === 'sec');
+      const sub = off ? OFF[off] : [vsYahoo(e, key, key === 'eps' ? usd : big), endOf(key) !== e.end ? `to ${day(endOf(key))}` : ''].filter(Boolean).join(' · ');
       cells.push(cell(label, key === 'eps' || key === 'dps' ? usd(t[key]) : big(t[key]), sub, usable ? null : 'var(--ink-dim)',
         `${title} Twelve months to ${day(endOf(key))}: ${how((e.how || {})[key])}.${usable ? '' : ' Not used for decisions (see the note).'}`));
     };
@@ -166,15 +173,15 @@
     const bs = (label, key, title) => {
       if (b[key] == null) return;
       const ck = key === 'cashT' ? 'cash' : key;
-      const usable = !(ck in use) || use[ck] === 'sec';
-      cells.push(cell(label, big(b[key]), vsYahoo(e, ck, big), usable ? null : 'var(--ink-dim)', `${title} At ${day(e.bd)}.`));
+      const usable = !off && (!(ck in use) || use[ck] === 'sec');
+      cells.push(cell(label, big(b[key]), off ? OFF[off] : vsYahoo(e, ck, big), usable ? null : 'var(--ink-dim)', `${title} At ${day(e.bd)}.`));
     };
     bs('Common equity', 'eq', 'Stockholders\' equity less preferred stock.');
     bs('Cash + short-term inv.', 'cashT', 'Cash and equivalents + short-term investments (Yahoo\'s "total cash").');
     bs('Debt', 'debt', 'Long-term debt (non-current) + current maturities + short-term borrowings / commercial paper + finance leases.');
     // multiples at the live price, from the filing's denominators where the pick is the filing's
-    const ok = k => use[k] === 'sec';
-    const cur = k => (te[k] || e.end) === e.end;
+    const ok = k => !off && use[k] === 'sec';
+    const cur = k => !off && (te[k] || e.end) === e.end;                           // z358: Toyota's 2013 cash flow is no yield today
     const m = [];
     const add = (label, v, f, title) => { if (v != null && isFinite(v)) m.push(cell(label, f(v), '', null, title)); };
     const eps = ok('eps') ? num(t.eps) : null, rev = ok('rev') ? num(t.rev) : null, eq = ok('eq') ? num(b.eq) : null;
@@ -201,6 +208,9 @@
     const NAME = { eps: 'EPS', rev: 'revenue', ni: 'net income', eq: 'common equity', ebitda: 'EBITDA', debt: 'debt', cash: 'cash', dy: 'dividend yield' };
     const disputed = Object.keys(use).filter(k => use[k] == null && ((e.y || {})[k] || [])[2] === 'check');
     if (disputed.length) notes.push(`<span style="color:var(--amber)">Disputed - the filing and Yahoo disagree by more than 10 % on the same period: ${disputed.map(k => `${NAME[k] || k} (filing ${k === 'eps' ? usd(k in t ? t[k] : null) : big(k in t ? t[k] : (k === 'cash' ? b.cashT : b[k]))} vs Yahoo ${k === 'eps' ? usd(e.y[k][0]) : big(e.y[k][0])})`).join(', ')}. Neither is used for a decision until a newer filing or a human settles it.</span>`);
+    // z358 (z354): the filing is a quarter ahead of Yahoo and far from it, and the same sum did not match Yahoo's a quarter ago
+    const unproven = Object.keys(use).filter(k => ((e.y || {})[k] || [])[2] === 'unproven');
+    if (unproven.length) notes.push(`<span style="color:var(--amber)">Not used - the filing's ${unproven.map(k => `${NAME[k] || k} (${big(k === 'cash' ? b.cashT : b[k])})`).join(' and ')} may miss a line that goes under a name we don't read yet: put together the same way for Yahoo's date, ${unproven.length > 1 ? 'they do' : 'it does'} not match Yahoo's (${unproven.map(k => big(e.y[k][0])).join(', ')}). Yahoo's is the one used.</span>`);
     const older = Object.keys(use).filter(k => use[k] === 'yahoo' && ['older', 'check'].includes(((e.y || {})[k] || [])[2]));
     if (older.length) notes.push(`Yahoo's ${older.map(k => NAME[k] || k).join(', ')} ${older.length > 1 ? 'are' : 'is'} for a later period (or our read predates z204's): Yahoo's is the one used.`);
     if ((e.v || 1) < 4) notes.push('Debt, short-term investments, D&A (EBITDA), preferred stock and dividends come with the SEC re-read that z204 started (~250 companies a run, ~a week for all): until then EV-based figures stay out.');
@@ -209,12 +219,15 @@
     if (q.includes('class?')) notes.push('Another listing of the same filer (a share class, a preferred or a note): per-share figures count only where Yahoo agrees.');
     if (q.includes('no-cap')) notes.push('No market cap in the book: not the common stock - no multiples.');
     if (q.includes('basis?')) notes.push('The share counts jump by no split factor (issuance, a de-SPAC, share classes): per-share figures count only where Yahoo agrees.');
-    if (q.includes('stale')) notes.push('<span style="color:var(--amber)">The newest period filed is over 15 months old.</span>');
-    if (s._epsSrc) notes.push(`No source had an EPS for ${esc(s.ticker)}: the valuation uses the filing's (${usd(s._epsSrc.v)}).`);
+    if (off === 'fx') notes.push('<span style="color:var(--amber)">This company reports in another currency. The dollar figures here are its 20-F\'s own translation at the year-end rate, and per share means per ordinary share, not per the US share (ADS): shown as filed, used for nothing.</span>');
+    if (off === 'stale') notes.push(`<span style="color:var(--amber)">The newest period filed in dollars ended ${day(e.end)}, over 15 months ago: shown as filed, used for nothing.</span>`);
+    // z358: since z240 the filing's EPS is the default, so this line said "No source had an EPS" about nearly every company
+    if (s._epsSrc && s._epsYahoo != null) { if (Math.abs(s._epsYahoo - s._epsSrc.v) > Math.max(0.02, 0.01 * Math.abs(s._epsSrc.v))) notes.push(`The valuation uses the filing's EPS (${usd(s._epsSrc.v)}); Yahoo has ${usd(s._epsYahoo)}.`); }
+    else if (s._epsSrc && ((e.y || {}).eps || [])[2] === 'only') notes.push(`No other source had an EPS for ${esc(s.ticker)}: the valuation uses the filing's (${usd(s._epsSrc.v)}).`);
     const filed = e.filed ? `newest filing ${esc(e.filed[0])} ${day(e.filed[1])}` : '';
     const head = `<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 14px;align-items:baseline">
         <span style="font-family:var(--mono);font-size:9px;text-transform:uppercase;letter-spacing:0.2em;color:var(--ink-dim)">Fundamentals as filed · SEC 10-K / 10-Q</span>
-        <span style="font-family:var(--mono);font-size:9px;color:var(--ink-faint)" title="${esc(S.doc.method || '')}">twelve months to ${esc(day(e.end))}${filed ? ' · ' + filed : ''} · checked against Yahoo</span></div>`;
+        <span style="font-family:var(--mono);font-size:9px;color:var(--ink-faint)" title="${esc(S.doc.method || '')}">twelve months to ${esc(day(e.end))}${filed ? ' · ' + filed : ''} · ${off ? 'not compared, not used' : 'checked against Yahoo'}</span></div>`;
     const grid = (items, min) => `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(${min}px,1fr));gap:12px 18px;margin-top:10px">${items.join('')}</div>`;
     const sub = m.length ? `<div style="font-family:var(--mono);font-size:9px;text-transform:uppercase;letter-spacing:0.16em;color:var(--ink-dim);margin-top:14px">At today's price · ${usd(px)}${mcLive ? ' · market cap ' + big(mcLive) : ''}</div>${grid(m, 104)}` : '';
     return `${head}${grid(cells, 132)}${sub}${notes.length ? `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin-top:10px;line-height:1.5">${notes.map(n => `<div>· ${n}</div>`).join('')}</div>` : ''}
@@ -271,5 +284,5 @@
     ].every(Boolean);
   }
   if (!install()) document.addEventListener('DOMContentLoaded', install);
-  window.AsFiled = { load, entry, patchStock, blockHtml, renderBlock, renderCells, secMark, _S: S, build: 'z356' };   // z240: renderCells / secMark for tests/run.js
+  window.AsFiled = { load, entry, patchStock, blockHtml, renderBlock, renderCells, secMark, apart, _S: S, build: 'z358' };   // z240: renderCells / secMark for tests/run.js
 })();

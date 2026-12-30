@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z351';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z358';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -8592,6 +8592,7 @@ function openManualMode(ticker) {
   recalculate();
   document.getElementById('intro').style.display = 'none';
   document.getElementById('workspace').classList.add('visible');
+  loadPriceChart(ticker).catch(() => {});                       // z358: its own history if there is one, else 'none' - not the last ticker's chart
   // z309 (Claude Duet, 12-26 - Collin's pick 'Mistyped ticker check'; SR-101: "APPL", "NVIDA" opened blank valuations
   // with Save on): Save waits for a price typed in, and a ticker the books don't have gets a 'did you mean' line.
   document.getElementById('save-btn').disabled = true;
@@ -14897,13 +14898,20 @@ state.priceChart = {
 async function loadPriceChart(ticker) {
   const section = document.getElementById('price-chart-section');
   if (!section) return;
+  // z358 (SR-85's last part, seen live 12-30: NESN.SW, no data, kept 2222.SR's chart): another ticker's chart goes at once,
+  // and a history that lands after the next switch is not drawn
+  state.priceChart.want = ticker;
+  const shown = document.getElementById('price-vchart');
+  if (shown && String(state.priceChart.ticker || '').toUpperCase() !== String(ticker || '').toUpperCase()) shown.style.display = 'none';
   // Show a loading state
   section.style.display = 'block';
   const stats = document.getElementById('price-chart-stats');
   if (stats) stats.innerHTML = '<div style="grid-column:1/-1;padding:20px;text-align:center;color:var(--ink-dim);font-family:var(--mono);font-size:11px">Loading chart…</div>';
 
   const history = await getPriceHistory(ticker);
+  if (state.priceChart.want !== ticker) return;                         // z358
   if (!history || history.length < 2) {
+    if (shown) shown.style.display = 'none';
     state.priceChart.ticker = null;
     state.priceChart.history = null;
     if (stats) {
@@ -15015,6 +15023,7 @@ function _renderPriceChartShared() {
   if (daily.length < 2) return false;
   let mount = document.getElementById('price-vchart');
   if (!mount) { mount = document.createElement('div'); mount.id = 'price-vchart'; mount.style.cssText = 'padding:4px 2px'; wrap.appendChild(mount); }
+  mount.style.display = '';                                              // z358: hidden while the ticker changes
   ['price-chart-canvas', 'price-chart-tooltip', 'price-range-control'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
   let fmt = _priceChartFormat(tk, inv), axisFmt = _priceChartFormat(tk, inv, true);
   const row = (typeof getStockbookRow === 'function') ? getStockbookRow(tk) : null;
@@ -24442,8 +24451,10 @@ async function checkMarketCapDiscrepancy(stock) {
 async function renderMarketCapCheck(stock) {
   const el = document.getElementById('s-mcap');
   if (!el) return;
+  // z358 (SR-85): the note of the ticker before goes first - a ticker with nothing to compare kept its '✓ Confirmed across 2 sources'
+  if (el.parentElement) el.parentElement.querySelectorAll('.mcap-check').forEach(n => n.remove());
   const result = await checkMarketCapDiscrepancy(stock);
-  if (!result) return;
+  if (!result || (state.stock && stock && state.stock.ticker !== stock.ticker)) return;
 
   const container = el.parentElement;
   if (!container) return;
@@ -27601,12 +27612,17 @@ function healthInputs(s) {
   const e = (W.AsFiled && typeof W.AsFiled.entry === 'function') ? W.AsFiled.entry(tk) : null;
   const usd = String(s.currency || 'USD').toUpperCase() === 'USD' && !/\.[A-Z]{1,4}$/.test(tk);
   if (e && usd) {
-    const t = e.t || {}, b = e.b || {}, use = e.use || {}, m = e.m || {};
+    const t = e.t || {}, b = e.b || {}, m = e.m || {};
     const per = `SEC as filed, TTM to ${e.end}`, bper = `SEC as filed, balance sheet ${e.bd || e.end}`;
     const set = (k, v, label) => { if (v != null) { out[k] = v; src[k] = label; } };
-    set('freeCashFlow', num(t.fcf), per);
-    set('operatingCashFlow', num(t.ocf), per);
-    set('capex', num(t.capex), per);
+    // z358: only figures of the record's own twelve months, and none of a record that is a translation or years old (z354's
+    // flags) - Toyota's health score ran on its cash flow of 2013
+    const te = e.te || {}, apart = !!(W.AsFiled.apart && W.AsFiled.apart(e, s));
+    const cur = k => !apart && (!te[k] || te[k] === e.end);
+    if (cur('fcf')) set('freeCashFlow', num(t.fcf), per);
+    if (cur('ocf')) set('operatingCashFlow', num(t.ocf), per);
+    if (cur('capex')) set('capex', num(t.capex), per);
+    const use = apart ? {} : e.use || {};
     if (use.rev === 'sec') set('revenue', num(t.rev), per);
     // z252 (site review SR-F1, recheck 12-22): the growth was Yahoo's latest quarter beside this SEC 'TTM' label - the
     // SEC's own growth is the TTM against the TTM a year earlier (TRAPP2-ANALYTICS fundamentals.json g.rev, build z252)

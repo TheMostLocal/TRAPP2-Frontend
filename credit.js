@@ -71,7 +71,7 @@
     const dec = ccc && bb && ccc.length && bb.length ? (L(ccc) - L(bb)) * 100 : null;
     const dec1m = ccc && bb ? (() => { const c = back(ccc, 30), b = back(bb, 30); return c && b && dec != null ? dec - (c.v - b.v) * 100 : null; })() : null;
     const move = hy1m == null ? '' : hy1m >= 25 ? `widening (${bp(hy1m)} bp in a month)` : hy1m <= -25 ? `tightening (${bp(hy1m)} bp in a month)` : `steady (${bp(hy1m)} bp in a month)`;
-    const parts = [`Junk ${rg[0].toLowerCase()} at ${Math.round(hyBp)} bp${p != null ? ` (${ordinal(Math.round(p * 100))} percentile of ~3 years)` : ''}, ${move}`];
+    const parts = [`Junk ${rg[0].toLowerCase()} at ${Math.round(hyBp)} bp${p != null ? ` (${ordinal(Math.round(p * 100))} percentile of ~3 years)` : ''}${move ? ', ' + move : ''}`];      // z358: no month of history yet: no loose comma
     if (dec != null) parts.push(`CCC − BB ${Math.round(dec)} bp${dec1m != null ? ` (${bp(dec1m)} 1M${dec1m >= 25 ? ': the weakest credits are lagging — decompression' : dec1m <= -25 ? ': the weakest credits are catching up — reach for yield' : ''})` : ''}`);
     if (ig && ig.length) parts.push(`IG ${Math.round(L(ig) * 100)} bp (${bp(M(ig))} 1M)`);
     return { text: parts.join(' · '), regime: rg, hyBp, hy1m, p };
@@ -286,6 +286,7 @@
         const H2 = headHtml(d), hd = host.querySelector('#cr-head'), card = host.querySelector('#cr-head-card');
         if (hd) hd.innerHTML = H2.html;
         if (card && H2.r) card.style.borderLeftColor = H2.r.regime[1];
+        drawChart(d);                                                                                                // z358: the chart ends on the header's day
       }
       const el = host.querySelector('#cr-context');
       if (el && host.isConnected) el.innerHTML = contextHtml(doc) + (rc.note ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin-top:6px;line-height:1.6">${esc(rc.note)}</div>` : '');   // z247
@@ -308,5 +309,5 @@
       changeFmt: isSpread ? ((v, b) => `${v >= b ? '+' : '−'}${Math.abs(Math.round(v - b))} bp`) : isTR ? null : ((v, b) => `${v >= b ? '+' : '−'}${Math.abs(v - b).toFixed(2)} pp`),
       fmt: v => (isSpread ? Math.round(v) + ' bp' : isTR ? v.toFixed(1) : v.toFixed(2) + '%'), axisFmt: v => (isSpread ? Math.round(v) + '' : isTR ? Math.round(v) + '' : v.toFixed(1) + '%') });
   }
-  window.CreditTab = { render, load, _read: read, _episodeLine: episodeLine, _back: back, _pctile: pctile, _regimeOf: regimeOf, _contextHtml: contextHtml, _reconcile: reconcile, _headHtml: headHtml, build: 'z355', version: 'z248' };
+  window.CreditTab = { render, load, _read: read, _episodeLine: episodeLine, _back: back, _pctile: pctile, _regimeOf: regimeOf, _contextHtml: contextHtml, _reconcile: reconcile, _headHtml: headHtml, build: 'z358', version: 'z248' };
 })();

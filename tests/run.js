@@ -190,7 +190,7 @@ test('Z356 SR-130 a figure the newest filings no longer carry is shown as the la
   const window = {};
   new Function('window', 'document', fs.readFileSync(path.join(ROOT, 'asfiled.js'), 'utf8'))(window, document);
   const A = window.AsFiled;
-  assert.strictEqual(A.build, 'z356');
+  assert.ok(/^z35[6-9]$|^z3[6-9]\d$/.test(A.build));
   // TRAPP2-ANALYTICS data/derived/fundamentals.json, DE, 12-30 (trimmed)
   const DE = { end: '2026-11-01', bd: '2026-11-01', filed: ['10-K', '2026-12-17'],
     how: { rev: 'FY', ni: 'FY', oi: 'FY', eps: 'FY' }, t: { rev: 47704000000, ni: 4860000000, oi: 9039000000, eps: 17.95, fcf: 4834000000 },
@@ -385,6 +385,7 @@ test('Z355 SR-104 one junk spread on the Credit page: the header takes the box\'
   rc = C._reconcile(data, doc('2026-12-19'));
   assert.ok(!rc.added && /358 bp is from Dec 22, 2026, 3 days newer than this box's 355 bp \(Dec 19, 2026\)/.test(rc.note), rc.note);
   assert.strictEqual(data.BAMLH0A0HYM2.length, 4, 'an older box reading is not added');
+  assert.ok(!/bp,\s*$/.test(C._read({ BAMLH0A0HYM2: [{ d: '2026-12-28', v: 3.52 }] }).text), 'z358: one point and no month before it: no loose comma');
   // same day, same value: nothing to say; same day, a revised value: said
   assert.deepStrictEqual(JSON.parse(JSON.stringify(C._reconcile({ BAMLH0A0HYM2: hy.map(o => Object.assign({}, o)) }, { series: { hy: { date: '2026-12-22', value: 3.58 } } }))), { added: false, note: '' });
   assert.ok(/FRED revised the day/.test(C._reconcile({ BAMLH0A0HYM2: hy.map(o => Object.assign({}, o)) }, { series: { hy: { date: '2026-12-22', value: 3.52 } } }).note));
@@ -392,7 +393,7 @@ test('Z355 SR-104 one junk spread on the Credit page: the header takes the box\'
   assert.deepStrictEqual(JSON.parse(JSON.stringify(C._reconcile({ BAMLH0A0HYM2: hy }, null))), { added: false, note: '' });
   const empty = { BAMLH0A0HYM2: [] };
   assert.ok(C._reconcile(empty, doc('2026-12-23')).added && empty.BAMLH0A0HYM2.length === 1);
-  assert.strictEqual(C.build, 'z355');
+  assert.ok(/^z35[5-9]$|^z3[6-9]\d$/.test(C.build));
 });
 
 // ------------------------------------------------------------------------------------------------ z245 ---
@@ -2074,13 +2075,13 @@ test('z288 the company card lists the customers its 10-K names; the description 
   const h = BW.customersHtml('CLX', n, money);
   assert.ok(h.includes(`What it says it is - its <a href="${url}"`) && h.includes('Item 1 (2026-06-30)') && h.includes('products &lt;b&gt;.'), h.slice(0, 500));
   assert.ok(h.includes('Customers it names - its <a') && h.includes('filed 2026-08-10'));
-  assert.ok(h.includes('Walmart Stores, Inc <span style="color:var(--amber)">WMT</span>') && h.includes('<td>27%</td>') && h.includes('of net sales'));
+  assert.ok(h.includes('Walmart Stores, Inc <span style="color:var(--amber)">WMT</span>') && h.includes('<td>27%</td>') && h.includes('of sales'));      // z358: 'net sales' is read as such since z354
   assert.ok(h.includes('<td>substantially all</td>') && h.includes('with Cardinal Health, Inc') && h.includes('<td>10% together</td>'));
   assert.ok(h.includes('>supplier</td>') && h.includes('<td>80%</td>') && h.includes('of purchases (its purchases)'));
   assert.ok(h.includes('the Company’s five largest customers') && h.includes('<td>46%</td>'));
   const w = BW.customersHtml('WMT', { customerOf: [{ t: 'CLX', pct: 27, of: 'sales', filed: '2026-08-10' }],
                                       supplierOf: [{ t: 'NVDA', pct: 80, of: 'purchases', filed: '2026-02-25' }] }, money);
-  assert.ok(w.includes("Other companies' 10-Ks name it: a customer of The Clorox Company <span style=\"color:var(--amber)\">CLX</span> (27% of its net sales, 10-K 2026)"), w);
+  assert.ok(w.includes("Other companies' 10-Ks name it: a customer of The Clorox Company <span style=\"color:var(--amber)\">CLX</span> (27% of its sales, 10-K 2026)"), w);
   assert.ok(w.includes('a supplier to NVIDIA Corporation <span style="color:var(--amber)">NVDA</span> (80% of its purchases, 10-K 2026)'), w);
   assert.strictEqual(BW.customersHtml('X', {}, money), '');
   assert.strictEqual(BW.customersHtml('X', null, money), '');
@@ -2223,7 +2224,7 @@ test('z290 the bot records the Business Web on each trade (context only); the Be
   // the Companies view's column
   const b = src('businessweb.js');
   assert.ok(b.includes("th('companies', 'etf', 'Books\\' ETFs'") && b.includes("etf: n.etf && n.etf.pct != null ? +n.etf.pct : null") && b.includes('colspan="17"'));
-  assert.ok(+((src('index.html').match(/botmirror\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 290 && src('index.html').includes('businessweb.js?v=20260615z290'));   // z291 bumped botmirror.js
+  assert.ok(+((src('index.html').match(/botmirror\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 290 && +((src('index.html').match(/businessweb\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 290);   // z291 bumped botmirror.js
 });
 
 test('z291 the Trading Floor on the Bets strip: the nine with their books, the floor overall (every book added up)', async () => {
@@ -4956,7 +4957,7 @@ test('Z357 counting on Today\'s Trends (STATUS 1r-103 stage 1, item 26) - "how m
   vm.createContext(sb);
   vm.runInContext(src('trendsask.js'), sb);
   const T = sb.window.TrendsAsk;
-  assert.ok(T && T.build === 'z357');
+  assert.ok(T && /^z35[7-9]$|^z3[6-9]\d$/.test(T.build));
   // the page's run rules (pipeline/trends.py runs / run_context): a flat close ends a run, the run in progress is left out
   const mk = (start, closes) => { const d0 = Date.UTC(+start.slice(0, 4), +start.slice(5, 7) - 1, +start.slice(8, 10));
     return closes.map((c, i) => ({ date: new Date(d0 + i * 864e5).toISOString().slice(0, 10), close: c })); };
@@ -5004,7 +5005,153 @@ test('Z357 counting on Today\'s Trends (STATUS 1r-103 stage 1, item 26) - "how m
   const tr = src('trends.js');
   assert.ok(tr.includes('TrendsAsk.askable(n)') && tr.includes('askBtn(doc, `${SPX}:headline`)') && tr.includes('TrendsAsk.onClick(e, S.doc)') && tr.includes("TrendsAsk.onSubmit(e, S.doc)"));
   assert.ok(src('trendsask.js').includes("history_long/GSPC.json") && !/anthropic|openai|api[_-]?key/i.test(src('trendsask.js')), 'saved closes only, no model or key');
-  assert.ok(/trends\.js\?v=20260615z357[\s\S]{0,80}trendsask\.js\?v=20260615z357/.test(src('index.html')), 'loaded right after trends.js');
+  assert.ok(/trends\.js\?v=20260615z357[\s\S]{0,80}trendsask\.js\?v=20260615z35[7-9]/.test(src('index.html')), 'loaded right after trends.js');
+});
+
+// ------------------------------------------------------------------------------------------------ z358 ---
+test('Z358 a filed figure in another currency, years old or unproven is shown and used for nothing (Alibaba, Toyota, Oracle)', () => {
+  const document = { addEventListener() {}, getElementById: () => null, createElement: () => ({ style: {} }) }, window = {};
+  new Function('window', 'document', src('asfiled.js'))(window, document);
+  const A = window.AsFiled, words_ = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  // Alibaba as the file has it today (no 'fx' flag yet): the book's row says CNY, so the filing's $0.80 per ordinary share stays out
+  A._S.doc = { tickers: {
+    BABA: { end: '2026-03-31', bd: '2026-03-31', t: { eps: 0.8, rev: 137.3e9, fcf: 8e9 }, b: { eq: 153.8e9, cashT: 19.07e9 }, use: { eps: 'sec', rev: 'sec', eq: 'sec', cash: 'sec' }, y: { eps: [null, null, 'only'] } },
+    TM: { end: '2013-03-31', bd: '2013-03-31', q: ['stale'], t: { eps: 3.23, fcf: 5e9, oi: 14e9, rev: 234e9, int: 2e8 }, b: { eq: 129.2e9 }, use: { eps: null, rev: null, eq: null }, y: { eps: [null, null, 'stale'] } },
+    ORCL: { end: '2026-11-30', bd: '2026-11-30', t: { eps: 6.4, rev: 77.8e9 }, b: { eq: 76.3e9, cashT: 34.74e9, debt: 0 }, use: { eps: 'sec', rev: 'sec', eq: 'sec', cash: 'sec', debt: null },
+            y: { eps: [6.4, 0, 'agree'], debt: [187.854e9, -0.7179, 'unproven'] } },
+    QLYS: { end: '2026-09-30', t: { eps: 6.01 }, b: {}, use: { eps: 'sec' }, y: { eps: [6.39, -0.06, 'near'] } } } };
+  const baba = { ticker: 'BABA', currency: 'USD', price: 81.68, eps: 6.73, pe: 12.14, sheetRow: { financialcurrency: 'CNY' } };
+  A.patchStock(baba);
+  assert.ok(baba.eps === 6.73 && baba.pe === 12.14 && !baba._epsSrc, 'the P/E stays 12.1, not 102');
+  let t = words_(A.blockHtml(baba));
+  assert.ok(/reports in another currency/.test(t) && /per ordinary share/.test(t) && !/P\/E/.test(t) && !/FCF yield/.test(t), t.slice(0, 900));
+  const tm = { ticker: 'TM', currency: 'USD', price: 219.86, eps: 21.93, pe: 10.03 };
+  A.patchStock(tm);
+  t = words_(A.blockHtml(tm));
+  assert.ok(tm.eps === 21.93 && /ended Mar 31, 2013, over 15 months ago/.test(t) && !/At today's price/.test(t), t.slice(0, 900));      // no yield, no cover on 2013
+  // Oracle: the debt that misses its long-term line is named, Yahoo's is used, no EV
+  t = words_(A.blockHtml({ ticker: 'ORCL', currency: 'USD', price: 126, marketCap: 362e9 }));
+  assert.ok(/Not used - the filing's debt \(\$0\) may miss a line/.test(t) && /Yahoo's \(\$187\.85B\)/.test(t) && !/EV \/ sales/.test(t) && /P\/E 19\.7/.test(t), t.slice(0, 1400));
+  // the note said "No source had an EPS" about nearly every company since z240
+  const q = { ticker: 'QLYS', currency: 'USD', price: 240, eps: 6.39 };
+  A.patchStock(q);
+  t = words_(A.blockHtml(q));
+  assert.ok(q.eps === 6.01 && /The valuation uses the filing's EPS \(\$6\.01\); Yahoo has \$6\.39\./.test(t) && !/No (other )?source/.test(t), t.slice(-600));
+  // the health score: only figures of the record's own twelve months
+  const { healthInputs } = load(['healthInputs'], { pre: HEALTH_PRE, globals: { window: { AsFiled: A } } });
+  assert.strictEqual(healthInputs({ ticker: 'TM', currency: 'USD', freeCashFlow: -28e9 }).freeCashFlow, -28e9);
+  assert.strictEqual(healthInputs({ ticker: 'BABA', currency: 'USD', freeCashFlow: 1, eps: 6.73, sheetRow: { financialcurrency: 'CNY' } }).eps, 6.73);
+  A._S.doc.tickers.ALNY = { end: '2026-09-30', te: { fcf: '2025-12-31' }, t: { fcf: 5e8 }, use: {} };
+  assert.strictEqual(healthInputs({ ticker: 'ALNY', currency: 'USD', freeCashFlow: 9e8 }).freeCashFlow, 9e8);
+  // the DCF's own margin: not Toyota's of 2013
+  const w2 = {}; new Function('window', src('dcfcash.js'))(w2);
+  const old = { end: '2013-03-31', t: { oi: 14e9, rev: 234e9 } }, doc = { ttm: { operatingIncome: 4.5e12, revenue: 50e12 } };
+  near(w2.DcfCash.ownMargin(old, doc, Math.round(Date.UTC(2026, 11, 30) / 864e5)), 0.09, 1e-12, 'the statements in yen');
+  near(w2.DcfCash.ownMargin({ end: '2026-09-30', t: { oi: 126e9, rev: 410e9 } }, doc, Math.round(Date.UTC(2026, 11, 30) / 864e5)), 126 / 410, 1e-12, 'a current one');
+});
+
+test('Z358 the Business Web says what a customer\'s share is a share of, and how it was filed (z354\'s fields)', () => {
+  const vm = require('vm');
+  const sb = { console, document: { addEventListener() {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+    fetch: async () => ({ ok: false, json: async () => null }), Date, JSON, Math, String, Number, Array, Object, Promise, isFinite, Set, Map,
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, addEventListener() {} };
+  sb.window = sb; vm.createContext(sb); vm.runInContext(src('businessweb.js'), sb);
+  const n = { k10: { filed: '2026-11-20' }, customers: [
+      { name: 'Sysco', t: 'SYY', together: 40.8, with: ['US Foods'], base: 'Foodservice segment', of: 'net sales', kind: 'revenue' },
+      { name: 'Walmart', t: 'WMT', pct: 25, hi: 28, of: 'net sales', kind: 'revenue' }, { name: 'Dell', t: 'DELL', pct: 12, yr: 2024, of: 'revenue', kind: 'revenue' },
+      { name: 'McKesson', t: 'MCK', together: 51, atLeast: true, min: 10, of: 'revenue', kind: 'revenue' }, { name: 'Apple', t: 'AAPL', atLeast: true, min: 25, of: 'revenue', kind: 'revenue' }],
+    customerGroups: [{ who: 'two customers', each: [20, 10.5], of: 'revenue', kind: 'revenue' }, { who: 'three distributors', atLeast: true, min: 10, of: 'accounts receivable', kind: 'receivables' }] };
+  const h = sb.window.BusinessWeb.customersHtml('POST', n, null).replace(/<[^>]+>/g, '|');
+  for (const want of ['40.8% together', 'of net sales, Foodservice segment only', '25–28%', '12% (2024)', '51% together, each over 10%', 'over 25%', '20% · 10.5%', 'over 10%', 'of receivables']) assert.ok(h.includes(want), want + ' in ' + h.slice(0, 1800));
+  assert.ok(sb.window.BusinessWeb.customersHtml('SYY', { customerOf: [{ t: 'POST', together: 40.8, base: 'Foodservice segment', of: 'net sales', filed: '2026-11-20' }] }, null)
+    .includes('(40.8% together of its net sales, Foodservice segment only, 10-K 2026)'));
+});
+
+test('Z358 earnings: EPS says its currency, members not read yet are said, no estimate is no beat', async () => {
+  const vm = require('vm');
+  const total = { members: 400, reported: 286, unread: 112, pctReported: 286 / 288, pctBeat: 0.7, pctMiss: 0.2, surprise: 0.05, returnSinceQEnd: 0.01 };
+  const season = { asOf: '2026-12-30T12:28:00Z', quarter: { label: '3Q26', end: '2026-09-30', from: '2026-10-01', to: '2026-12-31' }, indices: { QQQ: { name: 'Nasdaq-100', total, groups: {}, sectors: {}, blendedEps: 415.76,
+    epsTop: [['MU', 0.2], ['MSTR', 0.12]], results: [{ ticker: 'PDD', sector: 'Consumer Discretionary', date: '2026-11-20', est: 20.5, act: 21.04, revEst: 1.1e11, revAct: 1.12e11, ccy: 'CNY' }],
+    upcoming: [{ ticker: 'BMA', date: '2027-02-20', est: 1200, ccy: 'ARS' }] } } };
+  const docs = { 'season.json': season, 'history.json': { series: {} }, 'universe.json': { indices: {} },
+    'calendar.json': { asOf: '2026-12-30T12:28:00Z', tickers: { PDD: { c: 'CNY', q: { d: '2026-11-20', e: 20.5, a: 21.04, re: 1.1e11, r: 1.12e11 } }, NOE: { q: { d: '2026-11-21', a: 0.4 } } } },
+    'tickers/PDD.json': { ccy: 'CNY', updatedAt: '2026-12-30T12:00:00Z', next: { date: '2027-03-20', epsEstimate: 22.1 }, history: [{ date: '2026-08-20', epsActual: 5 }, { date: '2026-11-20', epsActual: 21.04, epsEstimate: 20.5 }] } };
+  const host = () => ({ innerHTML: '', isConnected: true, dataset: {}, querySelectorAll: () => [] }), sec = host();
+  const sb = { console, Math, Number, String, Array, Object, Set, JSON, isFinite, Date, Promise, encodeURIComponent, GH_RAW: 'x',
+    document: { getElementById: id => (id === 'price-chart-section' ? { insertAdjacentElement() {} } : id === 'ern-ticker-section' ? sec : null), createElement: () => sec },
+    fetch: async u => { const k = Object.keys(docs).find(x => u.split('?')[0].endsWith(x)); return k ? { ok: true, json: async () => docs[k] } : { ok: false, status: 404 }; } };
+  sb.window = sb; sb.globalThis = sb;
+  vm.createContext(sb); vm.runInContext(src('earnings.js'), sb);
+  const E = sb.EarningsTab, h = host(), txt = x => x.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  E._S.ix = 'QQQ'; await E.render(h);
+  let t = txt(h.innerHTML);
+  assert.ok(t.includes('286 of the 288 members read so far reported (99%); 112 of 400 not read yet'), t.slice(0, 700));
+  assert.ok(t.includes('carried by MU 20%, MSTR 12%') && t.includes('CNY 20.50') && t.includes('CNY 21.04') && t.includes('CNY 112.00B') && t.includes('ARS 1200.00') && !t.includes('$21.04'), t);
+  E._S.ix = 'ALL'; await E.render(h); t = txt(h.innerHTML);
+  assert.ok(t.includes('CNY 21.04') && t.includes('CNY 112.00B') && /NOE — — \$0\.40 — /.test(t), t.slice(600));            // no estimate: no verdict
+  await E.renderTicker('PDD'); t = txt(sec.innerHTML);
+  assert.ok(t.includes('EPS estimate CNY 22.10') && t.includes('EPS in CNY, the currency the company reports in') && (t.match(/BEAT/g) || []).length === 1, t);
+  const c = await calendar('2026-12-30T17:00:00Z', { 'data/earnings/calendar.json': { asOf: '2026-12-30T12:28:00Z', tickers: { JPM: { c: 'CNY', next: { date: '2027-01-14', time: 'BMO', est: 5.1, rev: 45e9, st: 'c' }, last: '2026-10-14' } } } });
+  c.S.ym = '2027-01';
+  assert.ok(/EPS est\. CNY 5\.10/.test(c.C.view()) && /revenue est\. CNY 45\.0B/.test(c.C.view()));
+});
+
+test('Z358 a switch of ticker takes the last one\'s chart and market-cap note away (NESN.SW kept 2222.SR\'s, live 12-30)', async () => {
+  const els = {}, el = id => (els[id] = els[id] || { id, style: { cssText: '' }, innerHTML: '', notes: [], querySelector: () => el('wrap'), appendChild(x) { this.notes.push(x); }, clientWidth: 100, clientHeight: 50,
+    getContext: () => ({ scale() {}, clearRect() {} }), querySelectorAll() { const me = this; return me.notes.map(n => ({ remove() { me.notes = me.notes.filter(z => z !== n); } })); } });
+  const document = { getElementById: id => (id === 'price-vchart' && !els[id] ? null : el(id)), createElement: () => ({ style: {}, className: '' }) };
+  let hist = { '2222.SR': [{ date: '2026-12-28', price: 23 }, { date: '2026-12-29', price: 24 }], 'NESN.SW': null }, gate = {}, drawn = [];
+  const state = { priceChart: {}, stock: { ticker: 'NESN.SW' } };
+  const F = load(['loadPriceChart', 'renderMarketCapCheck'], { globals: { document, state, fmt$: v => String(v),
+    getPriceHistory: async t => { if (gate[t]) await gate[t]; return hist[t]; }, normalizeHistorySeries: h => h,
+    renderPriceChart: () => { drawn.push(state.priceChart.ticker); el('price-vchart').style.display = ''; },
+    checkMarketCapDiscrepancy: async s => (s.ticker === 'NESN.SW' ? null : { status: 'confirmed', sources: [{ name: 'a', value: 1 }, { name: 'b', value: 1 }] }) } });
+  el('price-vchart');
+  await F.loadPriceChart('2222.SR');
+  assert.ok(state.priceChart.ticker === '2222.SR' && els['price-vchart'].style.display === '');
+  await F.loadPriceChart('NESN.SW');
+  assert.ok(els['price-vchart'].style.display === 'none' && state.priceChart.history === null && /No price history available for NESN\.SW/.test(el('price-chart-stats').innerHTML));
+  // the slower of two switches lands last: not drawn
+  let open; gate['2222.SR'] = new Promise(r => { open = r; }); hist.AAPL = hist['2222.SR'];
+  const slow = F.loadPriceChart('2222.SR'); await F.loadPriceChart('AAPL'); open(); await slow;
+  assert.deepStrictEqual(drawn, ['2222.SR', 'AAPL']); assert.strictEqual(state.priceChart.ticker, 'AAPL');
+  const om = src('app.js'); assert.ok(om.slice(om.indexOf('function openManualMode('), om.indexOf('function suggestTicker(')).includes('loadPriceChart(ticker)'), 'a ticker with no data asks for its own chart too');
+  // the market-cap note
+  el('s-mcap').parentElement = el('mcap-cell'); el('mcap-cell').notes = [{ old: true }];
+  await F.renderMarketCapCheck({ ticker: 'NESN.SW' });
+  assert.strictEqual(el('mcap-cell').notes.length, 0, 'nothing to compare: the old note is gone');
+  await F.renderMarketCapCheck({ ticker: '2222.SR' });                                  // the page moved on to NESN.SW meanwhile
+  assert.strictEqual(el('mcap-cell').notes.length, 0);
+  state.stock = { ticker: '2222.SR' };
+  await F.renderMarketCapCheck(state.stock);
+  assert.ok(el('mcap-cell').notes.length === 1 && /Confirmed across 2 sources/.test(el('mcap-cell').notes[0].innerHTML));
+});
+
+test('Z358 counting on Today\'s Trends reads ordinary wordings and counts as the pipeline does (one fixture, both sides)', () => {
+  const vm = require('vm'), sb = { window: {}, console };
+  vm.createContext(sb); vm.runInContext(src('trendsask.js'), sb);
+  const T = sb.window.TrendsAsk, p = q => { const x = T._parse(q, '2026-12-30'); return [x.kind, x.n, x.dir, x.year].join(' '); };
+  assert.strictEqual(p('7 lower days in a row'), 'count 7 down ');                         // the box's own example lost its 7
+  assert.strictEqual(p('3 down days since 2008'), 'count 3 down 2008');
+  assert.strictEqual(p('how many times has it fallen seven days straight in the last 20 years'), 'count 7 down 2006');
+  assert.strictEqual(p('how many of 9+ since the 1980s'), 'count 9  1980');
+  assert.strictEqual(p('how often after 9 green days'), 'next 9 up ');
+  assert.strictEqual(p('Will Monday be green?'), 'next   ');                               // green is the question, not the run
+  assert.strictEqual(p('the biggest drop since 1987'), 'biggest  down 1987');
+  assert.strictEqual(p('the biggest run of up days'), 'longest  up ');
+  assert.ok(T._parse('how many weeks in a row').other && !T._parse('in the last 20 years').other);
+  // trends.py's own counts on 420 closes (TRAPP2-ANALYTICS tests/fixtures/trends_counting.json, checked there by test_trends.py)
+  const d = JSON.parse(src('tests/fixtures/trends_counting.json')), s = { dates: d.dates, closes: d.closes }, plain = x => JSON.parse(JSON.stringify(x));
+  assert.deepStrictEqual(plain(T._runs(d.closes)), d.runs);
+  for (const [k, want] of Object.entries(d.expect)) {
+    const dir = k.startsWith('up') ? 'up' : 'down', n = +k.replace(/\D/g, ''), f = T._forward(s, dir, n, [1, 5, 20]);
+    assert.deepStrictEqual(plain(T._runContext(s, dir, n)), want.context, k);
+    assert.strictEqual(f.events, want.events, k);
+    for (const [h, w] of Object.entries(want.h)) { assert.strictEqual(f.h[h].count, w.count, k + h); if (w.up != null) near(f.h[h].up, w.up, 0.00051, k + h); near(f.h[h].baseUp, w.baseUp, 0.00051, k + h); }
+  }
+  const x = T._answer({ sym: 'X', name: 'X', dir: 'down', n: 2, since: d.dates[0] }, T._parse('the biggest drop'), s).text.replace(/<[^>]+>/g, '');
+  const worst = Math.min(...d.closes.slice(1).map((c, i) => c / d.closes[i] - 1));
+  assert.ok(x.includes(`the biggest one-day fall`) && x.includes(`${(worst * 100).toFixed(2)}%`), x);
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
