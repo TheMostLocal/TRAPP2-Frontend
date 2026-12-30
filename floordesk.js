@@ -5,6 +5,7 @@
    Reads TRAPP2-BOT only, public files, no key: data/floor/floor.json (who is on), config/floor/mandates.json (the rules), and
    data/floor/books/<ID>.json (a trader's own book, read when that trader is opened). VAL's book is the bot's journal: the other
    two views show it. Nothing here trades or switches anything. Money is in US dollars, as the bot keeps it.
+   app.js draws the Bets tab as before; attach() adds the button after each drawing, as botmirror.js does with its strip.
    ========================================================================== */
 (function () {
   'use strict';
@@ -215,5 +216,36 @@
     el.addEventListener('toggle', e => { const k = e.target && e.target.getAttribute && e.target.getAttribute('data-fd-fold'); if (k) S.open[k] = e.target.open; }, true);
     refresh();
   }
-  window.FloorDesk = { html, mount, refresh, load, fieldWords, ruleValue, positionWords, factWords, _state: S };
+  // ------------------------------------------------------------------------------------------------ the third button on Bets
+  const lit = (b, on) => { b.setAttribute('aria-pressed', String(on)); b.style.background = on ? 'var(--amber)' : 'transparent'; b.style.color = on ? '#000' : 'var(--ink-dim)'; b.style.fontWeight = on ? '700' : '400'; };
+  // While the Floor is open its page stands under the buttons; the other view's cards stay where they are, hidden, so nothing they
+  // started looks for a missing element.
+  function attach() {
+    const first = document.querySelector('#bets-body .bets-view-btn'), bar = first && first.parentElement;
+    if (!bar) return;
+    let mine = bar.querySelector('[data-view="floor"]');
+    if (!mine) {
+      mine = first.cloneNode(false);
+      mine.setAttribute('data-view', 'floor'); mine.textContent = '◈ The Floor'; lit(mine, false); bar.appendChild(mine);
+      mine.addEventListener('click', () => { if (!S.on) { S.on = true; attach(); } });
+      bar.addEventListener('click', e => { const b = e.target && e.target.closest ? e.target.closest('.bets-view-btn') : null; if (b && b !== mine) S.on = false; }, true);   // first, then app.js draws that view
+    }
+    if (!S.on || document.getElementById('floor-desk')) return;
+    bar.querySelectorAll('.bets-view-btn').forEach(b => lit(b, b === mine));
+    for (let n = bar.nextElementSibling; n; n = n.nextElementSibling) n.style.display = 'none';
+    bar.insertAdjacentHTML('afterend', html());
+    mount();
+  }
+  function hook() {
+    const orig = window.renderBetsTab;
+    if (typeof orig !== 'function') return false;
+    if (!orig._floor) {
+      const w = function () { const r = orig.apply(this, arguments); try { attach(); } catch (e) { console.warn('[floor] page not shown:', e.message); } return r; };
+      window.renderBetsTab = Object.assign(w, orig, { _floor: true });      // other modules' marks on it stay (botsync.js _z100)
+    }
+    attach();
+    return true;
+  }
+  window.FloorDesk = { html, mount, attach, refresh, load, fieldWords, ruleValue, positionWords, factWords, _state: S };
+  if (!hook()) document.addEventListener('DOMContentLoaded', hook);
 })();
