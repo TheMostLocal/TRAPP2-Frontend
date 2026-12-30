@@ -115,9 +115,10 @@
   }
 
   // the company's own operating margin over the twelve months (a fraction), or null
-  function ownMargin(entry, doc) {
-    const t = (entry || {}).t || {}, te = (entry || {}).te || {};
-    if (num(t.oi) != null && num(t.rev) > 0 && (te.oi || entry.end) === (te.rev || entry.end)) return t.oi / t.rev;
+  function ownMargin(entry, doc, today) {
+    const t = (entry || {}).t || {}, te = (entry || {}).te || {}, end = te.oi || (entry || {}).end;
+    const old = today != null && end && today - dayNo(end) > MAX_FY;               // z358: Toyota's dollar facts end in March 2013
+    if (!old && num(t.oi) != null && num(t.rev) > 0 && end === (te.rev || entry.end)) return t.oi / t.rev;
     const m = (doc || {}).ttm;
     if (m && num(m.operatingIncome) != null && num(m.revenue) > 0) return m.operatingIncome / m.revenue;
     const r = ((doc || {}).income || [])[0];
@@ -151,7 +152,7 @@
   function pick({ ticker, industry, entry, doc, rate, now, fund }) {
     const tk = T(ticker), today = dayNo(now || new Date().toISOString());
     const c = candidates(entry, doc).filter(x => { const age = today - dayNo(x.end); return age >= -7 && age <= (x.kind === 'ttm' ? MAX_Q : MAX_FY); })[0] || null;
-    const out = { ver: VER, ok: false, v: null, end: null, kind: null, src: null, ocf: null, capex: null, other: null, margin: ownMargin(entry, doc), why: null, code: null };
+    const out = { ver: VER, ok: false, v: null, end: null, kind: null, src: null, ocf: null, capex: null, other: null, margin: ownMargin(entry, doc, today), why: null, code: null };
     if (c) {
       const k = c.ccy === 'USD' ? 1 : (typeof rate === 'function' ? num(rate(c.ccy)) : null);
       if (!(k > 0)) { out.code = 'fx'; out.why = `reports in ${c.ccy} and no exchange rate is loaded`; }

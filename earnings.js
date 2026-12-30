@@ -30,8 +30,12 @@
     try { S.uni = await getJSON('universe.json'); } catch (e) { S.uni = null; }
     S.calAt = Date.now();
   }
-  const big = v => { if (v == null || !isFinite(v)) return '—'; const a = Math.abs(v), sg = v < 0 ? '−' : '';
-    return a >= 1e12 ? `${sg}$${(a / 1e12).toFixed(2)}T` : a >= 1e9 ? `${sg}$${(a / 1e9).toFixed(2)}B` : a >= 1e6 ? `${sg}$${(a / 1e6).toFixed(1)}M` : `${sg}$${a.toFixed(0)}`; };
+  // z358: a figure says its currency - PDD's 21.04 are yuan, Banco Macro's 1,281 pesos (z354 marks them; no mark = dollars)
+  const cur = c => (!c || c === 'USD' ? '$' : /^[A-Z]{3}$/.test(c) ? c + ' ' : '');
+  const big = (v, c) => { if (v == null || !isFinite(v)) return '—'; const a = Math.abs(v), sg = (v < 0 ? '−' : '') + cur(c);
+    return a >= 1e12 ? `${sg}${(a / 1e12).toFixed(2)}T` : a >= 1e9 ? `${sg}${(a / 1e9).toFixed(2)}B` : a >= 1e6 ? `${sg}${(a / 1e6).toFixed(1)}M` : `${sg}${a.toFixed(0)}`; };
+  // z358: no estimate, no beat - a report without one read BEAT whenever the EPS was above zero
+  const verdict = (act, est) => (act == null || est == null ? '' : act > est ? 'BEAT' : act < est ? 'MISS' : 'IN LINE');
   const gpct = v => (v == null || !isFinite(v) ? '—' : `<span style="color:${v < 0 ? 'var(--neg)' : 'var(--pos)'}">${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}%</span>`);
   const moreBtn = (key, shown, total) => (total > shown || S.more[key]) ? `<button class="btn btn-ghost" data-ern-more="${key}" style="font-size:10px;margin-top:6px">${S.more[key] ? 'Show fewer' : `Show all ${total.toLocaleString()}`}</button>` : '';
   async function getJSON(f) { const r = await fetch(BASE() + f + '?_=' + Math.floor(Date.now() / 300000), { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); return r.json(); }
@@ -43,7 +47,7 @@
   }
   const pct = (v, d = 0) => (v == null ? '—' : (v * 100).toFixed(d) + '%');
   const spct = (v, d = 1) => (v == null ? '—' : `<span style="color:${v < 0 ? 'var(--neg)' : 'inherit'}">${(v * 100).toFixed(d)}%</span>`);
-  const money = v => (v == null ? '—' : (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2));
+  const money = (v, c) => (v == null ? '—' : (v < 0 ? '−' : '') + cur(c) + Math.abs(v).toFixed(2));
   const when = (d, t) => { if (!d) return '—'; const s = new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }); return s + (t === 'BMO' ? ' · before the open' : t === 'AMC' ? ' · after the close' : ''); };
   // z316: "confirmed" = the company set the date; else an estimate that can move. A file without the mark says nothing.
   const setBy = st => (st === 'c' || st === 'confirmed' ? 'confirmed by the company' : st === 'e' || st === 'estimated' ? 'estimated date' : '');
@@ -53,7 +57,7 @@
 
   function row(label, st, opts = {}) {
     if (!st) return '';
-    const rep = `${st.reported} / ${st.members}`;
+    const rep = st.unread ? `<span title="of the ${st.members - st.unread} read so far; ${st.unread} more have not been read yet" style="cursor:help">${st.reported} / ${st.members - st.unread}</span>` : `${st.reported} / ${st.members}`;   // z358
     const cell = (v, extra = '') => `<td style="text-align:right;white-space:nowrap;${extra}">${v}</td>`;
     return `<tr style="${opts.bold ? 'font-weight:700;' : ''}${opts.top ? 'border-top:1px solid var(--ink-faint);' : ''}">
       <td style="text-align:left;white-space:nowrap;${opts.indent ? 'padding-left:12px' : ''}">${esc(label)}</td>${cell(rep)}${cell(pct(st.pctReported))}
@@ -74,9 +78,9 @@
     const rep = [], up = [];
     for (const [t, c] of rows) {
       const r = c.q || {};
-      if (r.d && r.d >= from && r.d <= today && r.a != null) rep.push({ ticker: t, sector: sec(t), date: r.d, est: r.e, act: r.a, revEst: r.re, revAct: r.r, eg: r.eg, rg: r.rg });
+      if (r.d && r.d >= from && r.d <= today && r.a != null) rep.push({ ticker: t, sector: sec(t), date: r.d, est: r.e, act: r.a, revEst: r.re, revAct: r.r, eg: r.eg, rg: r.rg, ccy: c.c });
       const n = c.next || {};
-      if (n.date && n.date >= today) up.push({ ticker: t, sector: sec(t), date: n.date, time: n.time, st: n.st, est: n.est, rev: n.rev, eg: n.eg });
+      if (n.date && n.date >= today) up.push({ ticker: t, sector: sec(t), date: n.date, time: n.time, st: n.st, est: n.est, rev: n.rev, eg: n.eg, ccy: c.c });
     }
     rep.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.ticker.localeCompare(b.ticker));
     up.sort((a, b) => a.date.localeCompare(b.date) || a.ticker.localeCompare(b.ticker));
@@ -106,11 +110,11 @@
       <section class="company-card" style="margin:0 0 12px"><h4>Latest results · ${res.length.toLocaleString()}${S.sector ? ' in ' + esc(S.sector) : ''}</h4>
         <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px"><button class="seg-btn ${!S.sector ? 'active' : ''}" data-ern-sec="" style="font-size:10px">All</button>${sectors.map(x => `<button class="seg-btn ${S.sector === x ? 'active' : ''}" data-ern-sec="${esc(x)}" style="font-size:10px">${esc(x)}</button>`).join('')}</div>
         ${res.length ? `<div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="sb-table" style="width:100%;min-width:760px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">Reported</th><th style="text-align:left">Ticker</th><th style="text-align:left">Sector</th><th style="text-align:right">EPS est.</th><th style="text-align:right">EPS actual</th><th style="text-align:right">Surprise</th><th style="text-align:right">Revenue est.</th><th style="text-align:right">Revenue</th><th style="text-align:right">EPS y/y</th><th style="text-align:right">Rev. y/y</th><th></th></tr></thead><tbody>
-          ${resShown.map(r => { const b = r.est == null ? '' : r.act > r.est ? 'BEAT' : r.act < r.est ? 'MISS' : 'IN LINE';
-            return `<tr><td style="white-space:nowrap">${esc(when(r.date))}</td><td>${link(r.ticker)}</td><td>${esc(r.sector || '—')}</td><td style="text-align:right">${money(r.est)}</td><td style="text-align:right">${money(r.act)}</td><td style="text-align:right">${spct(sp(r))}</td><td style="text-align:right">${big(r.revEst)}</td><td style="text-align:right;color:${r.revAct != null && r.revEst != null ? (r.revAct >= r.revEst ? 'var(--pos)' : 'var(--neg)') : 'inherit'}">${big(r.revAct)}</td><td style="text-align:right">${gpct(r.eg)}</td><td style="text-align:right">${gpct(r.rg)}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>${moreBtn('res', resShown.length, res.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No reports on file yet this season.</div>'}</section>
+          ${resShown.map(r => { const b = verdict(r.act, r.est);
+            return `<tr><td style="white-space:nowrap">${esc(when(r.date))}</td><td>${link(r.ticker)}</td><td>${esc(r.sector || '—')}</td><td style="text-align:right">${money(r.est, r.ccy)}</td><td style="text-align:right">${money(r.act, r.ccy)}</td><td style="text-align:right">${spct(sp(r))}</td><td style="text-align:right">${big(r.revEst, r.ccy)}</td><td style="text-align:right;color:${r.revAct != null && r.revEst != null ? (r.revAct >= r.revEst ? 'var(--pos)' : 'var(--neg)') : 'inherit'}">${big(r.revAct, r.ccy)}</td><td style="text-align:right">${gpct(r.eg)}</td><td style="text-align:right">${gpct(r.rg)}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>${moreBtn('res', resShown.length, res.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No reports on file yet this season.</div>'}</section>
       <section class="company-card" style="margin:0 0 12px"><h4>Reporting next · ${A.up.length.toLocaleString()}</h4>
         ${A.up.length ? `<div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="sb-table" style="width:100%;min-width:560px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">When</th><th style="text-align:left">Ticker</th><th style="text-align:left">Sector</th><th style="text-align:right">EPS est.</th><th style="text-align:right">Revenue est.</th><th style="text-align:right">EPS y/y est.</th></tr></thead><tbody>
-          ${upShown.map(u => `<tr><td style="white-space:nowrap">${esc(when(u.date, u.time))}${u.st ? `<span style="color:var(--ink-faint)" title="${setBy(u.st)}"> · ${u.st === 'c' ? 'confirmed' : 'estimated'}</span>` : ''}</td><td>${link(u.ticker)}</td><td>${esc(u.sector || '—')}</td><td style="text-align:right">${money(u.est)}</td><td style="text-align:right">${big(u.rev)}</td><td style="text-align:right">${gpct(u.eg)}</td></tr>`).join('')}</tbody></table></div>${moreBtn('up', upShown.length, A.up.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No reports on file ahead.</div>'}</section>`;
+          ${upShown.map(u => `<tr><td style="white-space:nowrap">${esc(when(u.date, u.time))}${u.st ? `<span style="color:var(--ink-faint)" title="${setBy(u.st)}"> · ${u.st === 'c' ? 'confirmed' : 'estimated'}</span>` : ''}</td><td>${link(u.ticker)}</td><td>${esc(u.sector || '—')}</td><td style="text-align:right">${money(u.est, u.ccy)}</td><td style="text-align:right">${big(u.rev, u.ccy)}</td><td style="text-align:right">${gpct(u.eg)}</td></tr>`).join('')}</tbody></table></div>${moreBtn('up', upShown.length, A.up.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No reports on file ahead.</div>'}</section>`;
   }
   function wire(host) {
     host.querySelectorAll('[data-ern-ix]').forEach(b => b.onclick = () => { S.ix = b.dataset.ernIx; S.sector = ''; render(host); });
@@ -150,7 +154,7 @@
           ${first ? `<span>As of ${esc(new Date(first.date + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit', timeZone: 'UTC' }))}</span><span style="text-align:right">${money(first.eps)}</span>` : ''}
           <span>Current</span><span style="text-align:right">${money(ix.blendedEps)}</span>
           ${first && last && first.date !== last.date ? `<span><em>% change</em></span><span style="text-align:right">${spct(last.eps / first.eps - 1)}</span>` : ''}
-        </div>
+        </div>${(ix.epsTop || []).length ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-dim);margin-top:4px" title="The companies that carry most of the index's earnings per share this quarter (weight x EPS / price)">carried by ${ix.epsTop.map(([t, v]) => `${esc(t)} ${Math.round(v * 100)}%`).join(', ')}</div>` : ''}
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:4px">reported EPS where out, else the estimate · index level × Σ weight × EPS ÷ price${first ? ` · tracked since ${esc(first.date)}` : ''}</div></div>` : '';
     let table = row(`${ix.name} (absolute)`, ix.total, { bold: true, abs: true });
     table += GROUPS.map(([g]) => row(g, ix.groups && ix.groups[g], { top: g === 'Cyclicals' })).join('');
@@ -165,7 +169,7 @@
           <div style="font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--ink-dim)">EARNINGS · ${esc(q.label)} SEASON</div>
           <span class="seg-control" style="font-size:10px">${tabs}</span>
           <div style="margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--ink-faint)">as of ${esc(asOf(se.asOf))}</div></div>
-        <div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin-top:8px;line-height:1.6">${ix.total.reported} of ${ix.total.members} reported (${pct(ix.total.pctReported)}) · ${pct(ix.total.pctBeat)} beating · ${pct(ix.total.pctMiss)} missing · aggregate surprise ${spct(ix.total.surprise)} · ${esc(ix.name)} since ${esc(qEnd)} ${spct(ix.total.returnSinceQEnd)}</div>
+        <div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin-top:8px;line-height:1.6">${ix.total.reported} of ${ix.total.unread ? `the ${ix.total.members - ix.total.unread} members read so far` : ix.total.members} reported (${pct(ix.total.pctReported)})${ix.total.unread ? `; ${ix.total.unread} of ${ix.total.members} not read yet` : ''} · ${pct(ix.total.pctBeat)} beating · ${pct(ix.total.pctMiss)} missing · aggregate surprise ${spct(ix.total.surprise)} · ${esc(ix.name)} since ${esc(qEnd)} ${spct(ix.total.returnSinceQEnd)}</div>
       </section>
       ${epsCard}
       <section class="company-card" style="margin:0 0 12px"><h4>${esc(ix.name)} ${esc(q.label)} reported earnings <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· bottom-up from each member's own report</span></h4>
@@ -175,12 +179,12 @@
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px;line-height:1.5">Beating / missing: reported EPS above / below the estimate on the report date (equal = in line). Surprise: Σ (reported − estimate) × shares ÷ Σ |estimate| × shares over the members that reported. Relative return: the sector SPDR since ${esc(q.end || '')} minus the index's own; groups weighted by their sectors' index weight. Members: ${esc(ix.source || '—')}${ix.weightCoverage != null ? ` (weights cover ${pct(ix.weightCoverage)})` : ''}. Reports: Yahoo.</div></section>
       <section class="company-card" style="margin:0 0 12px"><h4>Reporting next</h4>
         ${up.length ? `<div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:420px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">When</th><th style="text-align:left">Ticker</th><th style="text-align:left">Sector</th><th style="text-align:right">EPS est.</th></tr></thead><tbody>
-          ${up.map(u => `<tr><td style="white-space:nowrap">${esc(when(u.date, u.time))}${u.st ? `<span style="color:var(--ink-faint)" title="${setBy(u.st)}"> · ${u.st === 'c' ? 'confirmed' : 'estimated'}</span>` : ''}</td><td>${link(u.ticker)}</td><td>${esc(u.sector || '—')}</td><td style="text-align:right">${money(u.est)}</td></tr>`).join('')}</tbody></table></div>${moreBtn('up', up.length, upAll.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No member reports scheduled in the season window.</div>'}</section>
+          ${up.map(u => `<tr><td style="white-space:nowrap">${esc(when(u.date, u.time))}${u.st ? `<span style="color:var(--ink-faint)" title="${setBy(u.st)}"> · ${u.st === 'c' ? 'confirmed' : 'estimated'}</span>` : ''}</td><td>${link(u.ticker)}</td><td>${esc(u.sector || '—')}</td><td style="text-align:right">${money(u.est, u.ccy)}</td></tr>`).join('')}</tbody></table></div>${moreBtn('up', up.length, upAll.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No member reports scheduled in the season window.</div>'}</section>
       <section class="company-card" style="margin:0 0 12px"><h4>Latest results</h4>
         <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px"><button class="seg-btn ${!S.sector ? 'active' : ''}" data-ern-sec="" style="font-size:10px">All</button>${sectors.map(s => `<button class="seg-btn ${S.sector === s ? 'active' : ''}" data-ern-sec="${esc(s)}" style="font-size:10px">${esc(s)}</button>`).join('')}</div>
         ${res.length ? `<div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:720px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">Reported</th><th style="text-align:left">Ticker</th><th style="text-align:right">EPS est.</th><th style="text-align:right">EPS actual</th><th style="text-align:right">Surprise</th><th style="text-align:right">Revenue est.</th><th style="text-align:right">Revenue</th><th style="text-align:right">Rev. surprise</th><th></th></tr></thead><tbody>
-          ${res.map(r => { const s = r.surprisePct != null ? r.surprisePct / 100 : (r.est ? (r.act - r.est) / Math.abs(r.est) : null), b = r.act > r.est ? 'BEAT' : r.act < r.est ? 'MISS' : 'IN LINE';
-            return `<tr><td style="white-space:nowrap">${esc(when(r.date, r.time))}</td><td>${link(r.ticker)}</td><td style="text-align:right">${money(r.est)}</td><td style="text-align:right">${money(r.act)}</td><td style="text-align:right">${spct(s)}</td><td style="text-align:right">${big(r.revEst)}</td><td style="text-align:right">${big(r.revAct)}</td><td style="text-align:right">${r.revSurprisePct != null ? spct(r.revSurprisePct / 100) : '—'}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>${moreBtn('res', res.length, resAll.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No reports yet this season.</div>'}</section>`;
+          ${res.map(r => { const s = r.surprisePct != null ? r.surprisePct / 100 : (r.est ? (r.act - r.est) / Math.abs(r.est) : null), b = verdict(r.act, r.est);
+            return `<tr><td style="white-space:nowrap">${esc(when(r.date, r.time))}</td><td>${link(r.ticker)}</td><td style="text-align:right">${money(r.est, r.ccy)}</td><td style="text-align:right">${money(r.act, r.ccy)}</td><td style="text-align:right">${spct(s)}</td><td style="text-align:right">${big(r.revEst, r.ccy)}</td><td style="text-align:right">${big(r.revAct, r.ccy)}</td><td style="text-align:right">${r.revSurprisePct != null ? spct(r.revSurprisePct / 100) : '—'}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>${moreBtn('res', res.length, resAll.length)}` : '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No reports yet this season.</div>'}</section>`;
     wire(host);
   }
 
@@ -217,12 +221,12 @@
     const h = (doc.history || []).slice().reverse();
     const nx = doc.next;
     sec.innerHTML = `<div class="company-card"><h4>Earnings <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· ${esc(t)} · Yahoo</span></h4>
-      <div style="font-family:var(--mono);font-size:11px;margin-bottom:8px">${nx ? `Next report <strong>${esc(when(nx.date, nx.time))}</strong> ${setBy(nx.status) ? ` · ${setBy(nx.status)}` : ''} · EPS estimate <strong>${money(nx.epsEstimate)}</strong>` : 'No upcoming report date on file.'}</div>
+      <div style="font-family:var(--mono);font-size:11px;margin-bottom:8px">${nx ? `Next report <strong>${esc(when(nx.date, nx.time))}</strong> ${setBy(nx.status) ? ` · ${setBy(nx.status)}` : ''} · EPS estimate <strong>${money(nx.epsEstimate, doc.ccy)}</strong>` : 'No upcoming report date on file.'}</div>
       ${surpriseBars(doc.history || [])}
       ${h.length ? `<div style="overflow-x:auto;margin-top:6px"><table class="sb-table" style="width:100%;min-width:420px;font-family:var(--mono);font-size:11px"><thead><tr><th style="text-align:left">Reported</th><th style="text-align:right">EPS est.</th><th style="text-align:right">EPS actual</th><th style="text-align:right">Surprise</th><th></th></tr></thead><tbody>
-        ${h.map(r => { const b = r.epsActual > r.epsEstimate ? 'BEAT' : r.epsActual < r.epsEstimate ? 'MISS' : 'IN LINE', s = r.surprisePct != null ? r.surprisePct / 100 : (r.epsEstimate ? (r.epsActual - r.epsEstimate) / Math.abs(r.epsEstimate) : null);
-          return `<tr><td style="white-space:nowrap">${esc(when(r.date, r.time))}</td><td style="text-align:right">${money(r.epsEstimate)}</td><td style="text-align:right">${money(r.epsActual)}</td><td style="text-align:right">${spct(s)}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
-      <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:4px">updated ${esc(asOf(doc.updatedAt))}</div></div>`;
+        ${h.map(r => { const b = verdict(r.epsActual, r.epsEstimate), s = r.surprisePct != null ? r.surprisePct / 100 : (r.epsEstimate ? (r.epsActual - r.epsEstimate) / Math.abs(r.epsEstimate) : null);
+          return `<tr><td style="white-space:nowrap">${esc(when(r.date, r.time))}</td><td style="text-align:right">${money(r.epsEstimate, doc.ccy)}</td><td style="text-align:right">${money(r.epsActual, doc.ccy)}</td><td style="text-align:right">${spct(s)}</td><td style="color:${b === 'BEAT' ? 'var(--pos)' : b === 'MISS' ? 'var(--neg)' : 'var(--ink-dim)'};font-size:9.5px">${b}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
+      <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:4px">${doc.ccy ? `EPS in ${esc(doc.ccy)}, the currency the company reports in · ` : ''}updated ${esc(asOf(doc.updatedAt))}</div></div>`;
   }
   // hook: after the Valuation overview renders, show that asset's earnings
   (function () {

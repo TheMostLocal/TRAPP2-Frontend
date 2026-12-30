@@ -329,9 +329,17 @@
   }
 
   // z288: who buys from it (and who it buys from), named in its newest 10-K; the other 10-Ks naming it; Item 1's opening
-  const OFW = { sales: 'net sales', revenues: 'revenue', 'accounts receivable': 'receivables', 'trade receivables': 'receivables' };
+  const OFW = { revenues: 'revenue', 'accounts receivable': 'receivables', 'trade receivables': 'receivables' };      // z358: 'net sales' is read as such
   const ofWord = o => OFW[o] || o || 'revenue';
-  const shareOf = c => c.pct != null ? `${c.pct}%` : c.together != null ? `${c.together}% together` : c.all ? 'substantially all' : c.atLeast ? 'over 10%' : '—';
+  // z358: the share as filed - 'more than 25 %' is no 10 %, 51 % of two names each over 10 %, two unnamed customers a share each,
+  // an older year said; and what it is a share of: a segment's or a subsidiary's figure is not the company's (z354)
+  const pc = v => `${+Number(v).toFixed(2)}%`;
+  const shareOf = c => {
+    const s = (c.each || []).length > 1 ? c.each.map(pc).join(' · ') : c.pct != null ? (c.hi != null ? `${+c.pct}–${pc(c.hi)}` : pc(c.pct))
+      : c.together != null ? `${pc(c.together)} together${c.atLeast ? `, each over ${+(c.min || 10)}%` : ''}` : c.all ? 'substantially all' : c.atLeast ? `over ${+(c.min || 10)}%` : '—';
+    return s + (c.yr ? ` (${c.yr})` : '');
+  };
+  const ofWhat = c => ofWord(c.of) + (c.base ? `, ${c.base} only` : '');
   function customersHtml(t, n, money) {
     if (!n) return '';
     const nm = x => (money && money.names && money.names[x]) || x;
@@ -346,16 +354,16 @@
     if (named.length || groups.length) {
       const withTxt = c => (c.with || []).length ? ` <span style="color:var(--ink-faint)">with ${esc(c.with.join(', '))}</span>` : '';
       const rows = named.map(c => `<tr><td style="text-align:left">${esc(c.name)}${c.t ? ` <span style="color:var(--amber)">${esc(c.t)}</span>` : ''}${withTxt(c)}</td>
-          <td style="text-align:left">${esc(c.role)}</td><td>${esc(shareOf(c))}</td><td style="text-align:left;color:var(--ink-faint)">of ${esc(ofWord(c.of))}${c.role === 'supplier' ? ' (its purchases)' : ''}</td></tr>`).join('')
+          <td style="text-align:left">${esc(c.role)}</td><td>${esc(shareOf(c))}</td><td style="text-align:left;color:var(--ink-faint)">of ${esc(ofWhat(c))}${c.role === 'supplier' ? ' (its purchases)' : ''}</td></tr>`).join('')
         + groups.map(g => `<tr><td style="text-align:left;color:var(--ink-dim)">${esc(g.who || 'unnamed customers')}</td><td style="text-align:left">${g.kind === 'supplier' ? 'unnamed suppliers' : 'unnamed'}</td>
-          <td>${g.pct != null ? esc(g.pct + '%') : '—'}</td><td style="text-align:left;color:var(--ink-faint)">of ${esc(ofWord(g.of))}</td></tr>`).join('');
+          <td>${esc(shareOf(g))}</td><td style="text-align:left;color:var(--ink-faint)">of ${esc(ofWhat(g))}</td></tr>`).join('');
       parts.push(`<div style="margin-top:8px;color:var(--ink-faint);text-transform:uppercase;letter-spacing:.08em;font-size:9px">Customers it names - its ${src}${k.filed ? ` filed ${esc(k.filed)}` : ''}</div>
         <div style="overflow-x:auto"><table class="sb-table" style="width:100%;min-width:420px;${mono};font-size:10px;margin-top:4px" data-k10-customers="${esc(t)}"><thead><tr><th style="text-align:left">Name as filed</th><th style="text-align:left">Role</th><th>Share</th><th style="text-align:left">Of</th></tr></thead><tbody>${rows}</tbody></table></div>`);
     }
-    const by = (n.customerOf || []).map(x => `a customer of ${esc(nm(x.t))} <span style="color:var(--amber)">${esc(x.t)}</span> (${esc(shareOf(x))} of its ${esc(ofWord(x.of))}${x.filed ? `, 10-K ${esc(String(x.filed).slice(0, 4))}` : ''})`)
-      .concat((n.supplierOf || []).map(x => `a supplier to ${esc(nm(x.t))} <span style="color:var(--amber)">${esc(x.t)}</span> (${esc(shareOf(x))} of its ${esc(ofWord(x.of))}${x.filed ? `, 10-K ${esc(String(x.filed).slice(0, 4))}` : ''})`));
+    const by = (n.customerOf || []).map(x => `a customer of ${esc(nm(x.t))} <span style="color:var(--amber)">${esc(x.t)}</span> (${esc(shareOf(x))} of its ${esc(ofWhat(x))}${x.filed ? `, 10-K ${esc(String(x.filed).slice(0, 4))}` : ''})`)
+      .concat((n.supplierOf || []).map(x => `a supplier to ${esc(nm(x.t))} <span style="color:var(--amber)">${esc(x.t)}</span> (${esc(shareOf(x))} of its ${esc(ofWhat(x))}${x.filed ? `, 10-K ${esc(String(x.filed).slice(0, 4))}` : ''})`));
     if (by.length) parts.push(`<div style="${mono};font-size:10.5px;color:var(--ink);margin-top:6px;line-height:1.5" data-k10-named-by="${esc(t)}">Other companies' 10-Ks name it: ${by.join(' · ')}</div>`);
-    if (named.length || groups.length || by.length) parts.push(`<div style="${small};margin-top:2px">From the 10-Ks' own wording; shares as filed (the newest year where several are given). A name gets a ticker only where it is exactly one company's name; unnamed customers ('Customer A', 'our ten largest') stay unnamed.</div>`);
+    if (named.length || groups.length || by.length) parts.push(`<div style="${small};margin-top:2px">From the 10-Ks' own wording; shares as filed (the newest year where several are given - an older one says so). A segment's or a subsidiary's share is not the company's. A name gets a ticker only where it is exactly one company's name; unnamed customers ('Customer A', 'our ten largest') stay unnamed.</div>`);
     return parts.join('');
   }
 

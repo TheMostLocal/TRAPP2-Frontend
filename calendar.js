@@ -100,7 +100,7 @@
     for (const m of members()) {
       const r = T[m.ticker];
       if (!r) continue;
-      const base = { ticker: m.ticker, name: m.name, sector: m.sector, weight: m.weight || 0 }, n = r.next;
+      const base = { ticker: m.ticker, name: m.name, sector: m.sector, weight: m.weight || 0, ccy: r.c }, n = r.next;                                  // z358: + the currency of its figures
       if (r.last && r.last.slice(0, 7) === ym && r.last <= t) { out.push(Object.assign({ date: r.last, st: 'r', q: r.q && r.q.d === r.last ? r.q : null }, base)); c.reported++; }   // z332: + the report's numbers
       if (n && n.date && n.date.slice(0, 7) === ym && n.date !== r.last) {
         if (n.date < t) { c.late++; continue; }                    // the day has passed and no report is on file: not shown as one
@@ -122,19 +122,20 @@
   // ---- the page -----------------------------------------------------------------------------------------------
   const tick = r => `<span data-cal-tick="${esc(r.ticker)}" role="link" tabindex="0" title="${esc([`${r.name || r.ticker}: ${stWords(r)}`].concat(numbers(r)).join('\n'))}" style="cursor:pointer;white-space:nowrap;${r.st === 'c' ? 'font-weight:700;color:var(--ink)' : r.st === 'r' ? 'color:var(--ink-dim)' : 'color:var(--ink-dim);font-style:italic'}">${r.st === 'e' ? '~' : r.st === 'r' ? '✓' : ''}${esc(r.ticker)}</span>`;
   // z332: a report's numbers in words - EPS and revenue, estimate vs reported, the surprise and the growth on a year before
-  const money = v => { const a = Math.abs(v); return (v < 0 ? '−$' : '$') + (a >= 1e12 ? (a / 1e12).toFixed(2) + 'T' : a >= 1e9 ? (a / 1e9).toFixed(1) + 'B' : a >= 1e6 ? (a / 1e6).toFixed(0) + 'M' : a.toFixed(2)); };
-  const eps$ = v => (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2);
+  const cur = c => (!c || c === 'USD' ? '$' : /^[A-Z]{3}$/.test(c) ? c + ' ' : '');                                            // z358: PDD's EPS is in yuan
+  const money = (v, c) => { const a = Math.abs(v); return (v < 0 ? '−' : '') + cur(c) + (a >= 1e12 ? (a / 1e12).toFixed(2) + 'T' : a >= 1e9 ? (a / 1e9).toFixed(1) + 'B' : a >= 1e6 ? (a / 1e6).toFixed(0) + 'M' : a.toFixed(2)); };
+  const eps$ = (v, c) => (v < 0 ? '−' : '') + cur(c) + Math.abs(v).toFixed(2);
   const sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';
   const surprise = (a, e) => (a != null && e != null && e !== 0 ? ((a - e) / Math.abs(e)) * 100 : null);
   function numbers(r) {
     const out = [];
     if (r.st === 'r' && r.q) {
       const q = r.q, es = surprise(q.a, q.e), rs = surprise(q.r, q.re);
-      if (q.a != null) out.push(`EPS ${eps$(q.a)}${q.e != null ? ` vs ${eps$(q.e)} est.${es != null ? ` (${sgn(es)})` : ''}` : ''}${q.eg != null ? ` · ${sgn(q.eg)} y/y` : ''}`);
-      if (q.r != null) out.push(`revenue ${money(q.r)}${q.re != null ? ` vs ${money(q.re)} est.${rs != null ? ` (${sgn(rs)})` : ''}` : ''}${q.rg != null ? ` · ${sgn(q.rg)} y/y` : ''}`);
+      if (q.a != null) out.push(`EPS ${eps$(q.a, r.ccy)}${q.e != null ? ` vs ${eps$(q.e, r.ccy)} est.${es != null ? ` (${sgn(es)})` : ''}` : ''}${q.eg != null ? ` · ${sgn(q.eg)} y/y` : ''}`);
+      if (q.r != null) out.push(`revenue ${money(q.r, r.ccy)}${q.re != null ? ` vs ${money(q.re, r.ccy)} est.${rs != null ? ` (${sgn(rs)})` : ''}` : ''}${q.rg != null ? ` · ${sgn(q.rg)} y/y` : ''}`);
     } else if (r.st !== 'r') {
-      if (r.est != null) out.push(`EPS est. ${eps$(r.est)}${r.eg != null ? ` (${sgn(r.eg)} y/y)` : ''}`);
-      if (r.rev != null) out.push(`revenue est. ${money(r.rev)}${r.rg != null ? ` (${sgn(r.rg)} y/y)` : ''}`);
+      if (r.est != null) out.push(`EPS est. ${eps$(r.est, r.ccy)}${r.eg != null ? ` (${sgn(r.eg)} y/y)` : ''}`);
+      if (r.rev != null) out.push(`revenue est. ${money(r.rev, r.ccy)}${r.rg != null ? ` (${sgn(r.rg)} y/y)` : ''}`);
     }
     return out;
   }

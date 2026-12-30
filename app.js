@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z351';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z358';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -27601,12 +27601,17 @@ function healthInputs(s) {
   const e = (W.AsFiled && typeof W.AsFiled.entry === 'function') ? W.AsFiled.entry(tk) : null;
   const usd = String(s.currency || 'USD').toUpperCase() === 'USD' && !/\.[A-Z]{1,4}$/.test(tk);
   if (e && usd) {
-    const t = e.t || {}, b = e.b || {}, use = e.use || {}, m = e.m || {};
+    const t = e.t || {}, b = e.b || {}, m = e.m || {};
     const per = `SEC as filed, TTM to ${e.end}`, bper = `SEC as filed, balance sheet ${e.bd || e.end}`;
     const set = (k, v, label) => { if (v != null) { out[k] = v; src[k] = label; } };
-    set('freeCashFlow', num(t.fcf), per);
-    set('operatingCashFlow', num(t.ocf), per);
-    set('capex', num(t.capex), per);
+    // z358: only figures of the record's own twelve months, and none of a record that is a translation or years old (z354's
+    // flags) - Toyota's health score ran on its cash flow of 2013
+    const te = e.te || {}, apart = !!(W.AsFiled.apart && W.AsFiled.apart(e, s));
+    const cur = k => !apart && (!te[k] || te[k] === e.end);
+    if (cur('fcf')) set('freeCashFlow', num(t.fcf), per);
+    if (cur('ocf')) set('operatingCashFlow', num(t.ocf), per);
+    if (cur('capex')) set('capex', num(t.capex), per);
+    const use = apart ? {} : e.use || {};
     if (use.rev === 'sec') set('revenue', num(t.rev), per);
     // z252 (site review SR-F1, recheck 12-22): the growth was Yahoo's latest quarter beside this SEC 'TTM' label - the
     // SEC's own growth is the TTM against the TTM a year earlier (TRAPP2-ANALYTICS fundamentals.json g.rev, build z252)
