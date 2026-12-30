@@ -5716,6 +5716,7 @@ test('Z369 the Answered view: the owner\'s device only, newest first, accepted a
   const say = (id, more) => { d.localStorage.setItem('valuatio.reviewQueue.v1', JSON.stringify([Object.assign({}, Z.holder, { id })])); d.ReviewLog.say(id, { v: 'yes', a: 'yes', w: 'Management', more }); d.saveReviewQueue([]); return d.log().find(r => r.id === id); };
   assert.deepStrictEqual(JSON.parse(JSON.stringify(say('holder:TV:a', { role: ' Chairman ', status: 'current', from: 1997, source: 'https://www.forbes.com/profile/x/?a=1', note: '', other: 1 }).more)), { role: 'Chairman', status: 'current', from: '1997', source: 'https://www.forbes.com/profile/x/?a=1' });
   assert.ok(/Role: Chairman \(current\), since 1997 · source <a href="https:\/\/www\.forbes\.com\/profile\/x\/\?a=1"[^>]*>forbes\.com</.test(html()));
+  say('holder:TV:c', { role: 'Chairman', status: 'former', from: '1997' }); assert.ok(/Role: Chairman \(former\), from 1997</.test(html()), 'z370: "since" would say it still holds');
   assert.strictEqual(say('holder:TV:b', { source: 'javascript:alert(1)', status: 'maybe' }).more, undefined, 'a link only as https, current or former only');
   // signed out on the Answered view: the next draw is the plain hub
   d.owner = false; assert.ok(!/rvl/.test(html()) && /Nothing pending review/.test(html()));
@@ -5740,11 +5741,160 @@ test('Z369 the history stays small on a device: the oldest lose their details, n
 
 test('Z369 wiring - the file loads before app.js, the builds match, and the history rides only in XTRAPP', () => {
   const ix = src('index.html'), app = src('app.js');
-  assert.ok(ix.indexOf('<script src="reviewlog.js?v=20260615z369"></script>') > 0 && ix.indexOf('src="reviewlog.js') < ix.indexOf('src="app.js?v='));
+  assert.ok(ix.indexOf('<script src="reviewlog.js?v=20260615z370"></script>') > 0 && ix.indexOf('src="reviewlog.js') < ix.indexOf('src="app.js?v='));
   assert.ok(/datareview\.js\?v=20260615z(369|3[7-9]\d)/.test(ix) && !src('datareview.js').includes('reviewDismiss(id);'));
   assert.ok(!app.includes('reviewDismiss(\'${q.id}\')">✓ OK'), 'OK and Skip are two answers');
   assert.strictEqual((app.match(/reviewHistory:/g) || []).length, 1, 'one payload carries it'); assert.ok(app.includes('window.ReviewLog.mergeIn(j.reviewHistory)'));
   assert.ok(!/fetch\(|supabase/i.test(src('reviewlog.js').replace(/^\s*\/\/.*$/gm, '')), 'the module sends nothing anywhere itself');
+});
+
+// ------------------------------------------------------------------------------------------------ z370 ---
+// Review's 'is this 5 %+ holder management?': the filing's own stake, a role beside the answer, what becomes public, and the
+// company's leadership list. The rules are TRAPP2-ANALYTICS pipeline/people_review.py's; the cases below are its test's too.
+function holderHub({ owner = true, feed = null, queue = [], withLog = true } = {}) {
+  const vm = require('vm');
+  const store = { 'valuatio.reviewQueue.v1': JSON.stringify(queue) }, els = {};
+  let resolved = {};
+  const sb = { console, setTimeout: () => 0, setInterval: () => 0, clearTimeout, Promise, JSON, Math, Date, Number, String, Array, Object, RegExp, Set, Map, URL,
+    isFinite, parseFloat, encodeURIComponent, localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } },
+    document: { readyState: 'complete', getElementById: id => els[id] || null, querySelector: () => null, hidden: false },
+    isOwnerDevice: () => owner, loadReviewResolved: () => resolved, saveReviewResolved: m => { resolved = m; }, flashStatus: m => { sb.flashed = m; } };
+  sb.window = sb;
+  vm.createContext(sb);
+  if (withLog) vm.runInContext(src('reviewlog.js'), sb);
+  vm.runInContext(src('datareview.js'), sb);
+  sb.loadReviewQueue = () => JSON.parse(store['valuatio.reviewQueue.v1']).filter(x => !resolved[x.id]);
+  sb.reviewDismiss = id => {                     // the app's own path: what left the queue goes to the history
+    const at = new Date().toISOString(), gone = sb.loadReviewQueue().filter(x => x.id === id);
+    store['valuatio.reviewQueue.v1'] = JSON.stringify(sb.loadReviewQueue().filter(x => x.id !== id));
+    gone.forEach(x => { resolved[x.id] = at; });
+    if (sb.ReviewLog) sb.ReviewLog.took(gone, at);
+  };
+  if (feed) sb.DataReview.apply(feed);
+  return { D: sb.DataReview, log: () => (sb.ReviewLog ? sb.ReviewLog.load() : []), resolved: () => resolved, queue: () => sb.loadReviewQueue(), sb };
+}
+const TV_CARD = { id: 'holder:TV:azcarraga-emilio-fernando-jean', type: 'dataCheck', source: 'SEC filings', area: 'Leadership', kind: 'holder', sev: 'watch', ticker: 'TV',
+  name: 'Emilio Fernando Azcarraga Jean', form: '13D', date: '2026-06-03', acc: '0001999371-26-012228', cik: 912892, pct: 22.3, basis: 'filing', filed: 22.3, counted: 0,
+  label: 'TV: is Emilio Fernando Azcarraga Jean management? (13D 2026-06-03, 22.3%, by the filing)', others: [['Eduardo Tricio Haro', 9.4, '13D', '2026-06-03']] };
+
+test('Z370 the holder card: the stake the filing states, never over 100 %, what is on file, and what each answer does', () => {
+  const { D } = holderHub({ queue: [TV_CARD] });
+  const h = D.card(TV_CARD);
+  assert.ok(h.includes('22.3% of TV, as the filing states it'), h);
+  assert.ok(h.includes('https://www.sec.gov/Archives/edgar/data/912892/000199937126012228/0001999371-26-012228-index.htm') && h.includes('Item 2'), 'the filing itself');
+  assert.ok(h.includes('no officer on file') && h.includes('Eduardo Tricio Haro 9.4%'), h);
+  assert.ok(h.includes("That adds 6 points to TV&#39;s management score.") && h.includes('No: never counted.'), h);
+  assert.ok(h.includes("DataReview.holder('" + TV_CARD.id + "','yes')") && h.includes('+ Add a role') && !h.includes('drv-role'), 'Yes and No stay one tap; the role is opened');
+  // a class's own % beside ours; officers and the same surname on file
+  const levi = D.card({ ...TV_CARD, ticker: 'LEVI', pct: 11.096, basis: 'shares', filed: 30.2, officers: [['John M Vandemore', 'CFO', 'Form 4', '2026-11-02']], same: [['Rosa <b>', 'Director', '8-K', '2025-02-01']] });
+  assert.ok(levi.includes('11.1% of LEVI (the filing says 30.2%, of one class of shares)') && levi.includes('John M Vandemore, CFO') && levi.includes('Rosa &lt;b&gt;, Director'), levi);
+  // the feed before z370 still says 15,099.6 %: never shown, never saved
+  const old = { id: TV_CARD.id, type: 'dataCheck', source: 'SEC filings', area: 'Leadership', kind: 'holder', sev: 'watch', ticker: 'TV', name: TV_CARD.name, pct: 15099.638,
+    label: 'TV: is Emilio Fernando Azcarraga Jean management? (13D 2026-06-03, 15099.6% of the shares)', detail: 'Yes - management: ...' };
+  const hub = holderHub({ feed: { items: [old, { ...old, id: 'holder:TSLA:elon-musk', ticker: 'TSLA', name: 'Elon R. Musk', pct: 18.147, label: 'TSLA: is Elon R. Musk management? (13G 2026-06-16, 18.1% of the shares)' }] } });
+  const [a, b] = hub.queue();
+  assert.ok(a.pct === null && a.label === 'TV: is Emilio Fernando Azcarraga Jean management? (13D 2026-06-03, stake not known)', JSON.stringify(a));
+  assert.ok(b.pct === 18.147 && b.label.endsWith('18.1% of the shares)'));
+  const h2 = hub.D.card(a);
+  assert.ok(h2.includes('stake not known') && h2.includes('the stake isn&#39;t known, so TV&#39;s management score stays as it is') && !/1509|15,099/.test(h2), h2);
+  assert.ok(hub.D.card(old).includes('stake not known'), 'and not when an old card is drawn as it is');
+  const E = hub.D._role.effect;
+  assert.ok(E({ ticker: 'X', pct: 3, counted: 0 }, true).includes('adds 3 points') && E({ ticker: 'X', pct: 3, counted: 3 }, true).includes('adds 3 points')
+    && E({ ticker: 'X', pct: 9, counted: 6 }, true).includes('already has these points') && E({ ticker: 'X', pct: 9 }, true).includes('+3') && E({ ticker: 'X', pct: 9, counted: 0 }, false).startsWith('Not counted'));
+});
+
+test('Z370 a role goes with the answer: saved with its dates, source and note; plain Yes and No as before', () => {
+  let h = holderHub({ queue: [TV_CARD] });
+  const id = TV_CARD.id, set = (hub, o) => Object.entries(o).forEach(([k, v]) => hub.D.role(id, k, v));
+  h.D.openRole(id, true);
+  assert.ok(h.D.card(TV_CARD).includes('drv-role') && h.D.card(TV_CARD).includes('Pick a role, or answer with Yes or No above.'));
+  set(h, { role: 'Chairman', from: '1997', source: 'https://www.forbes.com/profile/x/?sh=1', note: 'on leave since 2024' });
+  const c = h.D.card(TV_CARD);
+  assert.ok(c.includes('value="1997"') && c.includes('Save as management') && c.includes('That adds 6 points'), 'what was typed stays when the hub redraws');
+  assert.ok(!c.includes('Yes - management') && c.includes('Cancel'), 'a plain Yes beside a picked role would drop what was typed');
+  assert.ok(c.includes('Public in the leadership list, as entered by Collin: Chairman, from 1997, the link to forbes.com. Only you see your note.'), c);
+  h.D.saveRole(id);
+  assert.ok(h.resolved()[id + '#yes'] && h.resolved()[id] && !h.queue().length, 'answered');
+  const r = h.log()[0];
+  assert.deepStrictEqual(JSON.parse(JSON.stringify([r.id, r.k, r.t, r.v, r.a, r.w, r.more])), [id, 'holder', 'TV', 'yes', 'yes', 'Management',
+    { role: 'Chairman', from: '1997', source: 'https://www.forbes.com/profile/x/?sh=1', note: 'on leave since 2024' }]);
+  // former, a family tie, a controlling stake: never management, said before it is saved
+  for (const [o, said] of [[{ role: 'CEO', status: 'former', from: '1997', to: '2018' }, 'A former role is not counted as management.'], [{ role: 'CEO', to: '2018' }, 'A former role is not counted as management.'],
+    [{ role: 'Controlling holder' }, 'Controlling holder is not an office'], [{ role: 'Family member', status: 'current' }, 'Family member is not an office']]) {
+    h = holderHub({ queue: [TV_CARD] });
+    h.D.openRole(id, true); set(h, o);
+    const html = h.D.card(TV_CARD);
+    assert.ok(html.includes(said) && html.includes('Save, not counted') && !html.includes('Save as management'), JSON.stringify(o) + html);
+    h.D.saveRole(id);
+    assert.ok(h.resolved()[id + '#no'] && !h.resolved()[id + '#yes'], JSON.stringify(o));
+    assert.ok(h.log()[0].a === 'no' && h.log()[0].w === 'Not counted as management' && h.log()[0].more.role === o.role && (o.to ? h.log()[0].more.status === 'former' : true));
+  }
+  // a founder, or his own words: he says which
+  h = holderHub({ queue: [TV_CARD] });
+  h.D.openRole(id, true); set(h, { role: 'Founder' });
+  assert.ok(h.D.card(TV_CARD).includes('Counts as management?'));
+  h.D.saveRole(id);
+  assert.ok(h.queue().length === 1 && h.D.card(TV_CARD).includes('Say whether it counts as management: Yes or No.'), 'not saved until he says');
+  set(h, { counts: 'yes' }); h.D.saveRole(id);
+  assert.ok(h.resolved()[id + '#yes'] && h.log()[0].more.role === 'Founder');
+  // the plain answers: one tap, no details
+  h = holderHub({ queue: [TV_CARD] }); h.D.holder(id, 'no');
+  assert.ok(h.resolved()[id + '#no'] && h.log()[0].w === 'Outside holder' && !h.log()[0].more);
+});
+
+test('Z370 a role that does not add up is not saved, and says why', () => {
+  const { D } = holderHub({ queue: [TV_CARD] }), base = { role: 'CEO', own: '', status: '', from: '', to: '', source: '', note: '', counts: '' }, e = o => D._role.roleError({ ...base, ...o });
+  assert.strictEqual(e({}), '');
+  assert.ok(e({ role: '' }).startsWith('Pick a role') && e({ role: 'own', own: ' ' }).startsWith('Write the role'));
+  assert.ok(e({ from: '97' }).startsWith('From needs') && e({ to: '2018-13' }).startsWith('To needs') && e({ from: '2019', to: '2018-05' }) === 'From is after To.' && e({ from: '2018-05', to: '2018' }) === '');
+  assert.ok(e({ status: 'current', to: '2018' }).startsWith('To has passed') && e({ source: 'forbes.com' }).includes('https://') && e({ source: 'https://forbes.com/x' }) === '');
+  assert.ok(holderHub({ withLog: false }).D._role.roleError(base).startsWith("The role can't be saved"), 'no history on the page: nothing is lost quietly');
+});
+
+test('Z370 only the owner answers', () => {
+  const h = holderHub({ owner: false, queue: [TV_CARD] });
+  const c = h.D.card(TV_CARD);
+  assert.ok(!c.includes('<button') && c.includes('22.3% of TV'), 'a visitor sees the question, no buttons');
+  h.D.holder(TV_CARD.id, 'yes'); h.D.openRole(TV_CARD.id, true); h.D.saveRole(TV_CARD.id);
+  assert.ok(!Object.keys(h.resolved()).length && !h.log().length && h.queue().length === 1);
+});
+
+test('Z370 what becomes public: the pipeline\'s own rules', () => {
+  const { D } = holderHub(), { publicTitle: T, publicDay: P, publicLink: L, publicLine: S } = D._role;
+  assert.deepStrictEqual(['Vice chair of the board & co-founder', 'Présidente', 'CEO'].map(T), ['Vice chair of the board & co-founder', 'Présidente', 'CEO']);
+  for (const bad of ['call me 555-0100', 'a@b.com', 'see https://x.com/y', 'www.site.com', 'x'.repeat(61), '', null, '<b>CEO</b>', 'ceo of forbes.com', 'constructor2']) assert.strictEqual(T(bad), '', bad);
+  assert.deepStrictEqual(['1997', '1997-03', '1997-03-04', '1997-13', '97', '1700', '2999', '2023-02-29', 'x', null, '2018-01-31 '].map(P), ['1997', '1997-03', '1997-03-04', '', '', '', '', '', '', '', '2018-01-31']);
+  assert.strictEqual(L('https://www.sec.gov/Archives/edgar/data/912892/x.htm?a=1#b'), 'https://www.sec.gov/Archives/edgar/data/912892/x.htm');
+  assert.strictEqual(L('https://forbes.com'), 'https://forbes.com/');
+  for (const bad of ['http://forbes.com/x', 'https://user:pw@forbes.com/', 'https://10.0.0.1/x', 'https://localhost/x', 'https://forbes.com:8443/x', 'forbes.com', 'https://docs.google.com/document/d/abc',
+    'https://drive.google.com/x', 'https://team.slack.com/a', 'https://claude.ai/chat/1', 'https://my.sharepoint.com/x', 'https://nas.local/x', 'https://a b.com/', 'https://x.com/"onload', 'javascript:alert(1)', '', null,
+    'https://' + 'a'.repeat(300) + '.com']) assert.strictEqual(L(bad), '', String(bad));
+  const d = { role: 'own', own: 'My uncle, call 555-0100', status: '', from: '', to: '', source: 'https://docs.google.com/document/d/abc', note: '', counts: 'no' };
+  assert.strictEqual(S(d), 'Nothing about the role becomes public. Only you see the role (a public one has letters only, up to 60) and the link.');
+});
+
+test('Z370 the leadership list: entered by Collin, in a part of its own, never in place of a filing', () => {
+  const vm = require('vm');
+  const sb = { console, Date, JSON, Math, Promise, setTimeout: () => 0, document: { getElementById: () => null }, fetch: async () => ({ ok: false }) };
+  sb.window = sb; vm.createContext(sb); vm.runInContext(src('secfilings.js'), sb);
+  const S = sb.SecFilings, at = '2026-12-30T20:00:00Z';
+  const d = { cik: 912892, leadership: { people: { 'denise-maerker': { name: 'Denise Maerker', roles: [{ title: 'Director', kind: 'director', status: 'reported', source: 'Form 4', asOf: '2026-11-23' }] } }, changes: [] } };
+  const dec = { decisions: { TV: { 'azcarraga-emilio': { answer: 'yes', name: 'Emilio Azcarraga', answeredAt: at, role: { title: 'Chairman', status: 'current', from: '1997', source: 'https://www.forbes.com/profile/x/', by: 'entered', at } },
+    'denise-maerker': { answer: 'no', name: 'Denise Maerker', role: { title: 'CEO <i>', status: 'former', to: '2018', source: 'javascript:alert(1)', at } }, 'plain-yes': { answer: 'yes', name: 'Plain Yes' } }, XX: { a: { answer: 'yes', role: { title: 'CEO' } } } } };
+  const log = [{ id: 'holder:TV:new-one', at, k: 'holder', t: 'TV', a: 'no', more: { role: 'Founder' }, ref: { names: ['New One'] } }, { id: 'holder:TV:undone-one', at, k: 'holder', t: 'TV', a: 'yes', more: { role: 'CFO' } },
+    { id: 'holder:TV:undone-one', at: '2026-12-31T20:00:00Z', k: 'holder', t: 'TV', a: 'undo' }, { id: 'holder:TV:azcarraga-emilio', at, k: 'holder', t: 'TV', a: 'yes', more: { role: 'Chairman' } }, { id: 'holder:BIDU:x', at, k: 'holder', t: 'BIDU', a: 'yes', more: { role: 'CEO' } }];
+  const rows = S._enteredRoles('TV', dec, log);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(rows.map(r => [r.name, r.role.title, r.answer, !!r.waiting]))), [['Denise Maerker', 'CEO <i>', 'no', false], ['Emilio Azcarraga', 'Chairman', 'yes', false], ['New One', 'Founder', 'no', true]]);
+  const h = S._leadersHtml('TV', d, null, rows), i = h.indexOf('PEOPLE'), j = h.indexOf('ENTERED BY COLLIN · NOT FROM A FILING');
+  assert.ok(i > 0 && j > i, 'under the filings\' people');
+  assert.ok(h.includes('entered by Collin 2026-12-30') && h.includes('href="https://www.forbes.com/profile/x/"') && h.includes('1997 → now') && h.includes('not counted as management in the score'), h.slice(j));
+  assert.ok(h.includes('CEO &lt;i&gt;') && !h.includes('javascript:') && h.includes('no source given') && h.includes("the filings' own record of this person is above") && h.includes('only on your device until the next SEC run'));
+  assert.ok(/Denise Maerker<\/b>[^]*Director · [^]*reported/.test(h.slice(i, j)), 'the filing\'s own title is untouched');
+  assert.strictEqual(S.ceoNow({ leadership: d.leadership }, 'Someone Else', '2026-12-30'), null, 'an entered CEO never names the page\'s CEO');
+  assert.ok(!S._leadersHtml('TV', d, null, []).includes('ENTERED BY') && !S._leadersHtml('TV', d, null).includes('ENTERED BY'), 'nothing entered, nothing shown');
+  assert.ok(src('secfilings.js').includes("J('data/sec/holders/decisions.json', 30)") && src('secfilings.js').includes('isOwnerDevice() === true && window.ReviewLog'), 'this device\'s own answers only for the owner');
+  const ix = src('index.html');
+  assert.ok(ix.includes('<script src="datareview.js?v=20260615z370"></script>') && ix.includes('<script src="secfilings.js?v=20260615z370"></script>'));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

@@ -22,6 +22,10 @@
    z286 - the score's row comes from Supabase first (management_scores, the analytics project the app already reads live
    quotes from; anon read-only), the GitHub shard when there is no row, the request fails or takes 4 s, or the row is
    more than 4 days old and the shard is newer. The 'read:' line ends with the day it was scored and where it came from.
+   z370 - ENTERED BY COLLIN: a role given with a Review answer ('is this 5 %+ holder management?', datareview.js) shows in the
+   Leadership tool under the filings' people, in a part of its own with its date and source - never mixed into what a filing
+   says, never in place of it (ceoNow() and the score read the filings' people only). From TRAPP2-ANALYTICS
+   data/sec/holders/decisions.json; on the owner's device an answer that file doesn't have yet shows too, marked as waiting.
    ========================================================================== */
 (function () {
   'use strict';
@@ -210,7 +214,31 @@
     return ((sh && sh.people) || {})[key] || null;
   }
 
-  function leadersHtml(tk, d, m) {
+  // z370: the roles entered by hand for one company: the public file's, then this device's own answers it doesn't have yet
+  function enteredRoles(tk, dec, log) {
+    const pub = ((dec || {}).decisions || {})[tk] || {}, out = [], have = {};
+    for (const [key, r] of Object.entries(pub)) if (r && r.role && r.role.title) { have[key] = 1; out.push({ key, name: r.name, role: r.role, answer: r.answer, at: r.role.at || r.answeredAt }); }
+    const last = {};
+    for (const r of Array.isArray(log) ? log : []) if (r && r.k === 'holder' && r.t === tk && r.id && !(last[r.id] && last[r.id].at > r.at)) last[r.id] = r;
+    for (const r of Object.values(last)) {
+      const key = String(r.id).split(':').slice(2).join(':');
+      if (r.more && r.more.role && !have[key] && (r.a === 'yes' || r.a === 'no')) out.push({ key, name: ((r.ref || {}).names || [])[0], answer: r.a, at: r.at, waiting: true,
+        role: { title: r.more.role, status: r.more.status, from: r.more.from, to: r.more.to, source: r.more.source } });
+    }
+    return out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  }
+  function enteredHtml(rows, people) {
+    if (!rows || !rows.length) return '';
+    const words = key => String(key || '').split('-').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+    return H('ENTERED BY COLLIN · NOT FROM A FILING') + rows.map(x => {
+      const r = x.role, src = /^https:\/\/[^\s"'<>]+$/.test(r.source || '') ? r.source : '';
+      const when = r.from || r.to ? ` <span style="${DIM}">${esc(r.from || '…')} → ${esc(r.to || (r.status === 'former' ? '?' : 'now'))}</span>` : '';
+      const st = r.status === 'former' ? ` · <span style="${DIM}">former</span>` : r.status === 'current' ? ' · <span style="color:var(--pos)">current</span>' : '';
+      return `<div class="secf-entered" style="${ROW}"><b>${esc(x.name || words(x.key))}</b> — ${esc(r.title)}${st}${when} <span style="${DIM}">(entered by Collin ${esc(String(x.at || '').slice(0, 10))}${src ? `, <a href="${esc(src)}" target="_blank" rel="noopener noreferrer" style="color:var(--ink-dim)">${esc(src.slice(8).split(/[/?#]/)[0].replace(/^www\./, ''))} ↗</a>` : ', no source given'}) · ${x.answer === 'yes' ? 'counted' : 'not counted'} as management in the score${x.waiting ? ' · <span style="color:var(--amber)">only on your device until the next SEC run</span>' : ''}${(people || {})[x.key] ? " · the filings' own record of this person is above" : ''}</span></div>`;
+    }).join('');
+  }
+
+  function leadersHtml(tk, d, m, entered) {
     const L = (d && d.leadership) || {};
     const P = Object.entries(L.people || {}).filter(([, p]) => (p.roles || []).length || p.sold144);
     const rank = p => { const r = p.roles || []; return r.some(x => /^(CEO|Interim CEO)$/.test(x.title) && x.status !== 'former') ? 0 : r.some(x => /CFO|Chair|President/.test(x.title) && x.status !== 'former') ? 1 : r.some(x => x.status !== 'former' && x.kind === 'officer') ? 2 : r.some(x => x.status !== 'former') ? 3 : 4; };
@@ -229,6 +257,7 @@
       <div style="font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--ink-dim);text-transform:uppercase">From SEC filings · ${esc(tk)}</div>
       <div style="font-family:var(--mono);font-size:9.5px;${DIM};margin-top:3px;line-height:1.5">8-K Item 5.02 is the source for changes (who left, who was appointed, effective when); Form 4 / Form 144 titles fill in where no 8-K said ('reported'). An interim role ends when a successor is appointed ('end inferred'). Tap a person for their history here and at other companies.</div>
       ${m ? `<div style="margin-top:8px">${mgmtHtml(tk, m)}</div>` : ''}${ch ? H('CHANGES') + ch : ''}${H('PEOPLE')}${ppl || `<div style="${ROW};${DIM}">no filings read yet for ${esc(tk)}</div>`}
+      ${enteredHtml(entered, L.people)}
       ${(d.k502Review || []).length ? `<div style="${ROW};color:var(--amber)">${d.k502Review.length} Item 5.02 filing(s) with no change recognised - ${d.k502Review.slice(-3).map(x => link(edgar(d.cik, x.acc), esc(x.filed))).join(' · ')}</div>` : ''}
     </div>`;
   }
@@ -237,11 +266,13 @@
     tk = String(tk || '').toUpperCase();
     const body = document.getElementById('fn-overlay-body');
     if (!body || !tk) return;
-    const [d, m] = await Promise.all([doc(tk), mgmtOf(tk)]);   // z228: the management score beside the people
+    const [d, m, dec] = await Promise.all([doc(tk), mgmtOf(tk), J('data/sec/holders/decisions.json', 30)]);   // z228: the management score beside the people; z370: the entered roles
     if (!d || !document.getElementById('fn-overlay-body')) return;
     const old = document.getElementById('secf-leaders');
     if (old) old.remove();
-    body.insertAdjacentHTML('afterbegin', leadersHtml(tk, d, m));
+    let log = [];
+    try { if (typeof isOwnerDevice === 'function' && isOwnerDevice() === true && window.ReviewLog) log = window.ReviewLog.load(); } catch (e) {}
+    body.insertAdjacentHTML('afterbegin', leadersHtml(tk, d, m, enteredRoles(tk, dec, log)));
     body.querySelectorAll('#secf-leaders details.secf-person').forEach(el => el.addEventListener('toggle', async () => {
       if (!el.open || el.dataset.loaded) return;
       el.dataset.loaded = '1';
@@ -252,5 +283,5 @@
     }));
   }
 
-  window.SecFilings = { cardHtml, mountLeaders, doc, ceoNow, mgmtOf, mgmtHtml, VER: 'z289', _leadersHtml: leadersHtml, _sbRow: sbRow, _periodicHtml: periodicHtml };
+  window.SecFilings = { cardHtml, mountLeaders, doc, ceoNow, mgmtOf, mgmtHtml, VER: 'z289', _leadersHtml: leadersHtml, _enteredRoles: enteredRoles, _sbRow: sbRow, _periodicHtml: periodicHtml };
 })();

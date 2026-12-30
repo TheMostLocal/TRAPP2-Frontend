@@ -319,7 +319,7 @@
   function details(m) {                         // 'Role: Chairman (current), since 1997 · note · source forbes.com'
     const x = extras(m);
     if (!x) return '';
-    const span = x.from && x.to ? `${x.from} to ${x.to}` : x.from ? `since ${x.from}` : x.to ? `until ${x.to}` : '';
+    const span = x.from && x.to ? `${x.from} to ${x.to}` : x.from ? `${/former/i.test(x.status || '') ? 'from' : 'since'} ${x.from}` : x.to ? `until ${x.to}` : '';
     const role = [x.role ? `${x.role}${x.status ? ` (${x.status})` : ''}` : x.status ? x.status : '', span].filter(Boolean).join(', ');
     const link = x.source ? `source <a href="${esc(x.source)}" target="_blank" rel="noopener noreferrer" style="color:var(--amber)">${esc(x.source.replace(/^https:\/\/(www\.)?/, '').split(/[/?#]/)[0])}</a>` : '';
     return [role ? `Role: ${esc(role)}` : '', x.note ? esc(x.note) : '', link].filter(Boolean).join(' · ');
