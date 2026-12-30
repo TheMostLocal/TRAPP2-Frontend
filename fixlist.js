@@ -139,7 +139,7 @@
       if (seen.has(COVERS[c.id])) continue;
       const q = byCheck.get(c.review) || null, [who, how] = checkWay(c);
       if (q) byCheck.delete(q.id);
-      out.push({ id: 'check:' + c.id, g: 'checks', sev: SEV[c.sev] ? c.sev : 'watch', t: '', area: c.area + (c.client ? ', this browser' : ''), co: '', say: c.title, why: c.detail || '', how: c.fix ? `${c.fix} ${who === 'none' ? '' : how}`.trim() : how, who, card: q ? q.id : '' });
+      out.push({ id: 'check:' + c.id, g: 'checks', sev: who === 'none' && c.sev === 'watch' ? 'note' : SEV[c.sev] ? c.sev : 'watch', t: '', area: c.area + (c.client ? ', this browser' : ''), co: '', say: c.title, why: c.detail || '', how: c.fix ? `${c.fix} ${who === 'none' ? '' : how}`.trim() : how, who, card: q ? q.id : '' });
     }
     for (const q of byCheck.values()) {         // a check's card from an earlier session that is still open
       const [who, how] = checkWay({ id: q.check || '', sev: q.sev });
@@ -161,7 +161,7 @@
     const w = st.q.toLowerCase().split(/\s+/).filter(Boolean);
     return all.filter(r => (but === 'sev' || st.sev === 'all' || r.sev === st.sev) && (but === 'who' || st.who === 'all' || r.who === st.who) && (!w.length || (t => w.every(x => t.includes(x)))(words(r))));
   }
-  const OPENISH = r => r.sev !== 'wait' && r.sev !== 'note';
+  const OPENISH = r => !['ask', 'wait', 'note'].includes(r.sev);      // what needs a fix; the questions, what waits and what needs nothing are counted apart
   const companies = xs => new Set(xs.filter(r => ['missing', 'identity', 'stale', 'manual', 'disagree', 'line', 'ratio'].includes(r.g)).map(r => r.t)).size;
 
   // ---------------------------------------------------------------- the view ----
@@ -226,17 +226,17 @@
     return `<button class="fl-h" type="button" aria-expanded="${open}" onclick="FixList.toggle('${key}')"><i>${open ? '▾' : '▸'}</i><span><span style="color:${SEV[worst][2]};margin-right:7px">${SEV[worst][0]}</span>${esc(title)}</span><b>${int(hits.length)}${hits.length === all ? '' : ` <em>of ${int(all)}</em>`}</b></button>`
       + (open ? `${how ? `<div class="fl-how"><strong>${esc(WHO[who])}.</strong> ${esc(how)}</div>` : ''}<div>${hits.map(row).join('')}</div>` : '');
   }
-  function chips() {
-    const all = rows(), one = (what, k, label, xs) => `<button class="fl-chip" type="button" aria-pressed="${st[what] === k}" onclick="FixList.filter('${what}','${k}')">${label}<b>${int(xs.length)}</b></button>`;
+  function chips(all) {
+    const one = (what, k, label, xs) => `<button class="fl-chip" type="button" aria-pressed="${st[what] === k}" onclick="FixList.filter('${what}','${k}')">${label}<b>${int(xs.length)}</b></button>`;
     const s = found(all, 'sev'), w = found(all, 'who');
     return `<div class="fl-chips" role="group" aria-label="What it is"><span>What it is</span>${one('sev', 'all', 'All', s)}${Object.keys(SEV).filter(k => all.some(r => r.sev === k)).map(k => one('sev', k, `<i style="font-style:normal;color:${SEV[k][2]};margin-right:5px">${SEV[k][0]}</i>${SEV[k][3]}`, s.filter(r => r.sev === k))).join('')}</div>
       <div class="fl-chips" role="group" aria-label="Who fixes it"><span>Who fixes it</span>${one('who', 'all', 'Anyone', w)}${Object.keys(WHO).filter(k => all.some(r => r.who === k)).map(k => one('who', k, WHO[k], w.filter(r => r.who === k))).join('')}</div>`;
   }
   function head(all) {
-    const now = all.filter(OPENISH), err = now.filter(r => r.sev === 'error'), rest = all.length - now.length, f = D.state.feed, short = D.state.short;
+    const now = all.filter(OPENISH), err = now.filter(r => r.sev === 'error'), ask = all.filter(r => r.sev === 'ask').length, rest = all.length - now.length - ask, f = D.state.feed, short = D.state.short;
     const read = f ? `Review's cards are from the run of ${new Date(f.generatedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ET.` : D.state.err ? `Review's cards could not be read: ${D.state.err}.` : 'Reading Review\'s cards…';
     return `<div class="regime-section-title" style="padding-left:0;padding-right:0">NEEDS FIXING · ${int(now.length)}</div>
-      <div class="gt-section-sub"><strong>${n(err.length, 'error')}</strong> come first. ${companies(now) ? `${n(companies(now), 'company has', 'companies have')} a figure to fix. ` : ''}${rest ? `${n(rest, 'more is', 'more are')} waiting on something else or need nothing, and they are listed too. ` : ''}Only your own devices can open this page. ${esc(read)}${short ? ` <span style="color:var(--red, var(--neg))">${int(short.n)} more cards are in a file that didn't load (${esc(short.why)}), so press Re-read.</span>` : ''}</div>`;
+      <div class="gt-section-sub">${err.length ? `<strong>${n(err.length, 'error')}</strong> ${err.length === 1 ? 'comes' : 'come'} first. ` : ''}${companies(now) ? `${n(companies(now), 'company has', 'companies have')} a figure to fix. ` : ''}${ask || rest ? `Listed below them: ${[ask ? n(ask, 'question for you', 'questions for you') : '', rest ? `${int(rest)} that ${rest === 1 ? 'waits' : 'wait'} on something else or ${rest === 1 ? 'needs' : 'need'} nothing` : ''].filter(Boolean).join(' and ')}. ` : ''}Only your own devices can open this page. ${esc(read)}${short ? ` <span style="color:var(--red, var(--neg))">${int(short.n)} more cards are in a file that didn't load (${esc(short.why)}), so press Re-read.</span>` : ''}</div>`;
   }
   const paint = {};                             // the last HTML of each part: a part is redrawn only when it changed, so what you type stays
   function put(id, html) {
@@ -252,13 +252,12 @@
     const all = rows(), hits = found(all), frame = document.getElementById('fl-view');
     if (!frame) {
       Object.keys(paint).forEach(k => delete paint[k]);
-      body.innerHTML = `${bar()}<div id="fl-view"><div id="fl-head"></div>
+      body.innerHTML = `<div id="fl-bar"></div><div id="fl-view"><div id="fl-head"></div>
         <div class="fl-top"><input id="fl-search" class="fl-in" type="search" value="${esc(st.q)}" placeholder="Search a company, a figure, a file" aria-label="Search everything that needs fixing" oninput="FixList.search(this.value)">
           ${btn('Copy this list', 'FixList.copy(this)')}${btn('↻ Re-read', 'FixList.reread(this)')}</div>
         <div id="fl-filters"></div>${GROUPS.map(g => `<div class="fl-g" id="fl-g-${g[0]}" style="display:none"></div>`).join('')}<div id="fl-empty"></div></div>`;
     }
-    put('fl-head', head(all)); put('fl-filters', chips());
-    count(all);
+    put('fl-bar', bar(all)); put('fl-head', head(all)); put('fl-filters', chips(all));
     for (const g of GROUPS) {
       const mine = hits.filter(r => r.g === g[0]), el = document.getElementById('fl-g-' + g[0]);
       if (el) el.style.display = mine.length ? '' : 'none';
@@ -269,9 +268,9 @@
   const tab = k => `<button class="seg-btn ${st.on ? 'active' : ''}" style="font-size:10.5px;padding:8px 14px" aria-pressed="${st.on}" id="fl-tab" onclick="FixList.go()">Needs fixing · <span id="fl-n">${int(k)}</span></button>`;
   const total = all => all.filter(OPENISH).length;
   function count(all) { const el = document.getElementById('fl-n'); if (el) el.textContent = int(total(all || rows())); }
-  function bar() {                              // reviewlog.js's own two buttons, with this one in front
+  function bar(all) {                              // reviewlog.js's own two buttons, with this one in front
     const open = (typeof loadReviewQueue === 'function' ? loadReviewQueue() : []).length;
-    return L.tabs(open).replace(/seg-btn active/g, 'seg-btn').replace(/aria-pressed="true"/g, 'aria-pressed="false"').replace(/(id="rvl-tabs"[^>]*>)/, (m) => m + tab(total(rows())));
+    return L.tabs(open).replace(/seg-btn active/g, 'seg-btn').replace(/aria-pressed="true"/g, 'aria-pressed="false"').replace(/(id="rvl-tabs"[^>]*>)/, m => m + tab(total(all)));
   }
 
   // ---------------------------------------------------------------- the list as text (Copy this list, Copy report) ----
@@ -292,7 +291,7 @@
     if (!owner()) return '';
     const all = rows(), ask = all.filter(r => r.sev === 'ask'), rest = all.filter(r => r.sev !== 'ask' && r.g !== 'checks');
     const by = GROUPS.map(g => [g[1], ask.filter(r => r.g === g[0]).length]).filter(x => x[1]).map(x => `${x[0]} ${int(x[1])}`);
-    return `EVERYTHING THAT NEEDS FIXING (${int(total(all))} open; the checks above are part of it)\n\n${text(rest)}${ask.length ? `\n\nQUESTIONS IN REVIEW (${int(ask.length)}): ${by.join(' · ')}. Each one is on Review > Needs fixing, where Copy this list copies them.` : ''}`;
+    return `EVERYTHING THAT NEEDS FIXING (${int(total(all))}; the checks above are part of it)\n\n${text(rest)}${ask.length ? `\n\nQUESTIONS IN REVIEW (${int(ask.length)}): ${by.join(' · ')}. Each one is on Review > Needs fixing, where Copy this list copies them.` : ''}`;
   }
   async function copy(b) {
     const hits = found(rows()), txt = `VALUATIO · NEEDS FIXING · ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })} ET · ${n(hits.length, 'item')}${st.q ? ` for "${st.q}"` : ''}\n\n${text(hits)}`;

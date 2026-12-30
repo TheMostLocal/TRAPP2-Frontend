@@ -720,7 +720,7 @@
   // z398: for fixlist.js - the checks, the files this browser asked for and didn't get, and a read of both without opening the drawer
   const read = async force => { await loadWrap(force); if (force || !st.probe || Date.now() - Date.parse(st.probe.at) > 600000) await probe(); badge(); return true; };
   const missing = () => { const m = owner() && mirrorInfo(); return m && m.on ? (m.stats.missingPaths || []).map(String) : []; };
-  window.ValuatioWrap = { open, close, checks: allChecks, missing, read, report: () => report(), refresh: () => refresh(true), send: () => sendReport('copy'),
+  window.ValuatioWrap = { open, close, checks: () => (st.wrap || st.wrapErr ? allChecks() : []), missing, read, report: () => report(), refresh: () => refresh(true), send: () => sendReport('copy'),
     openChecks: () => { if (owner()) { st.tab = 'checks'; tabSave('checks'); } return open(); } };   // z220: Review -> the report
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

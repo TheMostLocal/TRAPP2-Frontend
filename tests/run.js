@@ -6636,6 +6636,7 @@ test('Z398 Needs fixing: every company in full, each row with what is wrong, how
   F.state.q = 'chevron'; assert.deepStrictEqual([...F.found()].map(r => r.t), ['CVX']); F.state.q = '';
   F.filter('sev', 'error'); assert.strictEqual(F.found().length, 34); F.filter('who', 'laptop'); assert.deepStrictEqual([...F.found()].map(r => r.say), ['No quad file']);
   F.filter('who', 'laptop'); F.filter('sev', 'error'); assert.strictEqual(F.found().length, rows.length);
+  assert.ok(/^EVERYTHING THAT NEEDS FIXING \(40; /.test(rep), 'errors, differences and what is worth a look; the 2 questions, 2 that wait and 3 that need nothing are not in it: ' + rep.slice(0, 80));
   // answered in its row: the row is gone, and nothing else
   d.tick(); d.DataReview.useYahoo('fin:CVX:disagree:1'); assert.ok(F.rows().length === rows.length - 1 && !F.rows().some(r => r.t === 'CVX'));
 });
