@@ -22,6 +22,15 @@
 //  one-field buttons (plus bulk: true), so a later re-check of suggested values can find exactly what was taken.
 //  z369: every answer given here goes into Review's history (reviewlog.js: what was asked, the answer, when) - the
 //  Answered view lists it. say() names the answer just before the card leaves; a card with fields still open is part().
+//  z370 - A ROLE ON THE HOLDER CARD (owner 12-30: "needs to allow me to add a role to this person and not just a yes or no.
+//  More info the better, if not known Yes or No are to be accepted"). 'Is this 5 %+ holder management?' still takes one tap;
+//  '+ Add a role' opens the role (the common ones or your own words), current / former, from, to, a source link and a note, all
+//  optional. The card says what the answer does to the management score and what becomes public before it is saved: a former
+//  role, a family tie or a controlling stake is never counted as management. The role rides in Review's history (reviewlog.js
+//  'more') -> TRAPP2-ANALYTICS pipeline/people_review.py -> data/sec/holders/decisions.json, a PUBLIC file: the role, its dates and
+//  a public link, never the note -> the company's SEC leadership (secfilings.js), marked as entered. The rules below are
+//  people_review.py's (ROLES, public_role, public_day, public_link), so the card's preview is what gets published.
+//  The stake is the filing's own % where its share count doesn't fit ours, and a % over 100 is never shown.
 // ============================================================
 (function () {
   'use strict';
@@ -38,7 +47,7 @@
     watch: { icon: '•', label: 'WATCH', color: 'var(--ink-dim)' },
   };
   const ORDER = { error: 0, stale: 1, divergence: 2, watch: 3 };
-  const st = { feed: null, at: 0, busy: false, filter: 'all', limit: 20, err: '' };
+  const st = { feed: null, at: 0, busy: false, filter: 'all', limit: 20, err: '', roles: {} };   // z370 roles: what is typed on an open holder card, kept when the hub redraws
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = v => (typeof v === 'number' && isFinite(v) ? v : null);
@@ -99,7 +108,7 @@
       if (!it || !it.id || res[it.id]) continue;
       live.add(it.id);
       const cur = byId.get(it.id);
-      const item = Object.assign({}, it, { type: 'dataCheck', feed: true, queuedAt: (cur && cur.queuedAt) || new Date().toISOString(), feedAt: f.generatedAt });
+      const item = Object.assign({}, it, it.kind === 'holder' ? holderItem(it) : null, { type: 'dataCheck', feed: true, queuedAt: (cur && cur.queuedAt) || new Date().toISOString(), feedAt: f.generatedAt });
       if (cur) Object.assign(cur, item); else q.push(item);
     }
     const out = q.filter(x => x && !(x.feed && !live.has(x.id)) && !res[x.id]);   // cleared at the source: gone, not "decided"
@@ -152,9 +161,7 @@
       body = `<div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin:4px 0">${esc(q.names[0])} <span style="color:var(--ink-faint)">·</span> ${esc(q.names[1])}${q.why ? ` <span style="color:var(--ink-faint);font-size:9.5px">(${esc(q.why)})</span>` : ''}</div>`;
       actions.push(btn('Same person', `DataReview.person('${id}','same')`, 'pos'), btn('Different people', `DataReview.person('${id}','different')`, 'ghost'));
     } else if (q.kind === 'holder' && q.name) {
-      // z276: an individual's 13D / 13G stake no officer / director on file matches - asked, not guessed (Yes counts it as ownership held)
-      body = `<div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin:4px 0">${esc(q.name)}${num(q.pct) != null ? ` <span style="color:var(--ink-faint)">·</span> ${esc(num(q.pct).toFixed(1))}% of ${esc(q.ticker || '')}` : ''}</div>`;
-      actions.push(btn('Yes - management', `DataReview.holder('${id}','yes')`, 'pos'), btn('No - outside holder', `DataReview.holder('${id}','no')`, 'ghost'));
+      return holderCard(q, s);
     } else if (q.kind === 'manual' && q.values && num(q.values.manual) != null && q.fixKey && q.ticker) {
       // z266 (§1r entry 45): a value you entered differs from the SEC filing - the page keeps yours until you decide
       body = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin:4px 0">yours ${esc(fmtV(q.values.manual))} · SEC ${esc(fmtV(q.values.sec))}${num(q.values.yahoo) != null ? ' · Yahoo ' + esc(fmtV(q.values.yahoo)) : ''}</div>`;
@@ -178,6 +185,155 @@
       ${body}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${actions.join('')}</div>
     </div>`;
+  }
+
+  // ---------------------------------------------------------------- z370: the holder card and its role ----
+  const owner = () => typeof isOwnerDevice !== 'function' || isOwnerDevice() === true;     // the site's own check (app.js)
+  // true: an office, counts while current · false: a tie or a stake, never an office by itself · null: you say which
+  const ROLES = { 'Chairman': true, 'Executive chairman': true, 'CEO': true, 'CFO': true, 'COO': true, 'President': true, 'Director': true,
+    'Officer or director': true, 'Founder': null, 'Family member': false, 'Controlling holder': false };
+  const PRIVATE_HOSTS = /(?:^|\.)(?:docs\.google\.com|drive\.google\.com|mail\.google\.com|sheets\.google\.com|calendar\.google\.com|photos\.google\.com|outlook\.[a-z.]+|sharepoint\.com|onedrive\.live\.com|1drv\.ms|dropbox\.com|box\.com|icloud\.com|notion\.(?:so|site)|slack\.com|discord\.(?:com|gg)|claude\.ai|chatgpt\.com|supabase\.(?:co|com)|local|localhost|internal|lan|home|corp|test|example|invalid)$/i;
+  const today = () => new Date().toISOString().slice(0, 10);
+  const ended = to => !!to && (to + '-12-31'.slice(to.length - 4)) < today();               // '2018' ends with the year
+  function publicDay(v) {                       // '1997' · '1997-03' · '1997-03-04', a real day from 1850 on, or ''
+    const t = String(v == null ? '' : v).trim();
+    if (!/^\d{4}(-\d{2}){0,2}$/.test(t)) return '';
+    const full = (t + '-01-01').slice(0, 10), d = new Date(full + 'T00:00:00Z'), y = +t.slice(0, 4);
+    return isFinite(d) && d.toISOString().slice(0, 10) === full && y >= 1850 && y <= new Date().getUTCFullYear() + 20 ? t : '';
+  }
+  function publicLink(v) {                      // an https page on a public site, without its query and fragment, or ''
+    const t = String(v == null ? '' : v).trim();
+    if (!t || t.length > 300 || !/^https:\/\/[!-~]+$/.test(t) || /["'<>\\`{}|^]/.test(t)) return '';
+    let u; try { u = new URL(t); } catch (e) { return ''; }
+    const host = u.hostname.replace(/\.$/, '');
+    if (u.username || u.password || u.port || !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]+$/.test(host) || PRIVATE_HOSTS.test(host)) return '';
+    return `https://${host}${u.pathname || '/'}`;
+  }
+  function publicTitle(v) {                     // a role that reads as one: from the list, or letters only, up to 60 characters
+    const t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+    return Object.prototype.hasOwnProperty.call(ROLES, t) || (t.length <= 60 && /^\p{L}[\p{L} .,&'’()/-]*$/u.test(t) && !/(?:www\.|\.(?:com|org|net|io|gov)\b|\/{2})/i.test(t)) ? t : '';
+  }
+  const draft = id => (st.roles[id] = st.roles[id] || { role: '', own: '', status: '', from: '', to: '', source: '', note: '', counts: '' });
+  const roleOf = d => (d.role === 'own' ? d.own.replace(/\s+/g, ' ').trim() : d.role);
+  function counted(d) {                         // does this role count as management? true · false · null: you still have to say
+    if (d.status === 'former' || ended(publicDay(d.to))) return false;
+    const r = ROLES[roleOf(d)];
+    return r === true || r === false ? r : d.counts === 'yes' ? true : d.counts === 'no' ? false : null;
+  }
+  function holderItem(it) {                     // a feed built before z370 divided Televisa's shares by its ADSs: 15,099.6 %
+    if (num(it.pct) == null || (it.pct >= 0 && it.pct <= 100)) return null;
+    const f = /\((13[DG] [\d-]+)/.exec(it.label || '');
+    return { pct: null, label: `${it.ticker || ''}: is ${it.name || ''} management?${f ? ` (${f[1]}, stake not known)` : ''}` };
+  }
+  const points = p => (p >= 5 ? 6 : p >= 1 ? 3 : 0);
+  function effect(q, yes) {                     // what the answer does to the management score, in one sentence
+    const T = q.ticker || 'the company', p = num(q.pct), now = num(q.counted);
+    if (!yes) return `Not counted as management, so ${T}'s management score stays as it is.`;
+    if (p == null || p > 100) return `Counted as management, but the stake isn't known, so ${T}'s management score stays as it is.`;
+    if (now == null) return `The ${p.toFixed(1)}% counts as held by management: +3 in ${T}'s management score from 1%, +6 from 5%.`;
+    const add = points(now + p) - points(now);
+    return `The ${p.toFixed(1)}% counts as held by management. ${add ? `That adds ${add} points to ${T}'s management score.` : `${T}'s management score stays as it is: ${points(now) ? 'it already has these points' : 'the total is under 1%'}.`}`;
+  }
+  function publicLine(d) {                      // exactly what people_review.py will write to the public file
+    const t = publicTitle(roleOf(d)), src = publicLink(d.source), out = [], kept = [];
+    const status = ended(publicDay(d.to)) ? 'former' : d.status;
+    if (t) out.push(t + (status ? ` (${status})` : ''), d.from && publicDay(d.from) ? `from ${d.from.trim()}` : '', d.to && publicDay(d.to) ? `to ${d.to.trim()}` : '', src ? `the link to ${src.slice(8).split('/')[0].replace(/^www\./, '')}` : '');
+    if (roleOf(d) && !t) kept.push('the role (a public one has letters only, up to 60)');
+    if (d.source.trim() && !(t && src)) kept.push(t ? "the link (it isn't a public https page)" : 'the link');
+    if (d.note.trim()) kept.push('your note');
+    const pub = out.filter(Boolean);
+    return (pub.length ? `Public in the leadership list, as entered by Collin: ${pub.join(', ')}.` : roleOf(d) ? 'Nothing about the role becomes public.' : '') + (kept.length ? ` Only you see ${kept.join(' and ')}.` : '');
+  }
+  const FIELD = 'background:var(--bg);border:1px solid var(--rule);color:var(--ink);font-family:var(--mono);font-size:11px;padding:7px 8px;border-radius:3px;box-sizing:border-box;min-width:0;width:100%';
+  function roleForm(q) {
+    const id = idq(q.id), dom = domId(q.id), d = draft(q.id);
+    const lab = (t, inner, basis) => `<label style="display:block;flex:1 1 ${basis}px;min-width:0;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)">${t}<span style="display:block;margin-top:3px">${inner}</span></label>`;
+    const inp = (k, ph, extra) => `<input id="${dom}-${k}" value="${esc(d[k])}" placeholder="${esc(ph)}" autocomplete="off" ${extra || ''} style="${FIELD}" oninput="DataReview.role('${id}','${k}',this.value)">`;
+    const seg = (k, v, t) => `<button type="button" class="seg-btn ${d[k] === v ? 'active' : ''}" aria-pressed="${d[k] === v}" style="font-size:10.5px;padding:7px 11px" onclick="DataReview.role('${id}','${k}','${d[k] === v ? '' : v}')">${t}</button>`;
+    const group = (t, inner) => `<div style="flex:0 1 auto;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)" role="group" aria-label="${esc(t)}">${t}<div class="seg-control" style="margin-top:3px">${inner}</div></div>`;
+    const ask = !!roleOf(d) && ROLES[roleOf(d)] == null && d.status !== 'former' && !ended(publicDay(d.to));
+    return `<div class="drv-role" style="border-top:1px dashed var(--rule);margin-top:10px;padding-top:10px">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start">
+        ${lab('Role', `<select id="${dom}-role" style="${FIELD}" onchange="DataReview.role('${id}','role',this.value)"><option value="">Pick a role</option>${Object.keys(ROLES).map(r => `<option${d.role === r ? ' selected' : ''}>${r}</option>`).join('')}<option value="own"${d.role === 'own' ? ' selected' : ''}>In your own words</option></select>`, 190)}
+        ${d.role === 'own' ? lab('Your words', inp('own', 'e.g. Vice chairman', 'maxlength="60"'), 190) : ''}
+        ${group('Now or before', seg('status', 'current', 'Current') + seg('status', 'former', 'Former'))}
+        ${ask ? group('Counts as management?', seg('counts', 'yes', 'Yes') + seg('counts', 'no', 'No')) : ''}
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:10px">
+        ${lab('From', inp('from', '1997 or 1997-03-04', 'inputmode="numeric" maxlength="10"'), 130)}
+        ${lab('To', inp('to', 'empty if not over', 'inputmode="numeric" maxlength="10"'), 130)}
+        ${lab('Source link', inp('source', 'https://', 'inputmode="url" maxlength="300"'), 220)}
+      </div>
+      <div style="display:flex;margin-top:10px">${lab('Note, only for you', inp('note', 'anything worth keeping', 'maxlength="240"'), 220)}</div>
+      <div id="${dom}-says" aria-live="polite" style="font-family:var(--mono);font-size:10.5px;line-height:1.6;color:var(--ink-dim);margin-top:10px;overflow-wrap:anywhere">${roleSays(q)}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${btn(saveWord(q), `DataReview.saveRole('${id}')`, 'pos').replace('<button ', `<button id="${dom}-save" `)}${btn('Cancel', `DataReview.openRole('${id}',false)`, 'ghost')}</div></div>`;
+  }
+  const saveWord = q => { const c = counted(draft(q.id)); return c === true ? 'Save as management' : c === false ? 'Save, not counted' : 'Save the role'; };
+  function roleSays(q) {                        // under the fields: what is missing or wrong, else what saving does and what becomes public
+    const d = draft(q.id), c = counted(d);
+    if (d.err) return `<span style="color:var(--red, var(--neg))">${esc(d.err)}</span>`;
+    if (!roleOf(d)) return 'Pick a role, or answer with Yes or No above.';
+    const why = c === false && (d.status === 'former' || ended(publicDay(d.to))) ? 'A former role is not counted as management. ' : c === false && ROLES[roleOf(d)] === false ? `${esc(roleOf(d))} is not an office, so it is not counted as management. ` : '';
+    return `<b style="color:var(--ink)">${c == null ? 'Say whether it counts as management.' : why ? esc(why) + `${esc(q.ticker || 'The company')}'s management score stays as it is.` : esc(effect(q, c))}</b><br>${esc(publicLine(d))}`;
+  }
+  function holderCard(q, s) {
+    // z276: an individual's 13D / 13G stake no officer / director on file matches - asked, not guessed (Yes counts it as ownership held)
+    const id = idq(q.id), T = q.ticker || 'the company', p = num(q.pct) != null && q.pct <= 100 ? q.pct : null, mine = owner(), open = mine && st.roles[q.id] && st.roles[q.id].open;
+    const stake = p == null ? 'stake not known' : q.basis === 'filing' ? `${p.toFixed(1)}% of ${T}, as the filing states it` : `${p.toFixed(1)}% of ${T}${num(q.filed) != null && q.filed > p * 1.25 ? ` (the filing says ${q.filed.toFixed(1)}%, of one class of shares)` : ''}`;
+    const link = q.cik && q.acc ? `https://www.sec.gov/Archives/edgar/data/${encodeURIComponent(q.cik)}/${encodeURIComponent(String(q.acc).replace(/-/g, ''))}/${encodeURIComponent(q.acc)}-index.htm` : '';
+    const who = l => (l || []).map(o => `${esc(o[0])}, ${esc(o[1])}${o[3] ? ` <span style="color:var(--ink-faint)">(${esc(o[2] || '')} ${esc(o[3])})</span>` : ''}`).join(' · ');
+    const line = (t, h) => (h ? `<div style="margin-top:3px"><span style="color:var(--ink-faint)">${t}:</span> ${h}</div>` : '');
+    const known = q.cik || q.officers || q.others;                                          // a feed from before z370 has none of these
+    const help = known ? `<div class="drv-help" style="font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-dim);margin:6px 0;overflow-wrap:anywhere">
+        ${line('Filing', link ? `<a href="${esc(link)}" target="_blank" rel="noopener" style="color:var(--amber)">${esc(q.form || '13D / 13G')} of ${esc(q.date || '')}</a>${q.form === '13D' ? ' (its Item 2 gives the job this person states)' : ''}` : '')}
+        ${line(`Running ${esc(T)}, by its filings`, who(q.officers) || 'no officer on file')}
+        ${line('Same surname on file', who(q.same))}
+        ${line('Other people with a stake', (q.others || []).map(o => `${esc(o[0])}${num(o[1]) ? ` ${esc(o[1].toFixed(1))}%` : ''}`).join(' · '))}</div>` : '';
+    const say = `<div style="font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-faint);margin-bottom:6px;overflow-wrap:anywhere">No officer or director on file has this name. Yes: ${esc(effect(q, true).replace(/^./, c => c.toLowerCase()))} No: never counted. You're asked once.</div>`;
+    const actions = !mine ? '' : `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${btn('Yes - management', `DataReview.holder('${id}','yes')`, 'pos')}${btn('No - outside holder', `DataReview.holder('${id}','no')`, 'ghost')}${open ? '' : btn('+ Add a role', `DataReview.openRole('${id}',true)`, 'ghost')}</div>`;
+    return `<div class="company-card drv-card" style="border-left:3px solid ${s.color};margin:0 0 10px" data-rev="${esc(q.id)}">
+      ${header(q)}
+      <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(T)}: is ${esc(q.name)} management?</div>
+      <div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin:4px 0;overflow-wrap:anywhere">${esc(q.name)} <span style="color:var(--ink-faint)">·</span> ${esc(stake)}</div>
+      ${help}${say}${actions}${open ? roleForm(q) : ''}</div>`;
+  }
+  function openRole(id, on) {
+    const q = find(id);
+    if (!q || !owner()) return;
+    if (on) draft(id).open = true; else delete st.roles[id];
+    refreshHub();
+  }
+  function role(id, k, v) {                     // one field typed or picked; a pick redraws the card, typing only the lines under it
+    const q = find(id);
+    if (!q || !(k in draft(id)) || k === 'open') return;
+    const d = draft(id), c = counted(d);
+    d[k] = String(v == null ? '' : v); d.err = '';
+    if (k === 'role') d.counts = '';
+    if (['role', 'status', 'counts'].includes(k) || counted(d) !== c) { refreshHub(); const el = document.getElementById(`${domId(id)}-${k}`); if (el && el.focus) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} } return; }
+    const says = document.getElementById(domId(id) + '-says'), save = document.getElementById(domId(id) + '-save');
+    if (says) says.innerHTML = roleSays(q);
+    if (save) save.textContent = saveWord(q);
+  }
+  function roleError(d) {                       // what stops the save, in words, or ''
+    if (!roleOf(d)) return d.role === 'own' ? 'Write the role, or pick one from the list.' : 'Pick a role first. Without one, Yes or No is enough.';
+    for (const [k, n] of [['from', 'From'], ['to', 'To']]) if (d[k].trim() && !publicDay(d[k])) return `${n} needs a year (1997), a month (1997-03) or a day (1997-03-04).`;
+    const a = publicDay(d.from), b = publicDay(d.to), m = Math.min(a.length, b.length);
+    if (a && b && a.slice(0, m) > b.slice(0, m)) return 'From is after To.';
+    if (d.status === 'current' && ended(b)) return "To has passed, so the role can't be current. Pick Former or clear To.";
+    if (d.source.trim() && !/^https:\/\/[^\s"'<>]+\.[^\s"'<>]+$/.test(d.source.trim())) return 'The source link has to start with https://';
+    if (counted(d) == null) return 'Say whether it counts as management: Yes or No.';
+    if (!window.ReviewLog) return "The role can't be saved on this page yet. Reload it, or answer with Yes or No.";
+    return '';
+  }
+  function saveRole(id) {
+    const q = find(id);
+    if (!q || q.kind !== 'holder' || !owner()) return;
+    const d = draft(id);
+    d.err = roleError(d);
+    if (d.err) { refreshHub(); return; }
+    const more = { role: roleOf(d), status: ended(publicDay(d.to)) ? 'former' : d.status, from: d.from.trim(), to: d.to.trim(), source: d.source.trim(), note: d.note.trim() };
+    delete st.roles[id];
+    holder(id, counted(d) ? 'yes' : 'no', more);
   }
   const SYM_TAG = { renamed: 'renamed', merged: 'merged', acquired: 'acquired', delisted: 'delisted', reassigned: 'another company',
     form: 'form', elsewhere: 'elsewhere', expired: 'expired', 'data-miss': 'no price', unknown: 'no record' };
@@ -221,7 +377,7 @@
 
   // ---------------------------------------------------------------- the decisions ----
   const find = id => rawQ().find(x => x && x.id === id);
-  const say = (id, v, a, w, ref) => { try { if (window.ReviewLog) window.ReviewLog.say(id, { v, a, w, ref }); } catch (e) {} };   // z369
+  const say = (id, v, a, w, ref, more) => { try { if (window.ReviewLog) window.ReviewLog.say(id, { v, a, w, ref, more }); } catch (e) {} };   // z369; z370: more
   const bulk = on => { try { if (window.ReviewLog) window.ReviewLog.bulk(on); } catch (e) {} };
   function decide(id) {                         // the hub's own resolve path: reviewResolved -> XTRAPP (each caller says its answer first)
     if (typeof reviewDismiss === 'function') reviewDismiss(id, 'said');
@@ -348,8 +504,8 @@
     decide(id);
     flash(`${q.ticker}: the SEC's figure is used - your value stays in the history (data/fin/manual_values.json)`);
   }
-  function holder(id, ans) {                    // z276: reviewResolved[id + '#yes' | '#no'] beside the decision - pipeline/people_review.py records it
-    if (ans !== 'yes' && ans !== 'no') return;
+  function holder(id, ans, more) {              // z276: reviewResolved[id + '#yes' | '#no'] beside the decision - pipeline/people_review.py records it
+    if ((ans !== 'yes' && ans !== 'no') || !owner()) return;                                // z370: the owner's device only
     try {
       if (typeof loadReviewResolved === 'function' && typeof saveReviewResolved === 'function') {
         const m = loadReviewResolved();
@@ -357,8 +513,9 @@
         saveReviewResolved(m);
       }
     } catch (e) {}
-    say(id, ans === 'yes' ? 'yes' : 'no', ans, ans === 'yes' ? 'Management' : 'Outside holder');
+    say(id, ans === 'yes' ? 'yes' : 'no', ans, ans === 'yes' ? 'Management' : more ? 'Not counted as management' : 'Outside holder', null, more);
     decide(id);
+    if (more) { flash(`${more.role} saved${ans === 'yes' ? ' - the stake counts as held by management' : ', not counted as management'}. The leadership list and the score take it at the next SEC run (07:05 / 18:10 ET)`); return; }
     flash(ans === 'yes' ? 'Management - the stake counts as ownership held at the next SEC run (07:05 / 18:10 ET)' : 'An outside holder - never counted, not asked again');
   }
   function person(id, ans) {                    // z265: the answer rides in XTRAPP beside the decision - reviewResolved[id + '#same' | '#different']
@@ -450,7 +607,7 @@
     setTimeout(() => sync(false), 6000);                       // after the app's own first loads
     setInterval(() => { if (!document.hidden) sync(false); }, 15 * 60000);
   }
-  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, holder, useSec, copyList, listText,
+  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, holder, openRole, role, saveRole, _role: { ROLES, publicDay, publicLink, publicTitle, publicLine, counted, effect, roleError }, useSec, copyList, listText,
     filter: k => { st.filter = k; st.limit = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
     more: () => { st.limit += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); }, state: st };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
