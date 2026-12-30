@@ -1,13 +1,13 @@
 <!doctype html><meta charset="utf-8"><title>z361 layout check (temporary, not part of the site)</title>
 <style>body{margin:0;background:#333;color:#eee;font:12px monospace}iframe{border:0;display:block;background:#000}pre{white-space:pre-wrap;margin:8px}</style>
-<iframe id="f" aria-hidden="true"></iframe><pre id="out">working</pre>
+<div id="row" aria-hidden="true" style="display:flex;gap:12px"></div><pre id="out">working</pre>
 <script>
-const q = new URLSearchParams(location.search), W = +q.get('w') || 390, HT = +q.get('h') || 900, tab = q.get('tab') || 'risk', f = document.getElementById('f'), out = document.getElementById('out');
-f.width = W; f.height = HT; f.src = 'index.html';
+const q = new URLSearchParams(location.search), WS = (q.get('w') || '390').split(',').map(Number), HT = +q.get('h') || 900, tab = q.get('tab') || 'risk', out = document.getElementById('out');
 const wait = ms => new Promise(r => setTimeout(r, ms)), until = async (ok, ms) => { const e = Date.now() + ms; while (Date.now() < e) { let v; try { v = ok(); } catch (x) {} if (v) return v; await wait(300); } return null; };
 const lines = el => { const cs = el.ownerDocument.defaultView.getComputedStyle(el), lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.3; return Math.round((el.clientHeight || el.getBoundingClientRect().height) / lh); };
-f.onload = async () => {
-  const w = f.contentWindow, d = w.document, say = []; await wait(2500);
+async function look(W) {
+  const f = document.createElement('iframe'); f.width = W; f.height = HT; f.src = 'index.html'; f.style.flex = 'none'; document.getElementById('row').append(f); await new Promise(r => { f.onload = r; });
+  const w = f.contentWindow, d = w.document, say = []; d.body.setAttribute('aria-hidden', 'true'); await wait(2500);
   if (q.get('theme')) d.documentElement.dataset.theme = q.get('theme');
   w.switchTab(tab);
   const ok = await until(() => d.querySelector(tab === 'risk' ? '.rk-facts' : '[data-oh-row]'), 60000);
@@ -31,6 +31,7 @@ f.onload = async () => {
   }
   const s = q.get('sel') && d.querySelectorAll(q.get('sel'))[+q.get('i') || 0]; if (s) { s.scrollIntoView({ block: 'start' }); w.scrollBy(0, -(+q.get('up') || 20)); }
   if (tab === 'options' && q.get('left')) [...d.querySelectorAll('table.sb-table')].pop().parentElement.scrollLeft = +q.get('left');
-  await wait(400); out.textContent = say.join('\n') + '\nDONE';
-};
+  await wait(400); return say.join('\n');
+}
+(async () => { const r = []; for (const W of WS) r.push(await look(W)); out.textContent = r.join('\n\n') + '\nDONE'; })();
 </script>
