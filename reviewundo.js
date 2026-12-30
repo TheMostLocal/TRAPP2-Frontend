@@ -69,17 +69,18 @@
     newticker: { yes: ['yes', 'Accepted', 'accepted'], no: ['no', 'Not for the app', 'declined'] },
   };
   const SOURCE = { person: ['SEC filings', 'Leadership'], holder: ['SEC filings', 'Leadership'], wrap: ['Market Wrap', ''], fin: ['Financials audit', 'Financials'], ledger: ['Bot ledger audit', 'Bot'] };
-  const words = k => String(k || '').split('-').filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
   const feedHas = id => { try { return (window.DataReview.state.feed.items || []).find(x => x && x.id === id) || null; } catch (e) { return null; } };
   function rebuild(k, i) {                      // answered before the card was kept: what the id, the names and the question give
     const ref = i.ref || {}, t = i.t || '', it = { id: i.id, type: 'dataCheck', kind: k, source: (SOURCE[k] || [])[0], area: (SOURCE[k] || [])[1], sev: 'watch', ticker: t };
     let m;
     if (k === 'person' && (m = /^person:([^:]+):([^+]+)\+(.+)$/.exec(i.id))) {
-      const names = Array.isArray(ref.names) && ref.names.length === 2 ? ref.names : [words(m[2]), words(m[3])];
+      const names = ref.names;                  // z388: only as they were written - the id has their words sorted A to Z
+      if (!Array.isArray(names) || names.length !== 2) return null;
       return Object.assign(it, { ticker: m[1], names, label: `${m[1]}: one person or two? '${names[0]}' and '${names[1]}'`, detail: i.x || '' });
     }
     if (k === 'holder' && (m = /^holder:([^:]+):(.+)$/.exec(i.id))) {
-      const name = (ref.names || [])[0] || words(m[2]), p = /([\d.]+)% of /.exec(i.x || '');
+      const name = (ref.names || [])[0], p = /([\d.]+)% of /.exec(i.x || '');
+      if (!name) return null;
       return Object.assign(it, { ticker: m[1], name, label: (!i.old && L.asked(i.id, i.q)) || L.askRole(name, m[1]) }, p ? { pct: parseFloat(p[1]) } : null);
     }
     if (k === 'newticker' && (m = /^newticker:(.+)$/.exec(i.id))) return Object.assign(it, { source: 'News', area: 'News', ticker: m[1], name: m[1], label: `${m[1]}: add it to the app?` });
