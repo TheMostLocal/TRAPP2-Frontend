@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z350';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z351';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -5839,7 +5839,7 @@ function buildInputs(stock) {
   // Foreign revenue: Yahoo doesn't directly expose it. Use heuristic:
   // - Default 0% for US-only signaling, user adjusts
   // - Many large caps are 30-50% international; we let the user dial it
-  const foreignRevPct = 0.30; // sane starting default for large cap
+  const onFile = stock._from = inputsOnFile(stock);            // z351: 30 % abroad, 6 % debt and 0.9 x the stock's own multiples stood here
 
   // CRP weighted by foreign revenue exposure
   const domesticCRP = COUNTRY_RISK[stock.country] ?? 0.0;
@@ -5873,17 +5873,20 @@ function buildInputs(stock) {
     // === COUNTRY / FOREIGN EXPOSURE ===
     homeCountry: stock.country,
     domesticCRP: domesticCRP * 100,
-    foreignRevenuePct: foreignRevPct * 100,
+    foreignRevenuePct: onFile.foreignRevenuePct.v,
     foreignCRP: foreignCRPDefault * 100,
 
     // === COST OF DEBT ===
-    preTaxCostOfDebt: 0.06 * 100,
+    preTaxCostOfDebt: onFile.preTaxCostOfDebt.v,
+    interestPaid: 0,                              // z351: applyDcfCash puts the statements' figure in
     totalDebt: stock.totalDebt || 0,
     cash: stock.cash || 0,
 
     // === RELATIVE VALUATION ===
-    sectorPE: stock.pe ? Math.max(8, Math.min(stock.pe * 0.9, 35)) : 18,
-    sectorEvEbitda: stock.evToEbitda ? Math.max(6, Math.min(stock.evToEbitda * 0.9, 25)) : 12,
+    // z351: the boxes say 'peer-group multiple' and held 0.9 x the stock's own, so this method always answered 'worth about a
+    // tenth less than its price'. Now the median of its sector's companies in the books.
+    sectorPE: onFile.sectorPE.v,
+    sectorEvEbitda: onFile.sectorEvEbitda.v,
     eps: stock.eps || 0,
     ebitda: stock.ebitda || 0,
 
@@ -5951,6 +5954,59 @@ function applyDcfCash(stock) {
   i.fcf = p.v || 0;
   if (p.finRate > 0 && p.finRate !== 1) for (const k of ['revenue', 'ebitda', 'totalDebt', 'cash']) i[k] = (stock[k] || 0) * p.finRate;
   if (p.margin != null) i.operatingMargin = p.margin * 100;
+  // z351: the interest those statements carry, to be added back (dcfcash.js interestOf)
+  const it = D.interestFor ? D.interestFor(p, i.totalDebt) : null;
+  i.interestPaid = it ? it.v : 0;
+  (stock._from = stock._from || {}).interestPaid = { v: i.interestPaid, text: it ? `income statement, ${it.basis}` : i.totalDebt > 0 ? 'none on file that fits this debt' : 'no debt' };
+}
+// z351: the DCF discounts at the WACC, which pays lenders and owners, and then takes the debt off. So it has to start from
+// the cash flow both of them live on: free cash flow (after interest, as filed) + interest after tax. With no debt it is
+// the free cash flow. A company with steady cash flow is then worth the same whether its lenders or its owners are asked.
+function dcfCashFlow(i) {
+  const back = i.totalDebt > 0 && i.interestPaid > 0 ? i.interestPaid * (1 - (i.taxRate || 0) / 100) : 0;
+  return (i.fcf || 0) + back;
+}
+// what is on file for this company, for the boxes that used to hold the same figure for everyone (z351): revenue from
+// abroad (its 10-Q / 10-K), what it pays to borrow (the 10-year + the bond market's spread for its rating), and its
+// sector's median multiples. Each has a stand-in, which says it is one.
+const _valx = { us: null, wait: null };
+function loadValuationExtras() {
+  if (!_valx.wait) _valx.wait = (async () => {
+    const r = await fetch(`${GH_RAW}/TRAPP2-ANALYTICS/main/data/web/geo.json?_=${Math.floor(Date.now() / 36e5)}`, { cache: 'no-cache' });
+    _valx.us = r.ok ? (await r.json()).us || null : null;
+  })().catch(() => { _valx.wait = null; });
+  const C = (typeof window !== 'undefined') ? window.CreditDesk : null;
+  return Promise.all([_valx.wait, C && C.loadRatings ? Promise.resolve(C.loadRatings()).catch(() => null) : null]);
+}
+function borrowingCost(ticker) {
+  const C = (typeof window !== 'undefined') ? window.CreditDesk : null, r = C && C.ratingOf ? C.ratingOf(ticker) : null, doc = C && C._S && C._S.rat;
+  if (!r || !r.r || r.r === 'NR' || !doc || !doc.oas) return null;
+  const grade = /^[CD]/.test(r.r) ? 'CCC' : r.r.replace(/[+-]/g, ''), oas = +doc.oas[grade];
+  return oas > 0 ? { pct: +(riskFree10Y().pct + oas / 100).toFixed(2), rating: r.r, spread: oas / 100, date: ((doc.market || {}).ig || {}).date || doc.date } : null;
+}
+function revenueAbroad(stock) {
+  const g = _valx.us && _valx.us[String((stock || {}).ticker || '').toUpperCase()];
+  return g && g[0] >= 0 && g[0] <= 100 && (stock.countryFull || stock.country) === 'United States' ? { pct: +(100 - g[0]).toFixed(1), form: g[1], period: g[2] } : null;
+}
+// -> { key: { v, show, text } } for buildInputs, and the lines under the boxes
+function inputsOnFile(stock) {
+  const abroad = revenueAbroad(stock), debt = borrowingCost(stock.ticker), sec = stock.sector || 'Unknown';
+  let med = {}; try { med = valuationMedians(); } catch (e) {}
+  const st = med[sec] || {}, all = med._all || {}, x1 = v => `${v.toFixed(1)}x`, out = {};
+  out.foreignRevenuePct = abroad ? { v: abroad.pct, show: abroad.pct + '%', text: `as filed: ${abroad.form} to ${abroad.period}` } : { v: 30, show: '30%', text: 'a stand-in: no US share of revenue on file' };
+  out.preTaxCostOfDebt = debt ? { v: debt.pct, show: debt.pct + '%', text: `10-year + ${debt.spread.toFixed(2)} points for ${/^A/.test(debt.rating) ? 'an' : 'a'} ${debt.rating} rating (our model's; ICE BofA spreads, ${debt.date})` } : { v: 6, show: '6%', text: 'a stand-in: no rating on file' };
+  for (const [key, m, lo] of [['sectorPE', 'pe', 18], ['sectorEvEbitda', 'evEbitda', 12]]) {
+    const v = st[m] || all[m];
+    out[key] = v ? { v: +v.toFixed(2), show: x1(v), text: st[m] ? `median of the books' ${sec} companies` : 'median of every company in the books' } : { v: lo, show: x1(lo), text: 'a stand-in: the books are not loaded' };
+  }
+  return out;
+}
+// the small line under a box: where its figure is from, or what is on file when it holds another one
+function inputNote(key) {
+  if (key === 'riskFreeRate') return riskFreeNote();
+  const f = state.stock && state.stock._from && state.stock._from[key], v = state.inputs && state.inputs[key];
+  if (!f) return '';
+  return Math.abs((v || 0) - f.v) <= 0.005 + Math.abs(f.v) * 0.001 ? f.text : `kept as typed or saved - on file: ${f.show || fmt$(f.v)} (${f.text})`;
 }
 // the source line under "Assumptions" and the cash flow box's label
 function renderDcfCashNote() {
@@ -5960,6 +6016,8 @@ function renderDcfCashNote() {
   if (lab) lab.textContent = D.label(p);
   if (!el) return;
   const out = D.lines(p, v => (v < 0 ? '−' : '') + fmt$(Math.abs(v)), state.results && state.results.noVerdict);
+  const i = state.inputs || {}, back = dcfCashFlow(i) - (i.fcf || 0);
+  if (back > 0 && !(state.results && state.results.noVerdict)) out.splice(Math.min(1, out.length), 0, `The DCF starts from ${fmt$(dcfCashFlow(i))}: + ${fmt$(back)}, the interest of ${fmt$(i.interestPaid)} after ${(+i.taxRate).toFixed(0)}% tax. It discounts what lenders and owners get together, then takes the debt off.`);
   el.style.display = out.length ? '' : 'none';
   el.innerHTML = out.map(x => `<div${/^No verdict/.test(x) ? ' style="color:var(--amber)"' : ''}>${escapeHtml(x)}</div>`).join('');
 }
@@ -6019,6 +6077,7 @@ const INPUT_GROUPS = [
   ['currentPrice', 'Current Price', '$', 'Latest market price per share'],
   ['sharesOutstanding', 'Shares Outstanding', '#', 'Diluted shares — used to convert enterprise value to per-share value'],
   ['fcf', 'Free Cash Flow (TTM)', '$', 'Operating cash flow less capital spending, from the company\'s statements. The line above the boxes gives its dates and source.'],
+  ['interestPaid', 'Interest Paid', '$', 'Interest in the same statements. Operating cash flow is after it; the DCF discounts the cash flow lenders and owners share, so it is added back after tax. 0 leaves the free cash flow as it is.'],
   ['growthRate', 'Growth Rate (Year 1)', '%', 'NOMINAL expected near-term growth (includes inflation). Damodaran: anchor to history but check feasibility at scale.'],
   ['growthYears', 'Projection Horizon', 'yrs', 'Years until the company reaches stable growth. 5–10 typical, 15–20 for high-growth firms with durable advantages. Cash flows fade linearly to terminal growth.'],
   ['terminalGrowth', 'Terminal Growth (nominal)', '%', 'Perpetual nominal growth after high-growth phase. CANNOT exceed the risk-free rate (the proxy for long-run nominal economic growth).'],
@@ -6027,16 +6086,16 @@ const INPUT_GROUPS = [
   ['beta', 'Beta', 'β', 'Sensitivity to market movements. >1 = more volatile than market. Bottom-up beta is more reliable than regression beta.'],
   ['matureERP', 'Mature Market ERP', '%', 'Equity risk premium for a mature market like the US (~5.5% historically per Damodaran).'],
   ['domesticCRP', 'Domestic CRP', '%', 'Country Risk Premium for the company\'s home country. Zero for US/developed markets.'],
-  ['foreignRevenuePct', 'Foreign Revenue %', '%', 'Percent of revenue from outside the home country. 30% is an assumption for every company, not its own figure: type its filed split. Higher = more diversified country risk.'],
+  ['foreignRevenuePct', 'Foreign Revenue %', '%', 'Percent of revenue from outside the home country, as filed where the company splits it. Higher = more diversified country risk.'],
   ['foreignCRP', 'Avg Foreign CRP', '%', 'Weighted-average country risk premium for the company\'s foreign markets.'],
   ['operatingMargin', 'Operating Margin', '%', 'EBIT / Revenue. Used in efficiency-growth checks.'],
   ['taxRate', 'Marginal Tax Rate', '%', 'Long-run tax rate. Use marginal, not effective, for long-horizon models.'],
-  ['preTaxCostOfDebt', 'Cost of Debt (pre-tax)', '%', 'What the company pays to borrow today. Risk-free + default spread.'],
+  ['preTaxCostOfDebt', 'Cost of Debt (pre-tax)', '%', 'What the company would pay to borrow today: the 10-year Treasury yield + the bond market\'s spread for its rating.'],
   ['totalDebt', 'Total Debt', '$', 'Used in WACC weighting and net-debt adjustment.'],
   ['cash', 'Cash & Equivalents', '$', 'Subtracted as net debt — adds to per-share equity value.'],
-  ['sectorPE', 'Sector P/E', 'x', 'Peer-group P/E multiple. The relative-valuation lens.'],
+  ['sectorPE', 'Sector P/E', 'x', 'The median P/E of the sector\'s companies in the books. The relative-valuation lens.'],
   ['eps', 'EPS (TTM)', '$', 'Trailing earnings per share. Multiplied by sector P/E for relative value.'],
-  ['sectorEvEbitda', 'Sector EV/EBITDA', 'x', 'Peer-group EV/EBITDA multiple. Less manipulable than P/E.'],
+  ['sectorEvEbitda', 'Sector EV/EBITDA', 'x', 'The median EV/EBITDA of the sector\'s companies in the books. Less manipulable than P/E.'],
   ['ebitda', 'EBITDA', '$', 'Earnings before interest, tax, depreciation, amortization.'],
   ['high52', '52-Week High', '$', 'Highest price in the last 52 weeks. Used as a sanity check on Monte Carlo upper bound.'],
   ['low52', '52-Week Low', '$', 'Lowest price in the last 52 weeks. Used as a sanity check on Monte Carlo lower bound.'],
@@ -6148,7 +6207,7 @@ if (typeof window !== 'undefined') {
 
 // Which input keys represent large dollar amounts that should use M/B/T notation
 const LARGE_INPUTS = new Set([
-  'sharesOutstanding', 'marketCap', 'fcf', 'revenue', 'totalDebt', 'cash', 'ebitda'
+  'sharesOutstanding', 'marketCap', 'fcf', 'interestPaid', 'revenue', 'totalDebt', 'cash', 'ebitda'
 ]);
 
 function renderInputs() {
@@ -6179,7 +6238,7 @@ function renderInputs() {
           <span class="unit">${unit}</span>
         </label>
         <input type="text" data-key="${key}" value="${formatted}"${unknown ? ' placeholder="not known"' : ''} />
-        ${key === 'riskFreeRate' ? `<div data-rf-note style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:3px">${escapeHtml(riskFreeNote())}</div>` : ''}
+        ${key === 'riskFreeRate' || (state.stock && state.stock._from && state.stock._from[key]) ? `<div data-rf-note="${key}" style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:3px">${escapeHtml(inputNote(key))}</div>` : ''}
       </div>
     `;
   }).join('');
@@ -6193,7 +6252,7 @@ function renderInputs() {
         : parseFloat(e.target.value);
       if (!isNaN(val)) {
         state.inputs[key] = val;
-        if (key === 'riskFreeRate') { const n = document.querySelector('[data-rf-note]'); if (n) n.textContent = riskFreeNote(); }
+        { const n = document.querySelector(`[data-rf-note="${key}"]`); if (n) n.textContent = inputNote(key); }
         // z314: a cash flow or margin typed in is yours: the DCF runs on it
         if (state.stock && state.stock._dcf && window.DcfCash) {
           const p = state.stock._dcf;
@@ -6270,7 +6329,7 @@ function dcfValue(i) {
   const gT = Math.min(i.terminalGrowth / 100, i.riskFreeRate / 100); // cap at Rf
   const inflation = (i.expectedInflation || 0) / 100;
   const totalYears = Math.round(i.growthYears);
-  const fcf0 = i.fcf;
+  const fcf0 = dcfCashFlow(i);                              // z351: before interest - the debt is taken off below
 
   const isQuarterly = i.granularity === 'quarterly';
   const periodsPerYear = isQuarterly ? 4 : 1;
@@ -6634,9 +6693,9 @@ function recalculate() {
   if (!i.sharesOutstanding || !i.currentPrice) { clearValuationView(i); return; }   // z298 (SR-85)
 
   // z314 (SR-123): no trustworthy cash flow (a bank, a finance arm, none filed ...) - no DCF, no CAPM perpetuity, no verdict,
-  // and the page says why. What was left, the multiples, is the stock's own P/E and EV/EBITDA x 0.9: not a second opinion.
+  // and the page says why. What is left, the sector's multiples (z351; it was the stock's own x 0.9), is one method alone.
   const D = (typeof window !== 'undefined') ? window.DcfCash : null, cash = state.stock && state.stock._dcf;
-  const gate = D ? D.gate(cash, i.fcf, i.operatingMargin) : null;
+  const gate = D ? D.gate(cash, dcfCashFlow(i), i.operatingMargin) : null;
   const rel = relativeValue(i);
   const coeData = costOfEquity(i);
   const dcf = gate ? null : dcfValue(i);
@@ -6645,7 +6704,7 @@ function recalculate() {
   let noVerdict = gate;
   if (!gate && D && cash && cash.other) {              // two sources > 10 % apart: a verdict only if both give the same one
     const j = { ...i, fcf: cash.other.v }, v1 = D.verdict(blendFairValue(dcf, rel, capm), i.currentPrice);
-    const v2 = D.gate(cash, j.fcf, j.operatingMargin) ? null : D.verdict(blendFairValue(dcfValue(j), rel, capmJustified(j)), i.currentPrice);
+    const v2 = D.gate(cash, dcfCashFlow(j), j.operatingMargin) ? null : D.verdict(blendFairValue(dcfValue(j), rel, capmJustified(j)), i.currentPrice);
     if (v1 !== v2) noVerdict = { code: 'dispute', why: 'the two cash flow figures above give different verdicts' };
   }
   if (!noVerdict && D && cash && blendFairValue(dcf, rel, capm) == null) noVerdict = { code: 'debt', why: 'no method leaves the shares a value above zero after debt' };
@@ -8366,7 +8425,7 @@ async function loadValuation(savedRecord = null) {
     const raw = await fetchStock(ticker);
     const stock = _valuationToUsd(normalizeStock(raw));   // z258: a foreign listing's model runs in USD
     stock._dcf = await dcfCashFor(stock, _docP);
-    try { await Promise.race([loadTreasuryCurve(), new Promise(r => setTimeout(r, 2500))]); } catch (e) {}   // z350: the day's 10-year (kept 10 minutes)
+    try { await Promise.race([Promise.all([loadTreasuryCurve(), loadValuationExtras()]), new Promise(r => setTimeout(r, 2500))]); } catch (e) {}   // z350: the day's 10-year (kept 10 minutes); z351: + ratings, revenue abroad
     state.stock = stock;
     // Merge any richer fetched financial fields back into the stockbook row so
     // the Research tab gains coverage from what valuation pulled (foreign ADRs

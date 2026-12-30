@@ -2889,7 +2889,7 @@ test('Z310 Saudi riyal - its history is the official series in every chart, and 
 // ------------------------------------------------------------------------------- z319 (Claude Duet, 12-26) ---
 // Collin's "Fix those four": the Monte Carlo that dropped its high runs (SR-140) and kept the last ticker's card (SR-119),
 // the yield curve that stopped at Dec 22 (SR-103), the missing 'last saved price' label (SR-92), 'Health Care' (SR-107).
-const MC_FNS = ['costOfEquity', 'wacc', 'dcfValue', 'fallbackDcf', 'monteCarlo', 'mcSummary', 'boxMuller', 'mcCount', 'mcAtText', 'mcRangeText', 'mcStatusText', 'mcWithheldText', 'mcMethodCard', 'deltaTag'];
+const MC_FNS = ['costOfEquity', 'wacc', 'dcfCashFlow', 'dcfValue', 'fallbackDcf', 'monteCarlo', 'mcSummary', 'boxMuller', 'mcCount', 'mcAtText', 'mcRangeText', 'mcStatusText', 'mcWithheldText', 'mcMethodCard', 'deltaTag'];
 function seededMath(seed) {                                     // the shipped code draws from Math.random: a fixed sequence for the tests
   const M = Object.create(Math); let s = seed >>> 0;
   M.random = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -3648,7 +3648,7 @@ test('Z314 two sources more than 10 % apart: a verdict only when both give the s
   const D = DCF();
   const state = { mcTimer: null, results: {} };
   const globals = { state, window: { DcfCash: D }, document: { getElementById: () => null }, setTimeout: () => 0, clearTimeout: () => {}, renderDcfCashNote: () => {}, renderResults: () => {}, renderProjection: () => {}, clearMonteCarlo: why => { state.mcWhy = why; } };
-  const { recalculate, getBlendedFairValue } = load(['costOfEquity', 'wacc', 'dcfValue', 'fallbackDcf', 'relativeValue', 'capmJustified', 'recalculate', 'blendFairValue', 'getBlendedFairValue'], { globals });
+  const { recalculate, getBlendedFairValue } = load(['costOfEquity', 'wacc', 'dcfCashFlow', 'dcfValue', 'fallbackDcf', 'relativeValue', 'capmJustified', 'recalculate', 'blendFairValue', 'getBlendedFairValue'], { globals });
   const inputs = { currentPrice: 100, sharesOutstanding: 1e9, marketCap: 1e11, fcf: 6e9, revenue: 5e10, operatingMargin: 15, taxRate: 21, growthRate: 4, growthYears: 10, terminalGrowth: 2.5, expectedInflation: 2.5,
     riskFreeRate: 4.5, beta: 1, matureERP: 5.5, domesticCRP: 0, foreignRevenuePct: 30, foreignCRP: 1.5, preTaxCostOfDebt: 6, totalDebt: 1e10, cash: 5e9, sectorPE: 18, eps: 5, sectorEvEbitda: 12, ebitda: 9e9, granularity: 'annual' };
   const pick = (v, other, code) => ({ ok: !code, code: code || null, why: code || null, v, margin: 0.15, other: other ? { v: other } : null });
@@ -4856,6 +4856,45 @@ test('Z350 the chief executive is the one in the company\'s filings, not the fir
   assert.strictEqual(ceoNow(co([['Kevin D. Baney', 'CEO', '2027-03-01', { start: '2027-03-01' }]]), 'Mr. B Other', D), null); assert.strictEqual(ceoNow(co([['Clay Magouyrk', 'CEO', '2026-09-21'], ['Mike Sicilia', 'CEO', '2026-09-22']]), 'Mr. Lawrence J. Ellison', D), null);
   assert.strictEqual(ceoNow(co([['Mr. Sugarman', 'CEO', '2026-12-24'], ['Jay Sugarman', 'CEO', '2026-12-23']]), 'Mr. B Other', D).name, 'Jay Sugarman', 'one person written twice'); assert.strictEqual(ceoNow(null, 'x', D), null);
   assert.deepStrictEqual(['joshua ian weinstein', 'H Palmer Jr Proctor', 'Joshua W DAmaro', 'Raymond John III Adams', 'Dustin DiLullo'].map(prettyName), ['Joshua Ian Weinstein', 'H. Palmer Proctor Jr.', "Joshua W. D'Amaro", 'Raymond John Adams III', 'Dustin DiLullo']);
+});
+
+// ------------------------------------------------------------------------------------------------ z351 ---
+test('Z351 the DCF pays the lenders once: a steady company is worth the same whether its lenders or its owners are asked', () => {
+  const D = { terminalGrowth: .025 }, f = load(['costOfEquity', 'wacc', 'dcfCashFlow', 'dcfValue', 'fallbackDcf', 'capmJustified'], { globals: { DEFAULTS: D } });
+  // $100 a year to the owners for ever at a 10 % cost of equity = $1,000 of shares; $500 of debt at 6 % pays $30 of interest.
+  // Lenders and owners together: (100 + 30) / WACC of 8.67 % = $1,500 = 1,000 + 500
+  const i = { fcf: 100, interestPaid: 30, taxRate: 0, totalDebt: 500, cash: 0, marketCap: 1000, sharesOutstanding: 10, riskFreeRate: 4, beta: 1, matureERP: 6, foreignRevenuePct: 0, domesticCRP: 0, foreignCRP: 0,
+    preTaxCostOfDebt: 6, growthRate: 0, terminalGrowth: 0, growthYears: 10, expectedInflation: 2, granularity: 'annual', revenue: 1000, operatingMargin: 13 };
+  near(f.dcfValue(i).perShare, 100, 1e-6); near(f.capmJustified(i).perShare, 100, 1e-6, 'the owners asked directly');
+  near(f.dcfValue({ ...i, interestPaid: 0 }).perShare, 65.38, 0.01, 'before z351: the interest was taken off twice');
+  near(f.dcfValue({ ...i, granularity: 'quarterly' }).perShare, (32.5 / (Math.pow(1 + 130 / 1500, 1 / 4) - 1) - 500) / 10, 1e-6, 'paid every quarter, it comes sooner');
+  // with tax: interest saves it, at the rate the WACC uses - $500 at 6 %, 25 % tax: 22.50 of the 30 comes back
+  near(f.dcfCashFlow({ ...i, taxRate: 25 }), 122.5, 1e-12); near(f.dcfValue({ ...i, taxRate: 25 }).perShare, 100, 1e-6);
+  assert.strictEqual(f.dcfCashFlow({ ...i, totalDebt: 0 }), 100, 'no debt: nothing to take off, nothing added'); assert.strictEqual(f.dcfCashFlow({ fcf: -40 }), -40);
+});
+
+test('Z351 the interest is the statements\' own: the same twelve months, else the fiscal year, none for an IFRS filer or a misreading', () => {
+  const D = require(path.join(ROOT, 'dcfcash.js')), q = (d, x) => ({ date: d, interestExpense: x }), c = { kind: 'ttm', end: '2026-09-30' };
+  const doc = { taxonomy: 'us-gaap', incomeQuarterly: [q('2026-06-30', 11), q('2026-09-30', 12), q('2025-12-31', 9), q('2026-03-31', 10), q('2025-09-30', 8)], income: [q('2025-12-31', 38)] };
+  const L = D.interestOf(doc, c); assert.deepStrictEqual(L.map(x => x.v), [42, 38]); assert.strictEqual(L[0].basis, 'the same twelve months'); assert.strictEqual(L[1].basis, 'the fiscal year to Dec 31, 2025');
+  assert.deepStrictEqual(D.interestOf({ ...doc, incomeQuarterly: doc.incomeQuarterly.slice(0, 3) }, c).map(x => x.v), [38], 'three quarters are not a year');
+  assert.deepStrictEqual(D.interestOf({ ...doc, taxonomy: 'ifrs-full' }, c), []); assert.deepStrictEqual(D.interestOf(null, c), []);
+  assert.deepStrictEqual(D.interestOf({ income: [q('2024-06-30', 38)] }, c), [], 'two years old'); assert.deepStrictEqual(D.interestOf({ income: [q('2025-12-31', -5)] }, c), [], 'net interest income is not a cost');
+  const p = { ok: true, interest: [{ v: 347.6, basis: 'a' }, { v: 47.2, basis: 'b' }] };                // GVA: one quarter misread
+  assert.strictEqual(D.interestFor(p, 1300).v, 47.2); assert.strictEqual(D.interestFor(p, 100), null); assert.strictEqual(D.interestFor(p, 0), null); assert.strictEqual(D.interestFor({ ...p, user: true }, 1300), null, 'your own cash flow runs as typed');
+});
+
+test('Z351 borrowing cost by rating, revenue abroad as filed, the sector\'s real multiples - and each stand-in says it is one', () => {
+  const oas = { AAA: 46, AA: 68, A: 79, BBB: 121, BB: 205, B: 393, CCC: 1339 }, by = { T: 'BBB', AMC: 'BB-', WOW: 'CCC-', NEW: 'NR', BK: 'D' };
+  const g = { window: { CreditDesk: { ratingOf: t => (by[t] ? { r: by[t] } : null), _S: { rat: { oas, date: '2026-12-29', market: { ig: { date: '2026-12-28' } } } } } }, riskFree10Y: () => ({ pct: 5.06, date: '2026-12-29' }),
+    _valx: { us: { AAPL: [35, '10-K', '2026-09-26'], SHEL: [20, '20-F', '2025-12-31'] } }, valuationMedians: () => ({ Technology: { pe: 27.4, evEbitda: 17.1 }, _all: { pe: 18.5, evEbitda: 12.6 } }) }, st = { inputs: {} };
+  const f = load(['borrowingCost', 'revenueAbroad', 'inputsOnFile', 'inputNote'], { globals: { ...g, state: st, riskFreeNote: () => 'rf', fmt$: v => '$' + v } });
+  near(f.borrowingCost('T').pct, 6.27, 1e-9); near(f.borrowingCost('AMC').pct, 7.11, 1e-9); near(f.borrowingCost('WOW').pct, 18.45, 1e-9); near(f.borrowingCost('BK').pct, 18.45, 1e-9); assert.strictEqual(f.borrowingCost('NEW'), null); assert.strictEqual(f.borrowingCost('ZZZ'), null);
+  assert.deepStrictEqual({ ...f.revenueAbroad({ ticker: 'AAPL', country: 'United States' }) }, { pct: 65, form: '10-K', period: '2026-09-26' }); assert.strictEqual(f.revenueAbroad({ ticker: 'SHEL', country: 'United Kingdom' }), null, 'its home is not the US: the share is not its foreign share');
+  let x = f.inputsOnFile({ ticker: 'T', sector: 'Technology', country: 'United States' }); assert.deepStrictEqual([x.foreignRevenuePct.v, x.preTaxCostOfDebt.v, x.sectorPE.v, x.sectorEvEbitda.v], [30, 6.27, 27.4, 17.1]); assert.ok(/stand-in/.test(x.foreignRevenuePct.text) && /BBB rating/.test(x.preTaxCostOfDebt.text) && /Technology/.test(x.sectorPE.text));
+  x = f.inputsOnFile({ ticker: 'ZZZ', sector: 'Shipping' }); assert.deepStrictEqual([x.preTaxCostOfDebt.v, x.sectorPE.v], [6, 18.5]); assert.ok(/stand-in/.test(x.preTaxCostOfDebt.text) && /every company/.test(x.sectorPE.text));
+  st.stock = { _from: { sectorPE: { v: 27.4, show: '27.4x', text: 'median' } } }; st.inputs.sectorPE = 27.4; assert.strictEqual(f.inputNote('sectorPE'), 'median'); st.inputs.sectorPE = 12; assert.strictEqual(f.inputNote('sectorPE'), 'kept as typed or saved - on file: 27.4x (median)'); assert.strictEqual(f.inputNote('beta'), '');
+  assert.ok(!/stock\.pe \* 0\.9|evToEbitda \* 0\.9/.test(src('app.js')));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
