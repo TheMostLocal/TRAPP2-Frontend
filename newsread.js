@@ -76,6 +76,8 @@
   const ORDER = ['legal', 'product', 'award', 'analyst', 'mna', 'earnings', 'guidance', 'management', 'layoffs', 'insider', 'dividend', 'buyback', 'macro'];
   function topicChips(a) {
     const have = new Set((a && a.topics) || []);
+    // z399 (SR-251): the pipeline's 'legal' is a word list ("far from settled"): the chip stays when the words mean it
+    if (have.has('legal') && g.NewsEvents && g.NewsEvents.isLegal) { try { if (!g.NewsEvents.isLegal(a)) have.delete('legal'); } catch (e) {} }
     return ORDER.filter(k => have.has(k)).slice(0, 3).map(k => {
       const [label, col] = TOPIC[k];
       let extra = '';
@@ -98,18 +100,21 @@
     return { short: by.name || 'the author', long: `${by.name || 'The author'} - the article's own words, not a named analyst` };
   }
   const ACT = { raise: 'raised to', lower: 'cut to', initiate: 'started at', reiterate: 'kept at', set: 'set at', states: 'at' };
-  function targetChip(t) {
+  // z399: a target the story only looks back at ('a $1 price target in 2022') is no target now; a withdrawn one says so
+  const standing = (t, a) => { try { return g.NewsEvents ? g.NewsEvents.target(t, a) : null; } catch (e) { return null; } };
+  function targetChip(t, a) {
+    if (standing(t, a) === 'past') return '';
     const w = whoSaid(t);
     const tip = `“${t.quote || ''}” - ${w.long}`;
-    return `<span class="news-entity-chip" title="${esc(tip)}" style="padding:1px 6px;border:1px solid var(--amber);border-radius:2px;font-family:var(--mono);font-size:10px;color:var(--amber)">🎯 ${esc(money(t.cur, t.value))}${t.from != null ? ` ← ${esc(money(t.cur, t.from))}` : ''} · ${esc(w.short)}</span>`;
+    return `<span class="news-entity-chip" title="${esc(tip)}" style="padding:1px 6px;border:1px solid var(--amber);border-radius:2px;font-family:var(--mono);font-size:10px;color:var(--amber)">🎯 ${standing(t, a) === 'withdrawn' ? 'withdrawn: ' : ''}${esc(money(t.cur, t.value))}${t.from != null ? ` ← ${esc(money(t.cur, t.from))}` : ''} · ${esc(w.short)}</span>`;
   }
   function targetsHtml(a) {
-    const ts = (a && a.targets) || [];
+    const ts = ((a && a.targets) || []).filter(t => standing(t, a) !== 'past');
     if (!ts.length) return '';
     return `<div class="news-targets" style="margin:8px 0 2px;padding:8px 10px;border-left:2px solid var(--amber);background:rgba(212,162,76,0.05)">` + ts.slice(0, 3).map(t => {
       const w = whoSaid(t);
       const on = t.ticker ? ` · on ${esc(t.ticker)}` : t.on ? ` · on ${esc(t.on)}` : '';
-      return `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);line-height:1.6">🎯 PRICE TARGET ${esc(ACT[t.action] || 'at')} <b style="color:var(--ink)">${esc(money(t.cur, t.value))}</b>`
+      return `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);line-height:1.6">🎯 PRICE TARGET ${standing(t, a) === 'withdrawn' ? 'withdrawn, it was' : esc(ACT[t.action] || 'at')} <b style="color:var(--ink)">${esc(money(t.cur, t.value))}</b>`
         + `${t.from != null ? ` from ${esc(money(t.cur, t.from))}` : ''}${t.rating ? ` · ${esc(t.rating)}` : ''}${on} · <span title="${esc(w.long)}">said by ${esc(w.short)}${t.by && t.by.kind === 'author' && t.by.name ? ' (the author)' : ''}</span></div>`
         + `<div style="font-size:11px;color:var(--ink);font-style:italic;margin:2px 0 6px">“${esc(t.quote || '')}” <span style="font-style:normal;font-family:var(--mono);font-size:9px;color:var(--ink-faint)">- the ${esc(t.where || 'text')}, word for word</span></div>`;
     }).join('') + `</div>`;

@@ -4723,6 +4723,99 @@ test('Z336 newsread: the time in ET with its check, targets word for word with w
   assert.ok(html2.indexOf('newsread.js?v=') > html2.indexOf('app.js?v='));
 });
 
+// ------------------------------------------------------------------------------------------------ z399 ---
+// SR-251: 'BREAKING · CVNA · BANKRUPTCY' from a look back at 2022. The rule is run as the page runs it, on headlines that were really in the store
+const Z399 = (() => {
+  const NAMES = { CVNA: 'Carvana Co.', HOG: 'Harley-Davidson, Inc.', LVWR: 'LiveWire Group, Inc.', SPG: 'Simon Property Group, Inc.', GOOGL: 'Alphabet Inc.', GS: 'The Goldman Sachs Group, Inc.', MSTR: 'Strategy Inc',
+    XYZ: 'Block, Inc.', TGT: 'Target Corporation', BA: 'The Boeing Company', PFE: 'Pfizer Inc.', AAPL: 'Apple Inc.', NVDA: 'NVIDIA Corporation', TSLA: 'Tesla, Inc.', CB: 'Chubb Limited', JNJ: 'Johnson & Johnson', ICE: 'Intercontinental Exchange, Inc.',
+    PHG: 'Koninklijke Philips N.V.', DIS: 'The Walt Disney Company', CCL: 'Carnival Corporation & plc', GETY: 'Getty Images Holdings, Inc.', OPTU: 'Optimum Communications, Inc.', BB: 'BlackBerry Limited', KNTK: 'Kinetik Holdings Inc.', T: 'AT&T Inc.',
+    SNAP: 'Snap Inc.', RSKD: 'Riskified Ltd.', SOFI: 'SoFi Technologies, Inc.', BSBR: 'Banco Santander (Brasil) S.A.', NVR: 'NVR, Inc.', UNP: 'Union Pacific Corporation', GIS: 'General Mills, Inc.' };
+  const AT = Date.parse('2026-12-30T19:57:43Z');
+  const NE = () => { const vm = require('vm'), sb = { Date, Intl, console }; sb.window = sb; vm.createContext(sb); vm.runInContext(src('newsevents.js'), sb); return sb.NewsEvents; };
+  const art = (t, headline, summary, more) => Object.assign({ ticker: t, headline, summary: summary || '', datetime: AT, marketCap: 86e9 }, more);
+  return { NAMES, AT, NE, art, rows: Object.entries(NAMES).map(([ticker, name]) => ({ ticker, name })) };
+})();
+const CVNA_1230 = Z399.art('CVNA', 'An Analyst Gave Carvana a $1 Price Target in 2022. $1,000 Invested at That Month’s Low Is Now Worth More Than $90,000',
+  "Wall Street saw a bankruptcy and told investors the shares were worth a dollar. Carvana's turnaround since then rewrote the math, but the latest numbers show the story is far from settled, and one-year buyers are feeling it.",
+  { topics: ['analyst', 'legal'], targets: [{ value: 1, cur: '$', action: 'states', by: { kind: 'author', name: '24/7 Wall St.' }, where: 'headline', quote: 'An Analyst Gave Carvana a $1 Price Target in 2022. $1,000 Invested at That Month’s Low Is Now Worth More Than $90,000' }] });
+
+test('Z399 the Carvana story of 12-30 gets no BANKRUPTCY, no legal chip and no $1 target; a real filing still shows on the banner', () => {
+  const vm = require('vm'), { NAMES, AT, art } = Z399, el = {}, node = id => (el[id] = el[id] || { id, style: {}, innerHTML: '', addEventListener() {} });
+  const app = src('app.js'), sb = { console, Date, Intl, Math, sessionStorage: { getItem: () => null }, setInterval: () => 1, clearInterval() {}, loadArticleStates: () => ({}), articleKey: a => a.headline, fmt$H: v => '$' + v / 1e9 + 'B',
+    escapeHtml: s => String(s), document: { getElementById: node, head: { appendChild() {} }, createElement: () => ({}) }, getStockbookRow: t => (NAMES[t] ? { ticker: t, name: NAMES[t] } : null) };
+  sb.window = sb; vm.createContext(sb);
+  const clock = `{ const D = Date; Date = class extends D { constructor(...a) { a.length ? super(...a) : super(${AT} + 3600e3); } static now() { return ${AT} + 3600e3; } }; }`;
+  vm.runInContext(`${clock}\nconst state = { news: { items: [] }, stockbook: { rows: ${JSON.stringify(Z399.rows)} } };\n${app.slice(app.indexOf('const BREAKING_KEYWORDS'), app.indexOf('function detectBreaking('))}\n`
+    + ['detectBreaking', 'pickBreakingForBanner', 'renderBreakingBanner', '_newsMs'].map(n => extract(n)).join('\n'), sb);
+  const show = items => { sb.__i = items; vm.runInContext('state.news.items = __i; renderBreakingBanner();', sb); return el['breaking-banner'].style.display === 'none' ? null : el['breaking-banner-content'].innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); };
+  assert.ok(/^CVNA BANKRUPTCY · \$86B An Analyst Gave Carvana/.test(show([CVNA_1230])), 'the old rule: what every page showed on 12-30');
+  vm.runInContext(src('newsevents.js'), sb); vm.runInContext(src('newsread.js'), sb);          // as index.html loads them
+  assert.strictEqual(show([CVNA_1230]), null);
+  assert.strictEqual(show([CVNA_1230, art('CVNA', 'Carvana files for Chapter 11 bankruptcy protection')]), 'CVNA BANKRUPTCY · $86B Carvana files for Chapter 11 bankruptcy protection');
+  assert.ok(!sb._newsTopicChips(CVNA_1230).includes('legal') && sb._newsTopicChips(CVNA_1230).includes('analyst'));
+  assert.strictEqual(sb._newsTargetsHtml(CVNA_1230), ''); assert.strictEqual(sb._newsTargetChip(CVNA_1230.targets[0], CVNA_1230), '');
+  // under $10B, over 6 hours old, an ISO time that is old, no time at all: no label, as before
+  const real = art('CVNA', 'Carvana files for bankruptcy');
+  assert.ok(sb.detectBreaking(real) && sb.detectBreaking(Object.assign({}, real, { datetime: new Date(AT).toISOString() })));
+  for (const more of [{ marketCap: 9e9 }, { marketCap: null }, { datetime: AT - 7 * 3600e3 }, { datetime: '2026-12-29T12:00:00Z' }, { datetime: null }, { timeCheck: 'old' }]) assert.strictEqual(sb.detectBreaking(Object.assign({}, real, more)), null, JSON.stringify(more));
+  assert.strictEqual(sb.detectBreaking(null), null); assert.strictEqual(sb.detectBreaking(art('', 'Mall retail chain closes all stores, files Chapter 11 bankruptcy')), null);
+});
+
+test('Z399 a label needs the event, to this company, now - never a rival, a question, a forecast, a condition or an earlier year', () => {
+  const { NAMES, art } = Z399, NE = Z399.NE(), says = (t, h, s) => { const e = NE.event(art(t, h, s), { name: NAMES[t] }); return e ? e.category : null; };
+  const no = (t, ...list) => list.forEach(h => assert.strictEqual(says(t, h), null, `${t}: ${h}`)), yes = (t, cat, ...list) => list.forEach(h => assert.strictEqual(says(t, h), cat, `${t}: ${h}`));
+  no('CVNA', 'Carvana rival Vroom files for bankruptcy', 'Carvana to buy bankrupt Vroom’s assets', 'Carvana lender files for Chapter 11', 'Is Carvana headed for bankruptcy?', 'Will Carvana file for bankruptcy?', 'Carvana heads to bankruptcy court to buy ADESA',
+    'Carvana files bankruptcy claim against Vroom', 'Short seller says Carvana will file for bankruptcy', 'Carvana will file for bankruptcy, analyst says', 'When Carvana files for bankruptcy, here is who gets paid', 'Carvana nearly filed for bankruptcy in 2022',
+    'Carvana stock jumps after Vroom files for bankruptcy', 'Carvana wins ADESA in bankruptcy auction', 'Carvana sues Vroom following its bankruptcy filing', 'Carvana could file for bankruptcy by March', 'If Carvana files for bankruptcy, bondholders win',
+    'Carvana filed for bankruptcy? No, but it was close', 'How Carvana escaped Chapter 11', 'Carvana bankruptcy odds fall to 1%', 'Carvana denies it filed for bankruptcy', 'Supplier to Carvana files for bankruptcy', 'Investors who bet Carvana would file for bankruptcy lost billions');
+  yes('CVNA', 'bankruptcy', 'Carvana files for bankruptcy', 'Carvana Co. (NYSE: CVNA) files for Chapter 11', 'Carvana, the online used-car dealer, files for bankruptcy protection', 'Carvana has filed for Chapter 11 bankruptcy', 'Used-Car Seller Carvana Files for Bankruptcy',
+    'Carvana to file for bankruptcy as lenders take control', 'Carvana stock plunges 60% after company files for bankruptcy', 'CVNA files for bankruptcy protection', 'Why Carvana filed for bankruptcy today', 'Carvana declares bankruptcy', 'Carvana enters Chapter 11 with $5.5 billion of debt', 'Carvana seeks Chapter 11 protection');
+  assert.strictEqual(says('CVNA', 'Used-car giant gives up', 'Carvana Co. (NYSE:CVNA) filed for Chapter 11 bankruptcy protection on Wednesday, listing $6.1 billion of debt.'), 'bankruptcy', 'the summary’s first sentence counts too');
+  // real headlines of the store: the filer, and the parent that didn't file
+  const lw = 'LVWR Stock Alert: What to Know as Harley-Davidson’s LiveWire Files for Bankruptcy'; assert.deepStrictEqual([says('LVWR', lw), says('HOG', lw)], ['bankruptcy', null]);
+  yes('GETY', 'bankruptcy', 'Getty Images to file for bankruptcy as investors pledge $533 million rescue'); yes('OPTU', 'bankruptcy', 'Optimum files for bankruptcy — here’s what it means for cable customers and billionaire owner Patrick Drahi');
+  assert.strictEqual(says('NVR', 'NVR Stock Is Having a Worse Year Than 2007 or 2008', 'The homebuilder that walked out of bankruptcy and sailed through the housing crash now faces a harsher reckoning.'), null);
+  assert.strictEqual(says('BSBR', 'ZOM Living nabs $84M construction loan for Miami rentals as related company faces bankruptcy'), null);
+  no('SPG', 'Simon Property falls after the retailer files for bankruptcy'); no('XYZ', 'Block Energy files for bankruptcy'); no('TGT', 'Target Hospitality files for bankruptcy', 'Analysts raise price target after company files for bankruptcy');
+  // takeovers, regulators, results, chiefs, moves
+  yes('KNTK', 'ma', 'Targa to buy Kinetik in $13.3bn midstream deal'); yes('PFE', 'ma', 'Pfizer to acquire Metsera for $4.9 billion', 'Pfizer completes $43 billion acquisition of Seagen'); yes('ICE', 'ma', 'Intercontinental Exchange (ICE) Completes $5.9 Billion Acquisition'); yes('T', 'ma', 'AT&T to be acquired by Verizon in $200 billion deal');
+  no('PFE', 'Pfizer in talks to acquire Metsera', 'Pfizer could acquire Metsera', 'Should Pfizer buy Metsera in a $5 billion deal?', 'How Pfizer’s 2023 acquisition of Seagen is paying off', '3 Reasons to Buy Pfizer Stock', 'Pfizer announces drug combination data');
+  no('UNP', 'Union Pacific (UNP) Stock Could Be 11% Overvalued After Merger Scrutiny'); no('MSTR', 'Strategy acquires 1,200 bitcoin for $98 million'); no('TSLA', 'A Tesla-SpaceX merger could create a giant'); no('T', 'AT&T acquires 5 million new customers');
+  yes('JNJ', 'regulatory', 'J&J moves forward with $5.5 billion talc settlement'); yes('TSLA', 'regulatory', 'US dramatically expands Tesla door handle investigation to include all 5 models'); yes('PHG', 'regulatory', 'Philips finalizes $335M DOJ settlement over recall of sleep apnea, respiratory devices'); yes('GOOGL', 'regulatory', 'EU fines Google $3.5 billion');
+  no('GOOGL', 'FBI Probes Theft of Google’s Gemini 4 Code', 'FBI probes Google hack', 'EU could fine Google $3.5 billion', 'SEC charges former Google employee with insider trading'); no('AAPL', 'Rosen Law Firm Announces Investigation of Apple Inc.', 'Apple faces $1.2 billion in one-time charges'); no('CB', 'Chubb pays $1.6 billion in wildfire claims');
+  yes('CCL', 'earnings', 'Carnival Q4 Earnings Beat Estimates on Demand and Cost Control'); no('CB', 'Can Chubb beat estimates?', 'Chubb expected to beat estimates'); no('GS', 'Goldman Sachs raises 2027 growth forecast for China');
+  yes('BA', 'leadership', 'Boeing CEO Kelly Ortberg to step down', 'Boeing names Jane Smith as CEO'); yes('GIS', 'leadership', 'General Mills (GIS) Appoints Dana McNabb As CEO As Dividend Questions Grow'); no('BA', 'Boeing hires former Airbus CEO as adviser', 'Former Boeing CEO resigns from Caterpillar board', 'Boeing halted deliveries of the 787');
+  yes('NVDA', 'marketShock', 'Nvidia Stock Plunges 17% on DeepSeek Fears', 'Nvidia soars to 52-week high'); no('NVDA', 'Nvidia soars 170% since the start of 2025', 'Nvidia surges 3%: Is This an Indication of Further Gains?', 'If Nvidia crashes, buy these stocks', 'Nvidia revenue soars 94%', 'Nvidia supplier SK Hynix soars 9%'); no('DIS', 'Disney (DIS) Surges 3.0%: Is This an Indication of Further Gains?');
+  // what matched is said in the story's own words
+  assert.strictEqual(NE.event(art('LVWR', lw), { name: NAMES.LVWR }).matchedKeyword, 'LiveWire Files for Bankruptcy');
+});
+
+test('Z399 a bankruptcy on file counts however the story is worded; the legal chip and past targets', () => {
+  const { NAMES, art, rows } = Z399, NE = Z399.NE(), a = art('OPTU', 'Giant cable TV and internet provider files Chapter 11 bankruptcy', 'Optimum Communications Inc. will hand 95% common equity interest of the company to its prepetition lenders.');
+  assert.strictEqual(NE.event(a, { name: NAMES.OPTU }), null, 'who filed is not said');
+  assert.strictEqual(NE.event(a, { name: NAMES.OPTU, bankrupt: { date: '2026-12-16', chapter: '11' } }).category, 'bankruptcy');
+  assert.strictEqual(NE.event(a, { name: NAMES.OPTU, bankrupt: { date: '2024-03-01' } }), null, 'an old filing is not news'); assert.strictEqual(NE.event(CVNA_1230, { name: NAMES.CVNA }), null);
+  const legal = (t, h, s) => NE.legal(art(t, h, s), { rows });
+  assert.ok(legal('JNJ', 'J&J moves forward with $5.5 billion talc settlement') && legal('TSLA', 'Tesla Faces Potential Recall of 3.7 Million Vehicles') && legal('SNAP', 'Investors shrug off Snapchat’s settlement of up to $500 million', 'Why Snap stock is rising after a child safety settlement with dozens of states.')
+    && legal('GOOGL', 'Alphabet Stock Slips as FBI Probes Theft of Gemini 4 Code'));
+  assert.ok(!legal('BB', 'BlackBerry Soars 12% as Google’s Gemini Code Theft Lifts Cyber Stocks', 'Key TakeawaysBlackBerry shares jumped 12% in a cybersecurity rally after Google said a hacker stole code from two of its Gemini AI models.'), 'it happened to Google');
+  assert.ok(!legal('RSKD', '3 Key Takeaways Investors Should Know About Riskified Stock', 'AI is making fraud harder to detect') && !legal('SOFI', 'Why SoFi moves', 'It is for use by institutional trading and settlement clients.') && !legal('', 'Sugar futures end mixed', 'Sugar prices settled mixed on Tuesday'));
+  const q = (quote, at) => NE.target({ value: 1, quote }, { datetime: at || Z399.AT });
+  assert.strictEqual(q('An analyst gave Carvana a $1 price target in 2022.'), 'past'); assert.strictEqual(q('Two years ago Citi set a $40 price target.'), 'past'); assert.strictEqual(q('StoneX cut its rating to Hold from Buy and withdrew its $400 price target.'), 'withdrawn');
+  for (const s of ['UBS trimmed its Coca-Cola price target to $105 from $106 on Dec. 22.', 'Gogo is back in focus after a major firm cut its price target on the stock to US$5.', 'UBS reiterated its end-2027 gold target at $5,000 an ounce.', 'Citi raises its 2027 price target to $107.']) assert.strictEqual(q(s), null, s);
+});
+
+test('Z399 wiring - after app.js, before newsread.js; nothing fetched or stored; the banner is drawn again when the book is in', () => {
+  const ix = src('index.html'), at = f => ix.indexOf(`src="${f}?v=`), s = src('newsevents.js').replace(/^\s*\/\/.*$/gm, '');
+  assert.ok(at('app.js') > 0 && at('app.js') < at('newsevents.js') && at('newsevents.js') < at('newsread.js') && ix.includes('newsread.js?v=20260615z399'));
+  assert.ok(!/fetch\(|localStorage|supabase|XMLHttp/i.test(s));
+  const vm = require('vm'), tick = []; let drawn = 0; const sb = { console, Date, setInterval: f => tick.push(f), clearInterval() {}, document: {}, renderBreakingBanner: () => drawn++, state: { stockbook: { rows: [] } }, getStockbookRow: t => sb.state.stockbook.rows.find(r => r.ticker === t) || null };
+  sb.window = sb; vm.createContext(sb); vm.runInContext(src('newsevents.js'), sb);
+  const a = Z399.art('HOG', 'Harley-Davidson, Inc. files for bankruptcy', '', { datetime: Date.now() });
+  assert.strictEqual(sb.detectBreaking(a), null); sb.detectBreaking(a); assert.strictEqual(tick.length, 1); tick[0](); assert.strictEqual(drawn, 0);
+  sb.state.stockbook.rows = Z399.rows; tick[0](); assert.strictEqual(drawn, 1); assert.strictEqual(sb.detectBreaking(a).category, 'bankruptcy');
+});
+
 // ------------------------------------------------------------------------------------------------ z337 ---
 test('Z337 bot insights: the edge with its range, what works and what does not on enough trades, conviction, proposals (not acted on)', () => {
   const vm = require('vm');
