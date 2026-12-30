@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z369';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z377';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -1130,7 +1130,7 @@ let _signalsConsensus = null;
 // book writes its own data/signals.json. When the consensus file is missing, build it here from the books:
 // market-wide signals from the newest book, per-ticker signals merged (each ticker lives in one book).
 async function _consensusFromBooks() {
-  const books = ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'];   // z178: + TRAPP2-4
+  const books = ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'];   // z178: + TRAPP2-4 · z377: + -5, -6
   const docs = (await Promise.all(books.map(async b => {
     try { const r = await fetch(`${GH_RAW}/${b}/main/data/signals.json`, { cache: 'no-cache' }); return r.ok ? [b, await r.json()] : null; } catch { return null; }
   }))).filter(Boolean);
@@ -13428,7 +13428,9 @@ function invalidateStockbookIndex() {
 // The four data repos that make up the universe. TRAPP2/-2 = US equities,
 // TRAPP2-1 = international/FX/ETF + the FX rates + 13F, TRAPP2-3 = supply-chain
 // tickers that were missing data. Seeded into the source list on first run.
-const DEFAULT_DATA_REPOS = ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'];   // z178: TRAPP2-4 = the NYSE equities that weren't in the app
+// z377: TRAPP2-4 (the NYSE equities that weren't in the app, z178) is split over TRAPP2-4 (finance, real estate), TRAPP2-5
+// (industry, energy, materials, utilities) and TRAPP2-6 (technology, health care, consumer, media).
+const DEFAULT_DATA_REPOS = ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'];
 function ensureDefaultDataSources() {
   try {
     const existing = (typeof getSheetUrls === 'function') ? getSheetUrls() : [];
@@ -16078,6 +16080,8 @@ async function _fetchBooksFinancials(tk) {
   bases.push(GH_RAW + '/TRAPP2-2/main/data/');
   bases.push(GH_RAW + '/TRAPP2-3/main/data/');
   bases.push(GH_RAW + '/TRAPP2-4/main/data/');   // z178
+  bases.push(GH_RAW + '/TRAPP2-5/main/data/');   // z377
+  bases.push(GH_RAW + '/TRAPP2-6/main/data/');   // z377
   bases.push(GH_RAW + '/TRAPP2-1/main/data/');
   let sawDefinite404 = false;  // a real "not found" (vs a transient network error)
   let networkError = false;
@@ -21633,7 +21637,7 @@ async function _refreshExtMovers() {
   try {
     const rawBase = (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
     const all = {}, v = Math.floor(Date.now() / 60000);
-    await Promise.all(['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'].map(async b => {   // z178: + TRAPP2-4
+    await Promise.all(['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'].map(async b => {   // z178: + TRAPP2-4 · z377: + -5, -6
       try {
         const r = await fetch(`${rawBase}/${b}/main/data/bars/latest.json?_=${v}`, { cache: 'no-store' });
         if (!r.ok) return;
@@ -24147,7 +24151,8 @@ function _histBases(ticker, manifestBase) {
     if (b) add(book(String(b).replace(/-main$/, '')));
   } catch {}
   const macro = /^\^|=X$|=F$|-USD$/.test(T) || (typeof _isCnIndexCode === 'function' && _isCnIndexCode(T));
-  const books = macro ? ['TRAPP2-1', 'TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'] : ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-1'];
+  const books = macro ? ['TRAPP2-1', 'TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6']
+    : ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6', 'TRAPP2-1'];
   const mb = manifestBase && /\/(TRAPP2(?:-\d)?)\/main\/data\/history\/$/.exec(manifestBase);
   if (manifestBase && !mb) add(manifestBase);        // a manifest that isn't one of the books (the user's own): as before
   // z251: a currency pair TRAPP2-1 doesn't publish (EURGBP=X, AUDJPY=X, USDKRW=X ... - the 12-22 report's misses) comes
@@ -49304,7 +49309,7 @@ async function vFetchLiveJson(url, opts) {
 if (typeof window !== 'undefined') { window.vFetchLive = vFetchLive; window.vFetchLiveJson = vFetchLiveJson; }
 
 // ---- The tape --------------------------------------------------------------
-const V_TAPE_REPOS = ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-1'];   // z178: + TRAPP2-4
+const V_TAPE_REPOS = ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6', 'TRAPP2-1'];   // z178: + TRAPP2-4 · z377: + -5, -6
 const V_TAPE_BASE = (repo) => `${GH_RAW}/${repo}/main/data/intraday/`;
 // Beyond this, a tape point is no longer "now". Two full 15-minute buckets plus
 // slack for GitHub Actions queue lag, which is routinely minutes and has been

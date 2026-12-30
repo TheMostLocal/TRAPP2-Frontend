@@ -31,7 +31,7 @@
   const VER = 'z227';
   const $ = (s, r) => (r || document).querySelector(s);
   const RAW = () => { try { if (typeof GH_RAW !== 'undefined') return GH_RAW; } catch (e) {} return 'https://raw.githubusercontent.com/TheMostLocal'; };
-  const BOOKS = ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-1'];
+  const BOOKS = ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6', 'TRAPP2-1'];
   const C = {
     price: 'var(--amber,#e0b04c)', ma50: '#5aa9e6', ma100: '#4fb3a9', ma200: '#8a6fd1',
     s50: '#e0b04c', s150: '#5aa9e6', s200: '#8a6fd1', vwap: '#6cc28a', bb: '#b48ead', trend: '#7faaca',

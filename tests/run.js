@@ -3305,7 +3305,7 @@ function z308Harness({ seeded = false, csvOk = true } = {}) {
   const globals = {
     localStorage, window: {},
     SHEET_URL_STORAGE: 'valuatio.sheet.url', SOURCE_PREF_STORAGE: 'valuatio.source.preference',
-    DEFAULT_DATA_REPOS: ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4'],
+    DEFAULT_DATA_REPOS: ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'],
     GH_RAW: 'https://raw.githubusercontent.com/TheMostLocal',
     getApiKey: () => 'via-proxy', getPolygonKey: () => '', getFcsKey: () => '',
     fetchStooqPrice: () => Promise.reject(new Error('Stooq: no data')),
@@ -3332,9 +3332,9 @@ test('Z308 SR-92 Valuation in a browser that never opened the Stock Book: the bo
   assert.ok(env.sheetRow, 'the books were read');
   assert.strictEqual(env.sheetRow.price, '1051.810059');
   assert.strictEqual(env.stooq, null); assert.strictEqual(env.yahooQuote, null); assert.strictEqual(env.overview, null);
-  assert.strictEqual(store['valuatio.sheet.url'].split('\n').length, 10, "the five books' master.csv + history manifest, once");
+  assert.strictEqual(store['valuatio.sheet.url'].split('\n').length, 14, "the seven books' master.csv + history manifest, once");   // z377: + TRAPP2-5, TRAPP2-6
   await f.fetchStock('COST');
-  assert.strictEqual(store['valuatio.sheet.url'].split('\n').length, 10, 'not added twice');
+  assert.strictEqual(store['valuatio.sheet.url'].split('\n').length, 14, 'not added twice');
   // when even the books can't be read, it still says so (manual mode stays the last resort)
   const bad = z308Harness({ csvOk: false });
   await assert.rejects(() => bad.f.fetchStock('COST'), /All data sources failed/);
@@ -3455,12 +3455,12 @@ test('Z313 books for every visitor: a browser with nothing stored seeds the five
   const old = run('loadStockBook(false).catch(() => {});');
   assert.strictEqual(old.stored.length, 0, 'nothing seeded');
   assert.ok(old.warns.some(w => /default-seed failed/.test(w) && /before initialization/.test(w)), old.warns.join(' | '));
-  // z313: the load waits for the whole script, then seeds the five books' master.csv + history manifest
+  // z313: the load waits for the whole script, then seeds the seven books' master.csv + history manifest
   const now = run(block);
   assert.strictEqual(now.stored.length, 0, 'nothing yet while the page is still loading');
   now.env.fire();
-  assert.strictEqual(now.stored.length, 10);
-  assert.ok(now.stored.includes('https://raw.githubusercontent.com/TheMostLocal/TRAPP2-4/main/data/master.csv'));
+  assert.strictEqual(now.stored.length, 14);   // z377: + TRAPP2-5 and TRAPP2-6
+  for (const b of ['TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6']) assert.ok(now.stored.includes(`https://raw.githubusercontent.com/TheMostLocal/${b}/main/data/master.csv`), b);
   assert.strictEqual(now.warns.length, 0);
 });
 function z313Tape({ tape, stalePct } = {}) {   // stalePct: what the price-history fallback would say (another day's move)
@@ -5972,6 +5972,26 @@ test('Z376 accepted tickers wait on a card with the lines to paste, until the fi
   assert.deepStrictEqual(f.log().map(x => [x.t, x.k, x.v, x.w]).sort(), [['ADSK', 'newticker', 'yes', 'Accepted'], ['CTAS', 'newticker', 'no', 'Not for the app']]);
   const ix = src('index.html');
   assert.ok(ix.indexOf('src="newtickers.js?v=20260615z376"') > ix.indexOf('src="datareview.js?v=20260615z376"') && ix.includes('src="reviewlog.js?v=20260615z376"'));
+});
+
+test('Z377 seven books: every list of the data repos names TRAPP2-5 and TRAPP2-6, and a stock that moved is found in its new book', () => {
+  const BOOKS = ['TRAPP2', 'TRAPP2-1', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'];
+  let seen = 0;
+  for (const f of ['app.js', 'charts.js', 'tachart.js']) {
+    const lists = src(f).match(/\[(?:\s*'TRAPP2(?:-\d)?',?)+\s*\]/g) || [];
+    for (const l of lists.filter(l => l.includes("'TRAPP2-4'"))) { seen++; assert.deepStrictEqual(l.match(/TRAPP2(?:-\d)?/g).sort(), BOOKS, `${f}: ${l}`); }
+  }
+  assert.strictEqual(seen, 8, 'the lists this test knows of: signals, sources, movers, history x2, tape, charts, tachart');
+  const fin = extract('_fetchBooksFinancials');
+  for (const b of BOOKS) assert.ok(fin.includes(`'/${b}/main/data/'`), 'financials: ' + b);
+  // a browser that remembers the old book asks it first, then goes on to the new one
+  const raw = 'https://raw.githubusercontent.com/TheMostLocal', old = `${raw}/TRAPP2-4/main/data/history/`;
+  const { _histBases } = load(['_histBases', '_histBookGet'], { pre: "const HIST_BOOK_KEY = 'valuatio.histBook';", globals: {
+    GH_RAW: raw, window: {}, FX_OFFICIAL_HIST: 'fx/', localStorage: { getItem: k => (k === 'valuatio.histBook' ? JSON.stringify({ GVA: old }) : null) } } });
+  const order = _histBases('GVA', `${raw}/TRAPP2-1/main/data/history/`);
+  assert.strictEqual(order[0], old);
+  assert.ok(order.includes(`${raw}/TRAPP2-5/main/data/history/`) && order.includes(`${raw}/TRAPP2-6/main/data/history/`));
+  assert.strictEqual(new Set(order).size, 7, 'each book once');
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
