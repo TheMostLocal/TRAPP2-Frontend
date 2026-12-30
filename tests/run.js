@@ -5188,6 +5188,44 @@ test('Z359 the as-filed tooltips name a sum\'s method only when its two lines sh
   assert.ok(/Twelve months to Sep 26, 2026\.$/.test(tip(h, 'EBITDA')) && /Twelve months to Sep 26, 2026\.$/.test(tip(h, 'Free cash flow')) && !/: \./.test(h), tip(h, 'EBITDA'));
 });
 
+// ------------------------------------------------------------------------------------------------ z363 ---
+test('Z363 BRK.B in the Valuation box opens BRK-B; a foreign listing keeps its suffix (SR-232)', () => {
+  const { valuationSymbol } = load(['valuationSymbol']);
+  assert.deepStrictEqual(['brk.b', ' BRK.B ', 'BF.B', 'MOG.A', 'BRK.A', 'LEN.B', 'HEI.A'].map(valuationSymbol), ['BRK-B', 'BRK-B', 'BF-B', 'MOG-A', 'BRK-A', 'LEN-B', 'HEI-A']);
+  assert.deepStrictEqual(['BRK-B', 'AAPL', '2222.SR', 'NESN.SW', '7203.T', 'SHOP.TO', 'ABC.V', 'VOD.L', 'BMW.DE', 'ES=F', 'EURUSD=X', 'BTC-USD', '^GSPC', '000001.SS', ''].map(valuationSymbol),
+    ['BRK-B', 'AAPL', '2222.SR', 'NESN.SW', '7203.T', 'SHOP.TO', 'ABC.V', 'VOD.L', 'BMW.DE', 'ES=F', 'EURUSD=X', 'BTC-USD', '^GSPC', '000001.SS', '']);
+  const a = src('app.js'), lv = extract('loadValuation');
+  assert.ok(lv.includes("valuationSymbol(document.getElementById('ticker').value)") && !lv.includes("document.getElementById('ticker').value.toUpperCase().trim()"), 'the box goes through it');
+  const b = (a.match(/var APP_JS_BUILD = '(20260615z\d+)';/) || [])[1];
+  assert.ok(b >= '20260615z363' && src('index.html').includes(`app.js?v=${b}`) && src('index.html').includes(`var want = '${b}'`));
+});
+
+test('Z363 earnings: the surprise is measured on the estimate the row shows - WFC 10-13 no longer +0.8 % beside MISS (SR-233)', async () => {
+  const vm = require('vm');
+  const total = { members: 30, reported: 2, pctReported: 2 / 30, pctBeat: 0.5, pctMiss: 0.5, surprise: 0.01, returnSinceQEnd: 0 };
+  const season = { asOf: '2026-12-30T12:28:00Z', quarter: { label: '3Q26', end: '2026-09-30', from: '2026-10-01', to: '2026-12-31' }, indices: { DIA: { name: 'Dow', total, groups: {}, sectors: {}, blendedEps: 1,
+    results: [{ ticker: 'WFC', sector: 'Financials', date: '2026-10-13', est: 1.8724, act: 1.87, surprisePct: 0.8 }, { ticker: 'JPM', sector: 'Financials', date: '2026-10-14', est: 4.85, act: 5.07, surprisePct: 4.5 }], upcoming: [] } } };
+  const wfc = { updatedAt: '2026-12-30T12:00:00Z', history: [
+    { date: '2026-07-14', epsEstimate: 1.72, epsActual: 2.0, surprisePct: 16.38 },
+    { date: '2026-10-13', epsEstimate: 1.8724, epsActual: 1.87, surprisePct: 0.8, source: 'finnhub' }] };
+  const docs = { 'season.json': season, 'history.json': { series: {} }, 'universe.json': { indices: {} }, 'calendar.json': { asOf: '2026-12-30T12:28:00Z', tickers: {} }, 'tickers/WFC.json': wfc };
+  const host = () => ({ innerHTML: '', isConnected: true, dataset: {}, querySelectorAll: () => [] }), sec = host();
+  const sb = { console, Math, Number, String, Array, Object, Set, JSON, isFinite, Date, Promise, encodeURIComponent, GH_RAW: 'x',
+    document: { getElementById: id => (id === 'price-chart-section' ? { insertAdjacentElement() {} } : id === 'ern-ticker-section' ? sec : null), createElement: () => sec },
+    fetch: async u => { const k = Object.keys(docs).find(x => u.split('?')[0].endsWith(x)); return k ? { ok: true, json: async () => docs[k] } : { ok: false, status: 404 }; } };
+  sb.window = sb; sb.globalThis = sb;
+  vm.createContext(sb); vm.runInContext(src('earnings.js'), sb);
+  const E = sb.EarningsTab, h = host(), txt = x => x.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  E._S.ix = 'DIA'; await E.render(h);
+  let t = txt(h.innerHTML);
+  assert.ok(/WFC \$1\.8724 \$1\.87 -0\.1% .*MISS/.test(t) && !/0\.8%/.test(t), t.slice(t.indexOf('WFC'), t.indexOf('WFC') + 160));
+  assert.ok(/JPM \$4\.85 \$5\.07 4\.5% .*BEAT/.test(t), 'a beat keeps its surprise');
+  await E.renderTicker('WFC'); t = txt(sec.innerHTML);
+  assert.ok(/\$1\.8724 \$1\.87 -0\.1% MISS/.test(t) && !/0\.8%/.test(t) && /16\.3% BEAT/.test(t), t);
+  assert.ok(/2026-10-13: -0\.1%/.test(sec.innerHTML), 'the bar too');
+  assert.ok(/earnings\.js\?v=20260615z36[3-9]/.test(src('index.html')));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;

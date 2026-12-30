@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z359';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z363';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -435,6 +435,15 @@ function normListedSymbol(raw) {
   return t;
 }
 if (typeof window !== 'undefined') window.normListedSymbol = normListedSymbol;
+// z363 (SR-232): the Valuation box takes a US share class with a dot the way it is printed (BRK.B, BF.B, MOG.A) and
+// opens the dash form the data uses (BRK-B): BRK.B found no price and opened an empty 'manual entry' card. Only a
+// one-letter class A, B or C on a 1-5 letter root: a foreign listing's suffix (2222.SR, NESN.SW, 7203.T, SHOP.TO,
+// a TSX Venture .V) is left as it is.
+function valuationSymbol(raw) {
+  const t = String(raw || '').toUpperCase().trim();
+  const m = t.match(/^([A-Z]{1,5})\.([ABC])$/);
+  return m ? `${m[1]}-${m[2]}` : t;
+}
 
 function isValidTicker(raw) {
   if (!raw) return false;
@@ -8410,7 +8419,8 @@ const LoadStatus = (() => {
 if (typeof window !== 'undefined') window.LoadStatus = LoadStatus;
 
 async function loadValuation(savedRecord = null) {
-  const ticker = document.getElementById('ticker').value.toUpperCase().trim();
+  const ticker = valuationSymbol(document.getElementById('ticker').value);   // z363: BRK.B -> BRK-B
+  if (ticker && document.getElementById('ticker').value !== ticker) document.getElementById('ticker').value = ticker;
   if (!ticker) {
     flashStatus('Enter a ticker', 'error');
     return;
