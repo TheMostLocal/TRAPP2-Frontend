@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z388';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z394';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -22339,7 +22339,7 @@ function recordFieldEdit(ticker, field, value, opts = {}) {
         permanent, expiresAt: rec.expiresAt, editedAt: rec.editedAt,
         queuedAt: rec.editedAt, source: rec.source,
       });
-      saveReviewQueue(filtered);   // z388: it was cut to 500 here, and every question past that left Review as if you had decided it
+      saveReviewQueue(filtered);   // z393: a cut at 500 marked the cards behind it as decided
     }
   } catch {}
   return rec;
@@ -36687,7 +36687,16 @@ function saveReviewResolved(m) {
     localStorage.setItem(REVIEW_RESOLVED_KEY, JSON.stringify(out));
   } catch {}
 }
-function _reviewQueueRaw() { try { return JSON.parse(localStorage.getItem(REVIEW_QUEUE_KEY) || '[]'); } catch { return []; } }
+// z393: the data checks' cards (feed: true) live in memory, never in this browser's storage: datareview.js reads them again on every visit
+function _reviewQueueRaw() {
+  let q = [];
+  try { q = JSON.parse(localStorage.getItem(REVIEW_QUEUE_KEY) || '[]') || []; } catch {}
+  return window.DataReview && window.DataReview.withFeed ? window.DataReview.withFeed(q) : q;
+}
+function _reviewQueueStore(q) {
+  if (window.DataReview && window.DataReview.store) window.DataReview.store(q);
+  else localStorage.setItem(REVIEW_QUEUE_KEY, JSON.stringify(q));
+}
 function _xtrappSoon(why) {                                        // decisions sync now, not in 15 minutes
   try { if (typeof _xtSetDirty === 'function') _xtSetDirty(true); } catch {}
   try { clearTimeout(window.__xtSoon); window.__xtSoon = setTimeout(() => { if (typeof _xtrappAutoPush === 'function') _xtrappAutoPush(why); }, 3000); } catch {}
@@ -36710,7 +36719,7 @@ function saveReviewQueue(q) {
       try { if (window.ReviewLog) window.ReviewLog.took(now, at); } catch (e) { console.warn('[review] history not saved:', e.message); }   // z369: the whole record, kept for good
       _xtrappSoon('review');
     }
-    localStorage.setItem(REVIEW_QUEUE_KEY, JSON.stringify(q || []));
+    _reviewQueueStore(q || []);
   } catch {}
 }
 
@@ -38406,7 +38415,7 @@ async function _fetchXtrappDataInner() {
         const localQ = loadReviewQueue();
         const ids = new Set(localQ.map(x => x.id));
         for (const item of j.reviewQueue) if (item && !ids.has(item.id) && !res[item.id]) localQ.push(item);
-        localStorage.setItem(REVIEW_QUEUE_KEY, JSON.stringify(localQ.filter(x => !res[x.id])));   // a merge adds, never "resolves"
+        _reviewQueueStore(localQ.filter(x => !res[x.id]));   // a merge adds, never "resolves"
         if (typeof updateReviewBadge === 'function') { try { updateReviewBadge(); } catch {} }
       } catch (e) { console.warn('[xtrapp] review-queue merge failed:', e.message); }
     }

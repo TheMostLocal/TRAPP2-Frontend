@@ -9,7 +9,7 @@
 //  before then still saves that way, on any device. The question and the answer are not gone, they were saved elsewhere:
 //    the question   XTRAPP's own history in Git: every push carried the open cards (reviewQueue). The newest push from before the
 //                   answer has the card. The data checks' cards don't ride there: TRAPP2-ANALYTICS data/review/open.json has a
-//                   history of its own, and the newest feed from before the answer has them.
+//                   history of its own (rest.json beside it), and the newest feed from before the answer has them.
 //    the answer     what the same press wrote: an article's ticker fix (its time is within milliseconds of the answer's), a value
 //                   (finFixes setAt), a thesis' 'reviewed' or deletion, an override, a tracked post, a deletion's tombstone.
 //  Each row found becomes a whole record (reviewlog.js record()), so it can be put back or changed like any other; `got` says where
@@ -40,7 +40,8 @@
 
   // ---------------------------------------------------------------- the saved copies ----
   const repos = () => (typeof GH_API_REPOS !== 'undefined' ? GH_API_REPOS : 'https://api.github.com/repos/TheMostLocal');
-  const SRC = { xtrapp: { repo: 'XTRAPP', path: 'data/xtrapp_data.json', cards: j => j.reviewQueue }, feed: { repo: 'TRAPP2-ANALYTICS', path: 'data/review/open.json', cards: j => j.items } };
+  const SRC = { xtrapp: { repo: 'XTRAPP', path: 'data/xtrapp_data.json', cards: j => j.reviewQueue }, feed: { repo: 'TRAPP2-ANALYTICS', path: 'data/review/open.json', cards: j => j.items },
+    rest: { repo: 'TRAPP2-ANALYTICS', path: 'data/review/rest.json', cards: j => j.items } };        // the feed's second file, since TRAPP2-ANALYTICS z392
   async function ask(url, raw) {
     const H = { Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json' }, t = token();
     let r = t ? await fetch(url, { headers: Object.assign({ Authorization: 'Bearer ' + t }, H), cache: 'no-store' }) : null;
@@ -61,7 +62,7 @@
     while (left.length && budget.files > 0 && budget.asks > 0) {
       const r = left[0], t0 = asked(r.id);
       budget.asks--;
-      const list = await before(src, r.at, src === 'feed' ? 3 : 1);
+      const list = await before(src, r.at, src === 'xtrapp' ? 1 : 3);
       let hit = false;
       for (const c of list) {
         if (hit || T(c) < t0) break;                                  // saved before the question was asked: it can't have it
@@ -69,10 +70,10 @@
         const m = await copy(src, c.sha);
         for (let i = left.length - 1; i >= 0; i--) {
           const x = left[i];
-          if (T(x) >= T(c) && m.has(x.id)) { found.set(x.id + '@' + x.at, { card: m.get(x.id), src, on: c.at }); left.splice(i, 1); if (x === r) hit = true; }
+          if (T(x) >= T(c) && m.has(x.id)) { found.set(x.id + '@' + x.at, { card: m.get(x.id), src: src === 'rest' ? 'feed' : src, on: c.at }); none.delete(x.id + '@' + x.at); left.splice(i, 1); if (x === r) hit = true; }
         }
       }
-      if (!hit) { none.set(r.id + '@' + r.at, !list.length ? 'no copy' : T(list[0]) < t0 ? 'between' : 'not in it'); left.splice(left.indexOf(r), 1); }
+      if (!hit) { const k = r.id + '@' + r.at; if (!none.has(k)) none.set(k, !list.length ? 'no copy' : T(list[0]) < t0 ? 'between' : 'not in it'); left.splice(left.indexOf(r), 1); }
     }
   }
 
@@ -178,8 +179,8 @@
     st.busy = true; st.err = ''; L.refresh();
     const found = new Map(), none = new Map(), budget = { files: FILES, asks: ASKS }, key = r => r.id + '@' + r.at, out = [];
     try {
-      for (const src of ['xtrapp', 'feed']) {
-        const mine = rows.filter(r => (src === 'feed') === fed(r));
+      for (const src of ['xtrapp', 'feed', 'rest']) {
+        const mine = rows.filter(r => (src === 'xtrapp') !== fed(r) && (src !== 'rest' || none.has(key(r))));
         if (!mine.length) continue;
         if (src === 'xtrapp' && !token()) { st.err = "This device has no GitHub token, so it can't read XTRAPP's saved copies. Add it in Home, Connections."; continue; }
         try { await look(src, mine, budget, found, none); } catch (e) { st.err = `Some saved copies couldn't be read (${e.message}). It tries again the next time you open this list.`; }
@@ -205,7 +206,9 @@
   const can = (r, i) => !st.nope.has(i.id) && !!(fed(r) || token()) && r.k !== 'other';
   async function fetchCards(r, items) {
     const found = new Map(), none = new Map();
-    try { await look(fed(r) ? 'feed' : 'xtrapp', items.map(i => ({ id: i.id, at: r.at })), { files: 6, asks: 6 }, found, none); } catch (e) { return 0; }
+    try {
+      for (const src of fed(r) ? ['feed', 'rest'] : ['xtrapp']) await look(src, items.filter(i => !found.has(i.id + '@' + r.at)).map(i => ({ id: i.id, at: r.at })), { files: 6, asks: 6 }, found, none);
+    } catch (e) { return 0; }
     for (const i of items) { const h = found.get(i.id + '@' + r.at); if (h) st.cards.set(i.id, h.card); else if (none.has(i.id + '@' + r.at)) st.nope.add(i.id); }
     return found.size;
   }
