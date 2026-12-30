@@ -97,6 +97,34 @@
     if (!e || hy.gap == null) return '';
     return `The level is ${esc(hy.band || 'ordinary')}, but the widening that began ${day(e.start)} is not over: still ${Math.round(hy.gap * 100)} bp above its 6-month low (it ends when the gap is under 50 bp).`;
   }
+  // z355 (SR-104, Claude Duet): the header reads the spread from TRAPP2-1's FRED copy, the box below from
+  // TRAPP2-ANALYTICS' credit_context.json; each is refreshed by its own job, so for a day the two can show two numbers
+  // and two dates (the 12-25 audit: 358 bp on Dec 22 over 3.55% on Dec 23). The header now takes the box's reading when
+  // it is the newer one, and the box says so when the header is ahead, so the page never shows two 'now's unexplained.
+  const DAY = 864e5;
+  function reconcile(d, doc) {
+    const hy = d && d.BAMLH0A0HYM2, c = doc && doc.series && doc.series.hy;
+    if (!Array.isArray(hy) || !c || !c.date || c.value == null || !isFinite(+c.value)) return { added: false, note: '' };
+    const cd = String(c.date).slice(0, 10), cv = +c.value, last = hy.length ? hy[hy.length - 1] : null;
+    if (!last || cd > last.d) { hy.push({ d: cd, v: cv }); return { added: true, note: '' }; }
+    if (cd < last.d) {
+      const n = Math.round((Date.parse(last.d + 'T12:00:00Z') - Date.parse(cd + 'T12:00:00Z')) / DAY);
+      return { added: false, note: `The header's ${Math.round(last.v * 100)} bp is from ${day(last.d)}, ${n} day${n === 1 ? '' : 's'} newer than this box's ${Math.round(cv * 100)} bp (${day(cd)}). The box catches up with the next Today's Trends run.` };
+    }
+    const atD = hy.find(o => o.d === cd);
+    if (atD && Math.abs(atD.v - cv) >= 0.005) return { added: false, note: `For ${day(cd)} this box has ${Math.round(cv * 100)} bp and the header ${Math.round(atD.v * 100)} bp: FRED revised the day between the two reads.` };
+    return { added: false, note: '' };
+  }
+  function headHtml(d) {
+    const r = read(d), hy = d.BAMLH0A0HYM2 || [];
+    const asOf = hy.length ? hy[hy.length - 1].d : '—';
+    return { r, html: `
+        <div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline">
+          <div style="font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--ink-dim)">CREDIT · JUNK &amp; CORPORATE BONDS</div>
+          ${r ? `<div style="font-family:var(--mono);font-size:15px;font-weight:700;color:${r.regime[1]}">${r.regime[0]} · ${Math.round(r.hyBp)} bp</div>` : ''}
+          <div style="margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--ink-faint)">ICE BofA via FRED · ${esc(asOf)}</div></div>
+        <div style="font-family:var(--mono);font-size:10.5px;color:var(--ink);margin-top:6px;line-height:1.6">${r ? esc(r.text) : 'High-yield spreads not in the data yet.'}</div>` };
+  }
   function contextHtml(doc) {
     const note = t => `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">${t}</div>`;
     if (!doc || !doc.series || !doc.series.hy) return note("Credit in context arrives with TRAPP2-ANALYTICS' next Today's Trends run (data/derived/credit_context.json).");
@@ -235,15 +263,10 @@
     if (!S.data) host.innerHTML = '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);padding:20px 0">Loading credit…</div>';
     const d = await load();
     if (!host.isConnected) return;
-    const r = read(d), hy = d.BAMLH0A0HYM2 || [];
-    const asOf = hy.length ? hy[hy.length - 1].d : '—';
+    const H = headHtml(d), r = H.r;
     host.innerHTML = `
-      <section class="company-card" style="margin:0 0 12px;border-left:3px solid ${r ? r.regime[1] : 'var(--rule)'}">
-        <div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline">
-          <div style="font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--ink-dim)">CREDIT · JUNK &amp; CORPORATE BONDS</div>
-          ${r ? `<div style="font-family:var(--mono);font-size:15px;font-weight:700;color:${r.regime[1]}">${r.regime[0]} · ${Math.round(r.hyBp)} bp</div>` : ''}
-          <div style="margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--ink-faint)">ICE BofA via FRED · ${esc(asOf)}</div></div>
-        <div style="font-family:var(--mono);font-size:10.5px;color:var(--ink);margin-top:6px;line-height:1.6">${r ? esc(r.text) : 'High-yield spreads not in the data yet.'}</div>
+      <section class="company-card" id="cr-head-card" style="margin:0 0 12px;border-left:3px solid ${r ? r.regime[1] : 'var(--rule)'}">
+        <div id="cr-head">${H.html}</div>
         <div id="cr-episode" style="font-family:var(--mono);font-size:10px;color:var(--amber);margin-top:3px;line-height:1.6"></div>
         <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px">Bands for the junk spread: tight &lt; 300 bp · normal &lt; 450 · wide &lt; 650 · stressed &lt; 900 · distressed beyond. Context, not a signal: the bot records it on every trade.</div>
       </section>
@@ -258,7 +281,14 @@
     host.querySelectorAll('[data-cr-pick]').forEach(tr => tr.onclick = () => { S.pick = tr.dataset.crPick; drawChart(d); host.querySelector('#cr-chart').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
     drawChart(d);
     loadContext().then(doc => {
-      const el = host.querySelector('#cr-context'); if (el && host.isConnected) el.innerHTML = contextHtml(doc);   // z247
+      const rc = reconcile(d, doc);                                                                                  // z355
+      if (rc.added && host.isConnected) {
+        const H2 = headHtml(d), hd = host.querySelector('#cr-head'), card = host.querySelector('#cr-head-card');
+        if (hd) hd.innerHTML = H2.html;
+        if (card && H2.r) card.style.borderLeftColor = H2.r.regime[1];
+      }
+      const el = host.querySelector('#cr-context');
+      if (el && host.isConnected) el.innerHTML = contextHtml(doc) + (rc.note ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin-top:6px;line-height:1.6">${esc(rc.note)}</div>` : '');   // z247
       const n = host.querySelector('#cr-episode'); if (n && host.isConnected) n.textContent = episodeLine(doc);      // z350
     }).catch(() => {});
     const etf = await etfHtml();
@@ -278,5 +308,5 @@
       changeFmt: isSpread ? ((v, b) => `${v >= b ? '+' : '−'}${Math.abs(Math.round(v - b))} bp`) : isTR ? null : ((v, b) => `${v >= b ? '+' : '−'}${Math.abs(v - b).toFixed(2)} pp`),
       fmt: v => (isSpread ? Math.round(v) + ' bp' : isTR ? v.toFixed(1) : v.toFixed(2) + '%'), axisFmt: v => (isSpread ? Math.round(v) + '' : isTR ? Math.round(v) + '' : v.toFixed(1) + '%') });
   }
-  window.CreditTab = { render, load, _read: read, _episodeLine: episodeLine, _back: back, _pctile: pctile, _regimeOf: regimeOf, _contextHtml: contextHtml, version: 'z248' };
+  window.CreditTab = { render, load, _read: read, _episodeLine: episodeLine, _back: back, _pctile: pctile, _regimeOf: regimeOf, _contextHtml: contextHtml, _reconcile: reconcile, _headHtml: headHtml, build: 'z355', version: 'z248' };
 })();

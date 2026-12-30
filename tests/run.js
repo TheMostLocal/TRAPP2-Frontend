@@ -4897,6 +4897,35 @@ test('Z351 borrowing cost by rating, revenue abroad as filed, the sector\'s real
   assert.ok(!/stock\.pe \* 0\.9|evToEbitda \* 0\.9/.test(src('app.js')));
 });
 
+// ------------------------------------------------------------------------------------------------ z355 ---
+test('Z355 SR-104 one junk spread on the Credit page: the header takes the box\'s newer reading, the box says when the header is ahead', () => {
+  const vm = require('vm');
+  const sb = { window: {}, console, document: { getElementById: () => null } };
+  vm.createContext(sb); vm.runInContext(src('credit.js'), sb);
+  const C = sb.window.CreditTab;
+  const hy = [['2026-11-20', 2.95], ['2026-12-01', 3.40], ['2026-12-19', 3.60], ['2026-12-22', 3.58]].map(([d, v]) => ({ d, v }));
+  const doc = d => ({ series: { hy: Object.assign({ value: 3.55, date: d }) } });
+  // the 12-25 audit: the header's copy stopped at Dec 22 (358 bp), the box had Dec 23 (3.55%)
+  let data = { BAMLH0A0HYM2: hy.map(o => Object.assign({}, o)) };
+  let rc = C._reconcile(data, doc('2026-12-23'));
+  assert.ok(rc.added && rc.note === '', 'the newer box reading joins the header series');
+  const head = C._headHtml(data).html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(/NORMAL · 355 bp/.test(head) && /2026-12-23/.test(head) && !/358/.test(head), 'the header now reads 355 bp on Dec 23: ' + head);
+  // the other way: the header is a day ahead, the box says so in words
+  data = { BAMLH0A0HYM2: hy.map(o => Object.assign({}, o)) };
+  rc = C._reconcile(data, doc('2026-12-19'));
+  assert.ok(!rc.added && /358 bp is from Dec 22, 2026, 3 days newer than this box's 355 bp \(Dec 19, 2026\)/.test(rc.note), rc.note);
+  assert.strictEqual(data.BAMLH0A0HYM2.length, 4, 'an older box reading is not added');
+  // same day, same value: nothing to say; same day, a revised value: said
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(C._reconcile({ BAMLH0A0HYM2: hy.map(o => Object.assign({}, o)) }, { series: { hy: { date: '2026-12-22', value: 3.58 } } }))), { added: false, note: '' });
+  assert.ok(/FRED revised the day/.test(C._reconcile({ BAMLH0A0HYM2: hy.map(o => Object.assign({}, o)) }, { series: { hy: { date: '2026-12-22', value: 3.52 } } }).note));
+  // no box, or an empty header copy: no throw; an empty header takes the box's one reading
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(C._reconcile({ BAMLH0A0HYM2: hy }, null))), { added: false, note: '' });
+  const empty = { BAMLH0A0HYM2: [] };
+  assert.ok(C._reconcile(empty, doc('2026-12-23')).added && empty.BAMLH0A0HYM2.length === 1);
+  assert.strictEqual(C.build, 'z355');
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;
