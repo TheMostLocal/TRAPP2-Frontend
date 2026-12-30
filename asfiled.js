@@ -40,6 +40,9 @@
   const apart = (e, s) => { const q = (e && e.q) || [], c = String(((s && s.sheetRow) || {}).financialcurrency || '').toUpperCase();
     return q.includes('fx') || (c && c !== 'USD') ? 'fx' : q.includes('stale') ? 'stale' : null; };
   const how = h => HOW[h] || (/^FY\+(\d)Q$/.test(h || '') ? `the fiscal year + ${h[3]} quarter${h[3] === '1' ? '' : 's'} since − the same a year earlier` : (h || ''));
+  // z359: EBITDA and free cash flow are sums of two lines; the record names the lines' method, not the sum's ('Sep 26, 2026: .')
+  const PARTS = { ebitda: ['oi', 'da'], fcf: ['ocf', 'capex'] };
+  const howOf = (e, key) => { const h = (PARTS[key] || [key]).map(k => (e.how || {})[k]); return h[0] && h.every(x => x === h[0]) ? how(h[0]) : ''; };
 
   function load() {
     if (S.doc) return Promise.resolve(S.doc);
@@ -160,8 +163,9 @@
       }
       const usable = !off && (!(key in use) || use[key] === 'sec');
       const sub = off ? OFF[off] : [vsYahoo(e, key, key === 'eps' ? usd : big), endOf(key) !== e.end ? `to ${day(endOf(key))}` : ''].filter(Boolean).join(' · ');
+      const hw = howOf(e, key);
       cells.push(cell(label, key === 'eps' || key === 'dps' ? usd(t[key]) : big(t[key]), sub, usable ? null : 'var(--ink-dim)',
-        `${title} Twelve months to ${day(endOf(key))}: ${how((e.how || {})[key])}.${usable ? '' : ' Not used for decisions (see the note).'}`));
+        `${title} Twelve months to ${day(endOf(key))}${hw ? `: ${hw}` : ''}.${usable ? '' : ' Not used for decisions (see the note).'}`));
     };
     flow('EPS · diluted', 'eps', 'Diluted earnings per share as filed.');
     flow('Revenue', 'rev', `Revenue as filed (${esc(e.rc || 'concept')}).`);
@@ -284,5 +288,5 @@
     ].every(Boolean);
   }
   if (!install()) document.addEventListener('DOMContentLoaded', install);
-  window.AsFiled = { load, entry, patchStock, blockHtml, renderBlock, renderCells, secMark, apart, _S: S, build: 'z358' };   // z240: renderCells / secMark for tests/run.js
+  window.AsFiled = { load, entry, patchStock, blockHtml, renderBlock, renderCells, secMark, apart, _S: S, build: 'z359' };   // z240: renderCells / secMark for tests/run.js
 })();
