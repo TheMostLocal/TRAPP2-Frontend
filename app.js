@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z377';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z388';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -22339,7 +22339,7 @@ function recordFieldEdit(ticker, field, value, opts = {}) {
         permanent, expiresAt: rec.expiresAt, editedAt: rec.editedAt,
         queuedAt: rec.editedAt, source: rec.source,
       });
-      saveReviewQueue(filtered.slice(0, 500));
+      saveReviewQueue(filtered);   // z388: it was cut to 500 here, and every question past that left Review as if you had decided it
     }
   } catch {}
   return rec;
@@ -30077,6 +30077,8 @@ function removeCompanyNewsArticle(articleKeyStr, ticker) {
 }
 if (typeof window !== 'undefined') window.removeCompanyNewsArticle = removeCompanyNewsArticle;
 
+// z388: one id per card - a news load queues many in one go, and two in the same millisecond shared an id: one answer took both away
+function _reviewNewId(kind, q) { let t = Date.now(); while (q.some(x => x && x.id === `rev-${kind}-${t}`)) t++; return `rev-${kind}-${t}`; }
 function queueArticleForReview(article) {
   if (typeof loadReviewQueue !== 'function') return;
   // Once a human has fixed this article (via Review → XTRAPP), never re-queue it.
@@ -30085,7 +30087,7 @@ function queueArticleForReview(article) {
   const key = articleKey(article);
   if (q.some(x => x.articleKey === key)) return;  // already queued
   q.unshift({
-    id: `rev-news-${Date.now()}`,
+    id: _reviewNewId('news', q),
     type: 'news',
     articleKey: key,
     url: article.url || null,
@@ -30115,7 +30117,7 @@ function flagForReview(kind, payload) {
   const dedupeKey = `${kind}:${payload.key || payload.ticker || payload.headline || ''}`;
   if (q.some(x => x._dedupe === dedupeKey)) return;  // already flagged
   q.unshift({
-    id: `rev-${kind}-${Date.now()}`,
+    id: _reviewNewId(kind, q),
     type: kind,                 // e.g. 'derivative', 'fxConvert', 'genericDoubt'
     _dedupe: dedupeKey,
     key: payload.key || null,   // stable key the action handlers (revert/restore) read
