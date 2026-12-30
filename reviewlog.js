@@ -39,7 +39,7 @@
   const KIND = { person: 'One person or two', holder: 'Holder: management or not', missing: 'Missing figure', manual: "Your value vs the SEC's",
     disagree: 'SEC vs Yahoo', symbols: 'Ticker lists', xchk: 'Google Sheet check', ledger: 'Bot ledger', wrap: 'Market Wrap check', fin: 'Financials check',
     fieldEdit: 'Field edit', leadershipEdit: 'Leadership edit', news: 'News ticker', newsFix: 'News fix', newsRemoved: 'Removed article', newsReport: 'Reported article',
-    thesis: 'Thesis', sentiment: 'Post: bull or bear', ticker: 'Post: which ticker', grade: 'Reported ticker' };
+    thesis: 'Thesis', sentiment: 'Post: bull or bear', ticker: 'Post: which ticker', grade: 'Reported ticker', newticker: 'New ticker from the news' };
   const ANS = {                                 // one group per answer, in the order of the filter
     yes: { label: 'Accepted', mark: '✓', color: 'var(--pos)' },
     no: { label: 'Declined', mark: '✕', color: 'var(--neg)' },
@@ -48,6 +48,7 @@
     lost: { label: 'Answer not saved', mark: '?', color: 'var(--ink-faint)' },
     none: { label: 'Left without an answer', mark: '–', color: 'var(--ink-faint)' },
   };
+  const SAID_NEW = { yes: 'Accepted', no: 'Not for the app' };                          // z376: newticker:<T>#yes / #no
   const SAID = { same: ['yes', 'Same person'], different: ['no', 'Different people'], yes: ['yes', 'Management'], no: ['no', 'Outside holder'] };
   const st = { view: 'open', ans: 'all', kind: 'all', q: '', limit: PAGE, err: '' };
 
@@ -238,6 +239,7 @@
     let m;
     if ((m = /^person:([^:]+):([^+]+)\+(.+)$/.exec(id))) return { k: 'person', t: m[1], q: `${m[1]}: one person or two? ${words(m[2])} and ${words(m[3])} (the names as the item's id spells them)` };
     if ((m = /^holder:([^:]+):(.+)$/.exec(id))) return { k: 'holder', t: m[1], q: `${m[1]}: is ${words(m[2])} management? (the name as the item's id spells it)` };
+    if ((m = /^newticker:(.+)$/.exec(id))) return { k: 'newticker', t: m[1], q: `${m[1]}: add it to the app? The news named it, and no book had it` };
     if ((m = /^fin:([^:]+):([^:]+)/.exec(id))) return { k: KIND[m[2]] ? m[2] : 'fin', t: m[1] };
     if ((m = /^xchk:([^:]+):([^:]+)/.exec(id))) return { k: 'xchk', t: m[1], q: `${m[1]}: ${{ eps: 'EPS', revenue: 'revenue', shares: 'shares' }[m[2]] || m[2]} against your Google Sheet` };
     if ((m = /^ledger:([A-Z0-9.]+(?:-[A-Z])?)-\d{4}-\d{2}-\d{2}/.exec(id))) return { k: 'ledger', t: m[1] };
@@ -253,7 +255,7 @@
     const res = resolved || (typeof loadReviewResolved === 'function' ? loadReviewResolved() : {}), mine = load();
     const have = new Set(mine.filter(r => !r.left).flatMap(r => [r.id].concat((r.items || []).map(x => x.id)))), ids = {};
     for (const [k, at] of Object.entries(res || {})) {
-      const m = /^((?:person|holder):.+)#(same|different|yes|no)$/.exec(k), id = m ? m[1] : k;
+      const m = /^((?:person|holder|newticker):.+)#(same|different|yes|no)$/.exec(k), id = m ? m[1] : k;
       const e = ids[id] = ids[id] || { at: null, said: [] };
       if (m) e.said.push([m[2], at]); else e.at = at;
     }
@@ -262,7 +264,7 @@
       if (have.has(id)) continue;
       const base = Object.assign({ id }, fromId(id), { old: 1 });
       if (!e.said.length) recs.push(Object.assign({}, base, { at: e.at }));
-      else for (const [a, at] of e.said) recs.push(Object.assign({}, base, { at: e.said.length === 1 && e.at ? e.at : at, a, v: SAID[a][0], w: SAID[a][1] }));
+      else for (const [a, at] of e.said) recs.push(Object.assign({}, base, { at: e.said.length === 1 && e.at ? e.at : at, a, v: SAID[a][0], w: (/^newticker:/.test(id) && SAID_NEW[a]) || SAID[a][1] }));
     }
     if (recs.length) save(merge(mine, recs));
     return recs.length;

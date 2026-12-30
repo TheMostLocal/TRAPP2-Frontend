@@ -5527,7 +5527,7 @@ function reviewDevice({ gh = {}, queue = [], owner = true, resolved = {}, inputs
     'reviewApproveSelected', 'reviewAutoApproveAll', '_findQueuedArticle', 'reviewNewsConfirm', 'reviewNewsFix', 'reviewNewsBad', '_findThesisForReview', '_dequeue', '_afterThesisFix', 'reviewThesisConfirm', 'reviewThesisFixTicker', 'reviewThesisFlip', 'reviewThesisDelete',
     'reviewGenericOption', 'recordFieldEdit', '_buildXtrappPayload', '_xtKeepHistory', 'pushXtrappToGitHub', '_ghCommit'].map(n => extract(n)).join('\n');
   vm.runInContext("const REVIEW_QUEUE_KEY = 'valuatio.reviewQueue.v1', REVIEW_RESOLVED_KEY = 'valuatio.reviewResolved.v1'; const _lsJson = () => null; let _newsMemCache = null; const loadEditLog = () => ({}), saveEditLog = () => {};\n" + fns, sb);
-  for (const f of ['reviewlog.js', 'finmerge.js', 'datareview.js']) vm.runInContext(src(f), sb);
+  for (const f of ['reviewlog.js', 'finmerge.js', 'datareview.js', 'newtickers.js']) vm.runInContext(src(f), sb);
   // the lines of the real XTRAPP load that touch Review's decisions, in their order
   const a = app.indexOf('    // z137: decisions (tombstones) merge FIRST'), b = app.indexOf('    // z137: theses travel too', a);
   vm.runInContext('function _loadReview(j) {\n' + app.slice(a, b) + '\n}', sb);
@@ -5741,7 +5741,7 @@ test('Z369 the history stays small on a device: the oldest lose their details, n
 
 test('Z369 wiring - the file loads before app.js, the builds match, and the history rides only in XTRAPP', () => {
   const ix = src('index.html'), app = src('app.js');
-  assert.ok(ix.indexOf('<script src="reviewlog.js?v=20260615z370"></script>') > 0 && ix.indexOf('src="reviewlog.js') < ix.indexOf('src="app.js?v='));
+  assert.ok(/<script src="reviewlog\.js\?v=20260615z\d+"><\/script>/.test(ix) && ix.indexOf('src="reviewlog.js') < ix.indexOf('src="app.js?v='));
   assert.ok(/datareview\.js\?v=20260615z(369|3[7-9]\d)/.test(ix) && !src('datareview.js').includes('reviewDismiss(id);'));
   assert.ok(!app.includes('reviewDismiss(\'${q.id}\')">✓ OK'), 'OK and Skip are two answers');
   assert.strictEqual((app.match(/reviewHistory:/g) || []).length, 1, 'one payload carries it'); assert.ok(app.includes('window.ReviewLog.mergeIn(j.reviewHistory)'));
@@ -5894,7 +5894,84 @@ test('Z370 the leadership list: entered by Collin, in a part of its own, never i
   assert.ok(!S._leadersHtml('TV', d, null, []).includes('ENTERED BY') && !S._leadersHtml('TV', d, null).includes('ENTERED BY'), 'nothing entered, nothing shown');
   assert.ok(src('secfilings.js').includes("J('data/sec/holders/decisions.json', 30)") && src('secfilings.js').includes('isOwnerDevice() === true && window.ReviewLog'), 'this device\'s own answers only for the owner');
   const ix = src('index.html');
-  assert.ok(ix.includes('<script src="datareview.js?v=20260615z370"></script>') && ix.includes('<script src="secfilings.js?v=20260615z370"></script>'));
+  assert.ok(/<script src="datareview\.js\?v=20260615z\d+"><\/script>/.test(ix) && ix.includes('<script src="secfilings.js?v=20260615z370"></script>'));
+});
+
+// ------------------------------------------------------------------------------------------------ Z376 ---
+const Z376 = {
+  adsk: { id: 'newticker:ADSK', type: 'dataCheck', feed: true, source: 'News', area: 'News', kind: 'newticker', sev: 'watch', ticker: 'ADSK', name: 'Autodesk, Inc.', exchange: 'Nasdaq', secType: 'Stock', mcap: 6.42e10, n: 2, book: 'TRAPP2-3',
+    label: 'ADSK: add Autodesk, Inc. to the app? The news names this company, and no book has it', detail: 'Nasdaq stock, $64.2B. Named in 2 separate stories: "Autodesk (ADSK) <b>CEO</b>" (Simply Wall St.)',
+    stories: [{ h: 'Autodesk (ADSK) <b>CEO</b> on AI', u: 'https://example.com/a"b', s: 'Simply Wall St.', at: '2026-12-30T13:08:34', how: 'named' }, { h: 'Software rallies', u: 'https://example.com/2', s: 'Reuters', at: '2026-12-29T02:00:00', how: 'linked' }] },
+  ctas: { id: 'newticker:CTAS', type: 'dataCheck', feed: true, source: 'News', area: 'News', kind: 'newticker', sev: 'watch', ticker: 'CTAS', name: 'Cintas Corporation', exchange: 'Nasdaq', secType: 'Stock', n: 1, book: 'TRAPP2-3',
+    label: 'CTAS: add Cintas Corporation to the app?', detail: "x. The story doesn't write the company's name, so check that it means this one", stories: [{ h: 'Uniform maker jumps', u: 'javascript:alert(1)', s: 'X', at: '2026-12-30T13:08:34', how: 'tag', odd: true }] },
+  ivvx: { id: 'newticker:IVVX', type: 'dataCheck', feed: true, source: 'News', area: 'News', kind: 'newticker', sev: 'watch', ticker: 'IVVX', name: 'iShares X ETF', exchange: 'NYSE Arca', secType: 'ETF', mcap: 5e9, n: 3, book: 'TRAPP2-3',
+    label: 'IVVX: add iShares X ETF to the app?', detail: 'y', stories: [{ h: 'Funds', u: 'https://example.com/3', s: 'ETF.com', at: '2026-12-30T13:08:34', how: 'linked' }] },
+};
+
+test('Z376 a new ticker\'s card: the company, its size, how many stories, their links; one tap answers it and keeps the record', () => {
+  const Z = Z376, d = reviewDevice({ queue: [Z.adsk, Z.ctas, Z.ivvx, Z369.person] }), N = d.NewTickers;
+  let h = N.card(Z.adsk);
+  assert.ok(h.includes('<b>ADSK</b> Autodesk, Inc.') && h.includes('Nasdaq · stock · $64.2B') && h.includes('Named in 2 separate stories. No book has it.'), h);
+  assert.ok(h.includes('Autodesk (ADSK) &lt;b&gt;CEO&lt;/b&gt; on AI') && !h.includes('<b>CEO') && !h.includes('a"b') && h.includes('href="https://example.com/2"') && h.includes('Reuters, Dec 28'), 'the evening before in New York: ' + h);
+  assert.ok(h.includes("NewTickers.answer('newticker:ADSK','yes')") && h.includes('>✓ Accept<') && h.includes('>✕ Decline<') && !h.includes('Reviewed'));
+  h = N.card(Z.ctas);
+  assert.ok(!h.includes('javascript:') && h.includes('Named in 1 story.') && h.includes('check that it means this one'));
+  assert.ok(N.card(Z.ivvx).includes('NYSE Arca · ETF · $5.0B') && N.card(Z.ivvx).includes('Yahoo links it to 3 separate stories, not named in the text'));
+  assert.strictEqual(N.card(Object.assign({}, Z.adsk, { ticker: "A');alert(1)//" })), '');
+  const v = reviewDevice({ queue: [Z.adsk, Z.ctas], owner: false }); v.DataReview.filter('news'); v.NewTickers.answer(Z.adsk.id, 'yes');
+  h = v.DataReview.section([Z.adsk, Z.ctas]);
+  assert.ok(h.includes('<b>ADSK</b>') && !h.includes('Accept') && !h.includes('Decline') && v.loadReviewQueue().length === 2, 'a visitor reads the cards and decides nothing');
+  // the hub: its own chip, beside the other questions, never a bare 'reviewed'
+  const D = d.DataReview, all = [Z.adsk, Z.ctas, Z.ivvx, Z369.person];
+  h = D.section(all);
+  assert.ok(h.includes('New tickers · 3') && !h.includes('Accept all') && !h.includes('Mark these'), 'no bulk press before the filter is on');
+  D.filter('news'); h = D.section(all);
+  assert.ok(h.includes('✓ Accept all 3') && h.includes('✕ Decline all 3') && !h.includes('DGX'));
+  d.tick(); N.answer(Z.adsk.id, 'yes'); d.tick(); N.answer(Z.ctas.id, 'no'); N.answer('newticker:NOPE', 'yes'); N.answer(Z.ivvx.id, 'maybe');
+  const r = d.loadReviewResolved();
+  assert.deepStrictEqual(Object.keys(r).sort(), ['newticker:ADSK', 'newticker:ADSK#yes', 'newticker:CTAS', 'newticker:CTAS#no']);
+  const log = d.log();
+  assert.deepStrictEqual(log.map(x => [x.id, x.k, x.t, x.v, x.a, x.w]), [['newticker:ADSK', 'newticker', 'ADSK', 'yes', 'yes', 'Accepted, goes in TRAPP2-3'], ['newticker:CTAS', 'newticker', 'CTAS', 'no', 'no', 'Not for the app']]);
+  assert.ok(log[0].q === Z.adsk.label && log[0].x.startsWith('Nasdaq stock, $64.2B'), 'what was asked and what the card showed');
+  assert.strictEqual(d.ReviewLog.absorb(), 0, 'the #yes / #no beside the decision makes no second row');
+  assert.deepStrictEqual(d.loadReviewQueue().map(x => x.id), [Z.ivvx.id, Z369.person.id]);
+});
+
+test('Z376 accept or decline all: one press, one record that lists them; the other questions stay', async () => {
+  const Z = Z376, d = reviewDevice({ queue: [Z.adsk, Z.ctas, Z.ivvx, Z369.person] });
+  d.tick(); d.appConfirm = async () => false; await d.NewTickers.answerAll('yes');
+  assert.strictEqual(d.loadReviewQueue().length, 4, 'not confirmed: nothing answered');
+  d.appConfirm = async t => { d.asked = t; return true; }; await d.NewTickers.answerAll('yes');
+  assert.ok(/Accept all 3 new tickers\?/.test(d.asked) && /nothing is added until you do/.test(d.asked), d.asked);
+  assert.deepStrictEqual(d.loadReviewQueue().map(x => x.id), [Z369.person.id]);
+  const l = d.log(), r = d.loadReviewResolved();
+  assert.ok(l.length === 1 && l[0].how === 'bulk' && l[0].w === 'Accepted, goes in TRAPP2-3' && l[0].items.map(x => x.t).join() === 'ADSK,CTAS,IVVX', JSON.stringify(l));
+  assert.ok(['ADSK', 'CTAS', 'IVVX'].every(t => r[`newticker:${t}`] && r[`newticker:${t}#yes`]) && d.ReviewLog.absorb() === 0);
+});
+
+test('Z376 accepted tickers wait on a card with the lines to paste, until the file or a book has them; owner only', async () => {
+  const at = '2026-12-30T19:00:00.000Z', later = '2026-12-31T19:00:00.000Z';
+  const d = reviewDevice({ resolved: { 'newticker:ADSK': at, 'newticker:ADSK#yes': at, 'newticker:CTAS#yes': at, 'newticker:DKNG#yes': at, 'newticker:DKNG#no': later, 'newticker:ZZZ<b>#yes': at, 'holder:TSLA:elon-musk#yes': at } }), N = d.NewTickers;
+  assert.deepStrictEqual(Array.from(N.accepted()), ['ADSK', 'CTAS'], 'a later no takes it off');
+  d.urls = []; d.fetch = async u => { d.urls.push(u); return { ok: true, status: 200, text: async () => '# TRAPP2-3 Tracked Tickers\nAAP\nCTAS   # uniforms\nZYXI\n' }; };
+  let h = N.toAdd();
+  assert.ok(h.includes('still to add · 2') && h.includes('ADSK\nCTAS</pre>') && h.includes('Copy 2 lines') && h.includes('https://github.com/TheMostLocal/TRAPP2-3/edit/main/data/tickers.txt'), h);
+  for (let i = 0; i < 9; i++) await null;
+  assert.strictEqual(d.urls.filter(u => /TRAPP2-3\/main\/data\/tickers\.txt/.test(u)).length, 1, 'read once, not on every redraw');
+  h = N.toAdd();
+  assert.ok(h.includes('still to add · 1') && h.includes('>ADSK</pre>') && h.includes('which lists 3 tickers now') && N.copy() === 'ADSK', h);
+  d.state.stockbook = { rows: [{ ticker: 'ADSK' }] };
+  assert.strictEqual(N.toAdd(), '', 'a book has it');
+  d.state.stockbook = null; d.owner = false;
+  assert.strictEqual(N.toAdd(), '', 'a visitor sees none of it');
+  // the file can't be read: the card still stands
+  const e = reviewDevice({ resolved: { 'newticker:ADSK#yes': at } }); e.NewTickers.toAdd(); await null; await null; await null;
+  assert.ok(e.NewTickers.toAdd().includes('still to add · 1') && !e.NewTickers.toAdd().includes('which lists'));
+  // answers from before the record existed, or from the other device: the right words
+  const f = reviewDevice({ resolved: { 'newticker:ADSK': at, 'newticker:ADSK#yes': at, 'newticker:CTAS': at, 'newticker:CTAS#no': at } }); f.ReviewLog.absorb();
+  assert.deepStrictEqual(f.log().map(x => [x.t, x.k, x.v, x.w]).sort(), [['ADSK', 'newticker', 'yes', 'Accepted'], ['CTAS', 'newticker', 'no', 'Not for the app']]);
+  const ix = src('index.html');
+  assert.ok(ix.indexOf('src="newtickers.js?v=20260615z376"') > ix.indexOf('src="datareview.js?v=20260615z376"') && ix.includes('src="reviewlog.js?v=20260615z376"'));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
