@@ -1,0 +1,487 @@
+{
+ "schema": "valuatio-symbols/v1",
+ "build": "z372",
+ "asOf": "2026-12-30T20:00:00+00:00",
+ "date": "2026-12-30",
+ "pending": [],
+ "leads": [],
+ "held": [],
+ "symbols": {
+  "KVUE": {
+   "events": [
+    {
+     "symbol": "KVUE",
+     "type": "acquired",
+     "date": "2026-11-02",
+     "name": "Kenvue Inc.",
+     "by": "Kimberly-Clark Corporation",
+     "byTicker": "KMB",
+     "exchange": "NYSE",
+     "deal": {
+      "cash": 3.5,
+      "ratio": 0.14625,
+      "toTicker": "KMB",
+      "currency": "USD",
+      "basis": "filing",
+      "source": "https://www.sec.gov/Archives/edgar/data/1944048/000095015726001147/form8-k.htm"
+     },
+     "source": "https://www.sec.gov/Archives/edgar/data/1944048/000095015726001147/form8-k.htm",
+     "checked": "2026-12-30",
+     "text": "Kenvue Inc. was acquired by Kimberly-Clark Corporation (KMB) on 2026-11-02 - 0.14625 KMB shares and $3.50 in cash a share"
+    }
+   ],
+   "now": "Kenvue Inc. was acquired by Kimberly-Clark Corporation (KMB) on 2026-11-02 - 0.14625 KMB shares and $3.50 in cash a share",
+   "nowType": "acquired",
+   "gone": true,
+   "expired": {
+    "on": "2026-11-02",
+    "word": "BOUGHT",
+    "type": "acquired",
+    "name": "Kenvue Inc.",
+    "headline": "It was bought by Kimberly-Clark Corporation. Each share became 0.14625 KMB shares and $3.50 in cash.",
+    "by": "Kimberly-Clark Corporation",
+    "terms": "0.14625 KMB shares and $3.50 in cash a share",
+    "successor": {
+     "symbol": "KMB",
+     "name": "Kimberly-Clark Corporation",
+     "book": "TRAPP2"
+    },
+    "source": "https://www.sec.gov/Archives/edgar/data/1944048/000095015726001147/form8-k.htm",
+    "checked": "2026-12-30",
+    "sure": true
+   }
+  },
+  "EA": {
+   "events": [
+    {
+     "symbol": "EA",
+     "type": "acquired",
+     "date": "2026-08-04",
+     "name": "Electronic Arts Inc.",
+     "by": "PIF, Silver Lake and Affinity Partners",
+     "private": true,
+     "terms": "$210 in cash per share",
+     "deal": {
+      "cash": 210.0,
+      "currency": "USD",
+      "basis": "company",
+      "source": "https://www.ea.com/ar/news/ea-announces-completion-of-acquisition"
+     },
+     "note": "taken private; delisted from Nasdaq",
+     "source": "https://www.ea.com/ar/news/ea-announces-completion-of-acquisition",
+     "checked": "2026-12-23",
+     "text": "Electronic Arts Inc. was acquired by PIF, Silver Lake and Affinity Partners on 2026-08-04 - $210.00 in cash a share; taken private; delisted from Nasdaq"
+    }
+   ],
+   "now": "Electronic Arts Inc. was acquired by PIF, Silver Lake and Affinity Partners on 2026-08-04 - $210.00 in cash a share; taken private; delisted from Nasdaq",
+   "nowType": "acquired",
+   "gone": true,
+   "expired": {
+    "on": "2026-08-04",
+    "word": "WENT PRIVATE",
+    "type": "acquired",
+    "name": "Electronic Arts Inc.",
+    "headline": "It was taken private by PIF, Silver Lake and Affinity Partners. Each share became $210.00 in cash.",
+    "by": "PIF, Silver Lake and Affinity Partners",
+    "terms": "$210.00 in cash a share",
+    "note": "taken private; delisted from Nasdaq",
+    "source": "https://www.ea.com/ar/news/ea-announces-completion-of-acquisition",
+    "checked": "2026-12-23",
+    "sure": true
+   }
+  },
+  "DISH": {
+   "events": [
+    {
+     "symbol": "DISH",
+     "type": "acquired",
+     "date": "2023-12-31",
+     "name": "DISH Network Corporation",
+     "by": "EchoStar",
+     "byTicker": "SATS",
+     "terms": "0.350877 EchoStar shares per DISH class A / C share",
+     "deal": {
+      "ratio": 0.350877,
+      "toTicker": "SATS",
+      "currency": "USD",
+      "basis": "company",
+      "source": "https://ir.echostar.com/node/18006/pdf"
+     },
+     "source": "https://ir.echostar.com/node/18006/pdf",
+     "checked": "2026-12-23",
+     "text": "DISH Network Corporation was acquired by EchoStar (SATS) on 2023-12-31 - 0.350877 SATS shares a share"
+    }
+   ],
+   "now": "DISH Network Corporation was acquired by EchoStar (SATS) on 2023-12-31 - 0.350877 SATS shares a share",
+   "nowType": "acquired",
+   "gone": true,
+   "expired": {
+    "on": "2023-12-31",
+    "word": "BOUGHT",
+    "type": "acquired",
+    "name": "DISH Network Corporation",
+    "headline": "It was bought by EchoStar. Each share became 0.350877 SATS shares.",
+    "by": "EchoStar",
+    "terms": "0.350877 SATS shares a share",
+    "successor": {
+     "symbol": "ECHO",
+     "name": "EchoStar Corporation",
+     "book": null
+    },
+    "then": [
+     "EchoStar Corporation trades as ECHO since 2026-06-24 (Nasdaq)"
+    ],
+    "source": "https://ir.echostar.com/node/18006/pdf",
+    "checked": "2026-12-23",
+    "sure": true
+   }
+  },
+  "IMST": {
+   "events": [
+    {
+     "symbol": "IMST",
+     "type": "delisted",
+     "date": "2026-08-01",
+     "lastTrade": "2026-07-31",
+     "name": "Bitwise MSTR Option Income Strategy ETF",
+     "fund": true,
+     "exchange": "NYSE Arca",
+     "paid": "2026-08-10",
+     "source": "https://finviz.com/news/365103/bitwise-announces-updates-to-etf-lineup",
+     "checked": "2026-12-30",
+     "text": "Bitwise MSTR Option Income Strategy ETF closed: its last trading day was 2026-07-31, its holders were paid out on 2026-08-10"
+    }
+   ],
+   "now": "Bitwise MSTR Option Income Strategy ETF closed: its last trading day was 2026-07-31, its holders were paid out on 2026-08-10",
+   "nowType": "delisted",
+   "gone": true,
+   "expired": {
+    "on": "2026-08-01",
+    "word": "FUND CLOSED",
+    "type": "delisted",
+    "name": "Bitwise MSTR Option Income Strategy ETF",
+    "headline": "The fund closed and paid out its holders.",
+    "lastTrade": "2026-07-31",
+    "source": "https://finviz.com/news/365103/bitwise-announces-updates-to-etf-lineup",
+    "checked": "2026-12-30",
+    "sure": true
+   }
+  },
+  "GOLD": {
+   "events": [
+    {
+     "symbol": "GOLD",
+     "type": "renamed",
+     "date": "2025-05-09",
+     "name": "Barrick Gold Corporation (now Barrick Mining Corporation)",
+     "to": "B",
+     "toName": "Barrick Mining Corporation",
+     "exchange": "NYSE",
+     "source": "https://www.barrick.com/English/news/news-details/2025/barrick-Is-now-B-on-the-NYSE/default.aspx",
+     "checked": "2026-12-23",
+     "text": "Barrick Gold Corporation (now Barrick Mining Corporation) trades as B since 2025-05-09 (NYSE)"
+    },
+    {
+     "symbol": "GOLD",
+     "type": "reassigned",
+     "date": "2025-12-02",
+     "name": "Gold.com, Inc.",
+     "was": "AMRK",
+     "exchange": "NYSE (moved from Nasdaq)",
+     "note": "A-Mark Precious Metals renamed itself Gold.com and took the GOLD symbol at the open on 2025-12-02 (S&P Capital IQ lists the ticker change 12-03)",
+     "source": "https://www.barchart.com/story/news/36407291/gold-com-to-begin-trading-on-the-new-york-stock-exchange-under-ticker-symbol-gold",
+     "checked": "2026-12-23",
+     "text": "GOLD is Gold.com, Inc. since 2025-12-02 (it was AMRK); A-Mark Precious Metals renamed itself Gold.com and took the GOLD symbol at the open on 2025-12-02 (S&P Capital IQ lists the ticker change 12-03)"
+    }
+   ],
+   "now": "GOLD is Gold.com, Inc. since 2025-12-02 (it was AMRK); A-Mark Precious Metals renamed itself Gold.com and took the GOLD symbol at the open on 2025-12-02 (S&P Capital IQ lists the ticker change 12-03)",
+   "nowType": "reassigned",
+   "size": 1070074635,
+   "sameCompanySince": "2025-12-02",
+   "was": [
+    {
+     "on": "2025-05-09",
+     "word": "NEW TICKER",
+     "type": "renamed",
+     "name": "Barrick Gold Corporation (now Barrick Mining Corporation)",
+     "headline": "Barrick Mining Corporation trades as B now.",
+     "successor": {
+      "symbol": "B",
+      "name": "Barrick Mining Corporation",
+      "book": "TRAPP2-3"
+     },
+     "source": "https://www.barrick.com/English/news/news-details/2025/barrick-Is-now-B-on-the-NYSE/default.aspx",
+     "checked": "2026-12-23",
+     "sure": true
+    }
+   ],
+   "formerly": [
+    {
+     "symbol": "AMRK",
+     "on": "2025-12-02",
+     "name": "A-Mark Precious Metals, Inc. (now Gold.com, Inc.)",
+     "type": "renamed",
+     "source": "https://www.barchart.com/story/news/36407291/gold-com-to-begin-trading-on-the-new-york-stock-exchange-under-ticker-symbol-gold",
+     "checked": "2026-12-23",
+     "text": "GOLD was AMRK until 2025-12-02 (A-Mark Precious Metals, Inc. (now Gold.com, Inc.))"
+    }
+   ]
+  },
+  "PARA": {
+   "events": [
+    {
+     "symbol": "PARA",
+     "type": "merged",
+     "date": "2025-08-07",
+     "lastTrade": "2025-08-06",
+     "name": "Paramount Global",
+     "to": "PSKY",
+     "toName": "Paramount, a Skydance Corporation",
+     "exchange": "Nasdaq",
+     "note": "the Skydance merger closed before the open on 2025-08-07; PARA suspended 2025-08-08",
+     "source": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2025-414",
+     "checked": "2026-12-23",
+     "text": "Paramount Global merged into Paramount, a Skydance Corporation (PSKY) on 2025-08-07; the Skydance merger closed before the open on 2025-08-07; PARA suspended 2025-08-08"
+    },
+    {
+     "symbol": "PARA",
+     "type": "reassigned",
+     "date": "2026-08-07",
+     "name": "Banzai International, Inc.",
+     "was": "BNZI",
+     "exchange": "Nasdaq",
+     "note": "Banzai (d/b/a Parabolic) moved from BNZI to PARA",
+     "source": "https://finviz.com/news/378757/banzai-international-proposes-rebrand-to-parabolic-technologies",
+     "checked": "2026-12-23",
+     "text": "PARA is Banzai International, Inc. since 2026-08-07 (it was BNZI); Banzai (d/b/a Parabolic) moved from BNZI to PARA"
+    },
+    {
+     "symbol": "PARA",
+     "type": "company-renamed",
+     "date": "2026-10-27",
+     "name": "Parabolic Technologies, Inc.",
+     "was": "Banzai International, Inc.",
+     "note": "with a 1-for-10 reverse split that day (new CUSIP 06682J803); the symbol stayed PARA",
+     "source": "https://finviz.com/news/406990/banzai-announces-name-change-to-parabolic-technologies-inc-and-announces-reverse-stock-split",
+     "checked": "2026-12-23",
+     "text": "Banzai International, Inc. renamed itself Parabolic Technologies, Inc. on 2026-10-27 (the symbol stayed PARA); with a 1-for-10 reverse split that day (new CUSIP 06682J803); the symbol stayed PARA"
+    }
+   ],
+   "now": "Banzai International, Inc. renamed itself Parabolic Technologies, Inc. on 2026-10-27 (the symbol stayed PARA); with a 1-for-10 reverse split that day (new CUSIP 06682J803); the symbol stayed PARA",
+   "nowType": "company-renamed",
+   "sameCompanySince": "2026-08-07",
+   "was": [
+    {
+     "on": "2025-08-07",
+     "word": "MERGED",
+     "type": "merged",
+     "name": "Paramount Global",
+     "headline": "It merged into Paramount, a Skydance Corporation.",
+     "successor": {
+      "symbol": "SKYD",
+      "name": "Skydance Corporation",
+      "book": null
+     },
+     "then": [
+      "Paramount Skydance Corporation trades as SKYD since 2026-10-06 (NYSE (moved from Nasdaq)); the Warner Bros. Discovery merger closed; the combined company is Skydance Corporation"
+     ],
+     "lastTrade": "2025-08-06",
+     "note": "the Skydance merger closed before the open on 2025-08-07; PARA suspended 2025-08-08",
+     "source": "https://www.nasdaqtrader.com/TraderNews.aspx?id=ECA2025-414",
+     "checked": "2026-12-23",
+     "sure": true
+    }
+   ]
+  },
+  "LAZR": {
+   "events": [
+    {
+     "symbol": "LAZR",
+     "type": "delisted",
+     "date": "2025-12-24",
+     "name": "Luminar Technologies, Inc.",
+     "exchange": "Nasdaq",
+     "otc": "LAZRQ",
+     "removed": "2026-02-02",
+     "note": "Chapter 11 filed 2025-12-15; Nasdaq suspended the stock 2025-12-24 (OTC Pink as LAZRQ); the Form 25-NSE removal took effect 2026-02-02",
+     "source": "https://www.sec.gov/Archives/edgar/data/1758057/000135445726000083/lazrdelistreason.txt",
+     "checked": "2026-12-23",
+     "text": "Luminar Technologies, Inc.: Nasdaq suspended it on 2025-12-24, then over the counter as LAZRQ; removed from listing 2026-02-02; Chapter 11 filed 2025-12-15; Nasdaq suspended the stock 2025-12-24 (OTC Pink as LAZRQ); the Form 25-NSE removal took effect 2026-02-02"
+    },
+    {
+     "symbol": "LAZR",
+     "type": "reassigned",
+     "date": "2026-06-30",
+     "name": "Tema Photonics & Optical ETF",
+     "kind": "ETF",
+     "exchange": "NYSE Arca",
+     "note": "a new ETF, not Luminar",
+     "source": "https://etfgi.com/node/28823",
+     "checked": "2026-12-23",
+     "text": "LAZR is Tema Photonics & Optical ETF (ETF) since 2026-06-30; a new ETF, not Luminar"
+    }
+   ],
+   "now": "LAZR is Tema Photonics & Optical ETF (ETF) since 2026-06-30; a new ETF, not Luminar",
+   "nowType": "reassigned",
+   "sameCompanySince": "2026-06-30",
+   "was": [
+    {
+     "on": "2025-12-24",
+     "word": "DELISTED",
+     "type": "delisted",
+     "name": "Luminar Technologies, Inc.",
+     "headline": "Nasdaq stopped trading it. It went on over the counter as LAZRQ.",
+     "note": "Chapter 11 filed 2025-12-15; Nasdaq suspended the stock 2025-12-24 (OTC Pink as LAZRQ); the Form 25-NSE removal took effect 2026-02-02",
+     "source": "https://www.sec.gov/Archives/edgar/data/1758057/000135445726000083/lazrdelistreason.txt",
+     "checked": "2026-12-23",
+     "sure": true
+    }
+   ]
+  },
+  "BEP": {
+   "events": [
+    {
+     "type": "company-renamed",
+     "cik": 2154631,
+     "name": "Brookfield Renewable Partners Inc.",
+     "was": "Brookfield Renewable Partners L.P.",
+     "wasCik": 1533232,
+     "symbol": "BEP",
+     "date": "2026-12-24",
+     "source": "https://www.globenewswire.com/news-release/2026/12/22/3425849/0/en/brookfield-renewable-announces-completion-of-corporate-simplification.html",
+     "checked": "2026-12-30",
+     "note": "BEP and BEPC became one company on 2026-12-22, one share for each unit or share; the ticker stayed BEP",
+     "text": "Brookfield Renewable Partners L.P. renamed itself Brookfield Renewable Partners Inc. on 2026-12-24 (the symbol stayed BEP); BEP and BEPC became one company on 2026-12-22, one share for each unit or share; the ticker stayed BEP"
+    }
+   ],
+   "now": "Brookfield Renewable Partners L.P. renamed itself Brookfield Renewable Partners Inc. on 2026-12-24 (the symbol stayed BEP); BEP and BEPC became one company on 2026-12-22, one share for each unit or share; the ticker stayed BEP",
+   "nowType": "company-renamed",
+   "size": 25342127919,
+   "formerly": [
+    {
+     "symbol": "BEPC",
+     "on": "2026-12-24",
+     "name": "Brookfield Renewable Corporation",
+     "type": "merged",
+     "source": "https://www.globenewswire.com/news-release/2026/12/22/3425849/0/en/brookfield-renewable-announces-completion-of-corporate-simplification.html",
+     "checked": "2026-12-30",
+     "text": "BEP was BEPC until 2026-12-24 (Brookfield Renewable Corporation, merged)"
+    }
+   ]
+  },
+  "OPTU": {
+   "events": [
+    {
+     "symbol": "OPTU",
+     "type": "bankruptcy",
+     "date": "2026-12-16",
+     "name": "Optimum Communications, Inc.",
+     "chapter": "11",
+     "note": "its plan cancels the existing shares",
+     "source": "https://www.sec.gov/Archives/edgar/data/1702780/000121390026130300/ea0315776-8k_optimum.htm",
+     "checked": "2026-12-30",
+     "text": "Optimum Communications, Inc. filed for Chapter 11 bankruptcy on 2026-12-16; its plan cancels the existing shares"
+    }
+   ],
+   "now": "Optimum Communications, Inc. filed for Chapter 11 bankruptcy on 2026-12-16; its plan cancels the existing shares",
+   "nowType": "bankruptcy",
+   "size": 143303833,
+   "bankrupt": {
+    "date": "2026-12-16",
+    "chapter": "11",
+    "source": "https://www.sec.gov/Archives/edgar/data/1702780/000121390026130300/ea0315776-8k_optimum.htm"
+   }
+  },
+  "BK": {
+   "events": [
+    {
+     "symbol": "BK",
+     "type": "renamed",
+     "date": "2026-05-21",
+     "name": "The Bank of New York Mellon Corporation (BNY)",
+     "to": "BNY",
+     "exchange": "NYSE",
+     "source": "https://www.bny.com/corporate/global/en/about-us/newsroom/press-release/bny-announces-planned-change-of-stock-ticker-symbol-to-bny-130465.html",
+     "checked": "2026-12-23",
+     "text": "The Bank of New York Mellon Corporation (BNY) trades as BNY since 2026-05-21 (NYSE)"
+    }
+   ],
+   "now": "The Bank of New York Mellon Corporation (BNY) trades as BNY since 2026-05-21 (NYSE)",
+   "nowType": "renamed",
+   "gone": true,
+   "expired": {
+    "on": "2026-05-21",
+    "word": "NEW TICKER",
+    "type": "renamed",
+    "name": "The Bank of New York Mellon Corporation (BNY)",
+    "headline": "The Bank of New York Mellon Corporation (BNY) trades as BNY now.",
+    "successor": {
+     "symbol": "BNY",
+     "name": null,
+     "book": null
+    },
+    "source": "https://www.bny.com/corporate/global/en/about-us/newsroom/press-release/bny-announces-planned-change-of-stock-ticker-symbol-to-bny-130465.html",
+    "checked": "2026-12-23",
+    "sure": true
+   }
+  },
+  "LBS=F": {
+   "events": [
+    {
+     "symbol": "LBS=F",
+     "type": "form",
+     "date": "2026-12-30",
+     "name": "CME lumber futures",
+     "to": "LBR=F",
+     "note": "CME delisted the old lumber contract (LBS) on 2023-05-16; LBR replaced it",
+     "source": "https://www.cmegroup.com/notices/ser/2023/04/SER-9183.pdf",
+     "checked": "2026-12-30",
+     "text": "LBS=F isn't a symbol the price sources use - CME lumber futures is LBR=F; CME delisted the old lumber contract (LBS) on 2023-05-16; LBR replaced it"
+    }
+   ],
+   "now": "LBS=F isn't a symbol the price sources use - CME lumber futures is LBR=F; CME delisted the old lumber contract (LBS) on 2023-05-16; LBR replaced it",
+   "nowType": "form",
+   "gone": true
+  },
+  "LTHM": {
+   "events": [
+    {
+     "symbol": "LTHM",
+     "type": "merged",
+     "date": "2024-01-04",
+     "name": "Livent Corporation",
+     "to": "ALTM",
+     "toName": "Arcadium Lithium",
+     "exchange": "NYSE",
+     "deal": {
+      "ratio": 2.406,
+      "toTicker": "ALTM",
+      "currency": "USD",
+      "basis": "filing",
+      "source": "https://www.sec.gov/Archives/edgar/data/1742924/000114036124000581/ny20017659x2_8k.htm"
+     },
+     "source": "https://www.sec.gov/Archives/edgar/data/1742924/000114036124000581/ny20017659x2_8k.htm",
+     "checked": "2026-12-30",
+     "text": "Livent Corporation merged into Arcadium Lithium (ALTM) on 2024-01-04 - 2.406 ALTM shares a share"
+    }
+   ],
+   "now": "Livent Corporation merged into Arcadium Lithium (ALTM) on 2024-01-04 - 2.406 ALTM shares a share",
+   "nowType": "merged",
+   "gone": true,
+   "expired": {
+    "on": "2024-01-04",
+    "word": "MERGED",
+    "type": "merged",
+    "name": "Livent Corporation",
+    "headline": "It merged into Arcadium Lithium. Each share became 2.406 ALTM shares.",
+    "terms": "2.406 ALTM shares a share",
+    "then": [
+     "Arcadium Lithium plc was acquired by Rio Tinto (RIO) on 2025-03-06 - $5.85 in cash a share"
+    ],
+    "source": "https://www.sec.gov/Archives/edgar/data/1742924/000114036124000581/ny20017659x2_8k.htm",
+    "checked": "2026-12-30",
+    "sure": true
+   }
+  }
+ }
+}
