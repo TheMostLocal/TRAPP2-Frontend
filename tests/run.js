@@ -1107,7 +1107,7 @@ test('Z316 a source is down: the page names it and shows the rest', async () => 
 test('Z316 the page is reachable, and the Earnings pages say whose date it is', () => {
   const h = src('index.html'), n = src('navgroups.js'), e = src('earnings.js');
   assert.ok(h.includes('data-panel="calendar"') && h.includes('id="calendar-mount"') && n.includes("['calendar', 'Calendar']") && n.includes("tab === 'calendar'"));
-  assert.ok(h.indexOf('calendar.js?v=') > h.indexOf('planning.js?v=') && /navgroups\.js\?v=20260615z316/.test(h) && /earnings\.js\?v=20260615z3(1[6-9]|[2-9]\d)/.test(h))   // z340: the module moved on (≥ z316);
+  assert.ok(h.indexOf('calendar.js?v=') > h.indexOf('planning.js?v=') && /navgroups\.js\?v=20260615z3(1[6-9]|[2-9]\d)/.test(h) && /earnings\.js\?v=20260615z3(1[6-9]|[2-9]\d)/.test(h))   // z340 / z349: the modules moved on (≥ z316);
   assert.ok(e.includes('setBy(nx.status)') && e.includes("u.st === 'c' ? 'confirmed' : 'estimated'"));
 });
 
@@ -4585,6 +4585,121 @@ test("Z345 Supabase keys (STATUS ⏰ 168 (a)): the key always on apikey; Bearer 
   }
   const app = src('app.js');
   assert.ok(!/'Authorization': `Bearer \$\{anon\}`|Bearer \$\{bearer \|\| anon\}|Bearer \$\{sess \? sess\.access_token : anon\}/.test(app), 'app.js: no unconditional anon Bearer');
+});
+
+// ------------------------------------------------------------------------------------------------ z349 ---
+// risk.js in a sandbox. `over` adds or replaces globals (the app's own functions are plain window functions).
+function riskTab(over = {}) {
+  const vm = require('vm'), els = {};
+  const el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', hidden: false, dataset: {}, clientWidth: 640, offsetWidth: 640, isConnected: true, setAttribute() {}, focus() {}, addEventListener() {}, contains: () => false, querySelectorAll: () => [], querySelector: () => null });
+  const store = {}, sb = Object.assign({ console: { log() {}, warn() {} }, setTimeout, clearTimeout, Date, Math, JSON, Promise, Float64Array, fetch: async () => ({ ok: false }),
+    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } },
+    document: { getElementById: el, createElement: () => ({}), head: { appendChild() {} }, activeElement: null }, innerWidth: 1280, addEventListener() {} }, over);
+  sb.window = sb; vm.createContext(sb); vm.runInContext(src('risk.js'), sb);
+  return { T: sb.RiskTab, M: sb.RiskTab._math, els, el, store, sb };
+}
+const cycle = (pattern, n) => Float64Array.from({ length: n }, (_, i) => pattern[i % pattern.length]);
+
+test('Z349 Risk maths against known answers: volatility, the 1-in-20 day, independent bets, risk shares, beta', () => {
+  const { M } = riskTab(), n = 252, days = Array.from({ length: n + 1 }, (_, i) => 'd' + i), leg = (t, w, r) => ({ t, n: t, g: t, w, r });
+  // +1 % / -1 % every other day: sd = 1 % x sqrt(n / (n - 1)), a year = x sqrt(252)
+  near(M.vol(cycle([.01, -.01], n)).sd, .01 * Math.sqrt(252 / 251) * Math.sqrt(252), 1e-12);
+  // 1..100 bps of loss and gain: a steady drift changes nothing, the 5th percentile is where it should be
+  const ramp = Float64Array.from({ length: 201 }, (_, i) => (i - 100) / 1e4);
+  near(M.badDay(ramp), .009, 1e-12); near(M.badDay(ramp.map(x => x + .003)), .009, 1e-12, 'drift taken out');
+  // the Holy Grail curve: sqrt((1 + (n - 1) rho) / n) - 15 unrelated bets leave 25.8 % (a 74 % cut, SR-172), at 60 % alike 79 %
+  near(M.left(15, 0), 1 / Math.sqrt(15), 1e-12); near(1 - M.left(15, 0), .742, .0005); near(M.left(15, .6), Math.sqrt(9.4 / 15), 1e-12);
+  // four orthogonal series (Hadamard rows), equal weight: exactly four bets, half the risk of one, each a quarter of it
+  const s = .01, H4 = [[1, -1, 1, -1], [1, 1, -1, -1], [1, -1, -1, 1]], mk = cycle([s, s, s, s, -s, -s, -s, -s], n);
+  let m = M.measure([...H4.map((h, i) => leg('A' + i, .25, cycle(h.map(x => x * s), n))), leg('MK', .25, mk)], mk, days, n);
+  near(m.bets, 4, .02); near(m.left, .5, .002); m.legs.forEach(l => near(l.risk, .25, .005)); near(m.legs.reduce((a, l) => a + l.risk, 0), 1, 1e-9, 'the shares add up');
+  // the same thing twice is one bet; long and short the same thing is no risk; twice the market has beta 2, R2 1
+  m = M.measure([leg('X', .5, mk), leg('Y', .5, mk)], mk, days, n); near(m.bets, 1, 1e-9); near(M.corr(m.legs[0], m.legs[1]), 1, 1e-9);
+  m = M.measure([leg('X', .5, mk), leg('Y', -.5, mk)], mk, days, n); near(m.V.sd, 0, 1e-12); assert.ok(m.legs.every(l => l.risk === 0));
+  m = M.measure([leg('L', 1, mk.map(x => 2 * x))], mk, days, n); near(m.beta, 2, 1e-9); near(m.r2, 1, 1e-9); near(m.V.sd, 2 * M.vol(mk).sd, 1e-9);
+  // a hedge lowers the risk: its share is negative and the shares still add to one
+  m = M.measure([leg('L', 1, mk.map((x, i) => x + H4[0][i % 4] * s)), leg('S', -.3, mk)], mk, days, n); assert.ok(m.legs[1].risk < 0); near(m.legs[0].risk + m.legs[1].risk, 1, 1e-9);
+});
+
+test('Z349 Risk: too little history says so - no 1-in-20 under 100 days, no 1-in-100 under 500, no name under 60', () => {
+  const { M } = riskTab(), N = 1260, days = Array.from({ length: N + 1 }, (_, i) => 'd' + i), mk = cycle([.01, -.01, .02, -.015], N), leg = (t, r) => ({ t, n: t, g: 'G', w: .5, r });
+  const at = n => M.measure([leg('A', mk)], mk, days, n);
+  assert.strictEqual(at(63).bad, null); assert.ok(at(252).bad > 0); assert.strictEqual(at(252).bad99, null); assert.ok(at(1260).bad99 > 0);
+  const young = k => mk.map((x, i) => (i < N - k ? NaN : 1.5 * x));
+  let m = M.measure([leg('A', mk), leg('NEW', young(40))], mk, days, 252); assert.deepStrictEqual([m.names, m.out.length, m.out[0].t], [1, 1, 'NEW'], '40 days: left out');
+  m = M.measure([leg('NEW', young(100))], mk, days, 252); assert.deepStrictEqual([m.names, m.young], [1, 1]); near(m.beta, .75, 1e-9, 'half the money in a 1.5-beta name: before it listed it stands in at that beta');
+  assert.deepStrictEqual([M.recordStats(Array(59).fill(.01)).sd, M.recordStats([...cycle([.01, -.01], 60)]).bad], [null, null]);
+  assert.ok(M.recordStats([...cycle([.01, -.01], 60)]).sd > 0 && M.recordStats([...cycle([.01, -.01], 100)]).bad > 0);
+});
+
+test('Z349 Risk: prices onto the calendar - a missing day keeps the last close, a 10x jump is a units mix-up, a rally before listing is unknown', () => {
+  const { M } = riskTab(), h = [{ d: '2026-01-02', c: 100 }, { d: '2026-01-06', c: 110 }, { d: '2026-01-07', c: 11000 }, { d: '2026-01-08', c: 11110 }];
+  const { r, own } = M.returnsOn(h, ['2026-01-05', '2026-01-06', '2026-01-07', '2026-01-08', '2026-01-09']);
+  near(r[0], .1, 1e-12); assert.strictEqual(r[1], 0); near(r[2], .01, 1e-12); assert.strictEqual(r[3], 0); assert.strictEqual(own, 4);
+  const late = M.returnsOn(h, ['2025-12-30', '2025-12-31', '2026-01-02', '2026-01-05', '2026-01-06']); assert.ok(isNaN(late.r[0]) && isNaN(late.r[1])); near(late.r[3], .1, 1e-12);
+});
+
+test("Z349 Risk: VAL's own record is Bets' record - the same volatility, 1-in-20 day and drawdown from the same days", () => {
+  const { M } = riskTab(); let v = 1e5, seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - .5, series = [{ date: '2026-06-01', value: v, flow: 0 }];
+  for (let i = 1; i < 139; i++) { const flow = i === 20 ? 3429.07 : 0; v = v * (1 + rnd() * .03) + flow; series.push({ date: new Date(Date.UTC(2026, 5, 1 + i)).toISOString().slice(0, 10), value: v, flow }); }
+  const { botRiskMetrics } = load(['botRiskMetrics'], { globals: { _botCloseCache: { X: [1] }, _botDailySeries: () => series, botMarkToMarket: () => ({ bets: [] }), BOT_STARTING_BANKROLL: 1e5, _botPriceOf: () => null,
+    botTickerLedger: () => ({ openPositions: [], totalRealized: 0, totalUnrealized: 0 }), botSettledStats: () => ({ closed: [], wins: [], losses: [], grossWin: 0, grossLoss: 0 }), _botSectorBreakdown: () => [], getHistoryForTicker: () => null } });
+  const bets = botRiskMetrics(null), mine = M.recordOf(series.map(p => ({ d: p.date, v: p.value, flow: p.flow })), null);
+  near(mine.sd, bets.annVol, 1e-12); near(mine.bad, -bets.var95, 1e-12); near(mine.dd, bets.maxDD, 1e-12); assert.strictEqual(mine.n, 138);
+  // a ledger with weekends and a Saturday deposit: the deposit is never a gain, and lands on Monday
+  const r = M.recordOf([{ d: 'fri', v: 1000 }, { d: 'sat', v: 1500, flow: 500 }, { d: 'mon', v: 1515 }], new Set(['fri', 'mon'])); near(r.days[0], .015, 1e-12); assert.strictEqual(r.n, 1);
+});
+
+test('Z349 Risk: positions - shorts are negative, options count at delta and cap at what they are worth, a cents quote is not 100x', () => {
+  const { T } = riskTab({ getStockbookRow: () => null, classifyAsset: () => 'equity' }), px = { LLY: 1000, TSLA: 400, KO: 100, 'CT=F': 83.55, SHEL: 95 }, P = Object.fromEntries(T._books.botPositions([
+    { status: 'open', ticker: 'LLY', direction: 'long', shares: 5, entryPrice: 900, sector: 'Healthcare', name: 'Eli Lilly and Company' },
+    { status: 'open', ticker: 'TSLA', direction: 'short', shares: 10, entryPrice: 410, name: 'Tesla, Inc.' },
+    { status: 'open', ticker: 'CT=F', direction: 'long', shares: 1000, entryPrice: .91 },
+    { status: 'open', ticker: 'KO', direction: 'long', instrument: 'option', optionContracts: 2, optionDelta: .6, optionMark: 7.5, optionPremium: 8.95, entryPrice: 96 },
+    { status: 'open', ticker: 'SHEL', direction: 'long', instrument: 'option', optionContracts: 6, optionDelta: .2, optionMark: -1.25, optionCredit: true, optionWidth: 5, entryPrice: 99 },
+    { status: 'closed', ticker: 'NVDA', direction: 'long', shares: 99, entryPrice: 1 }], 1e5, t => px[t]).map(p => [p.t, p]));
+  assert.strictEqual(Object.keys(P).length, 5); near(P.LLY.w, .05, 1e-12); near(P.TSLA.w, -.04, 1e-12); near(P['CT=F'].w, .008355, 1e-12);
+  near(P.KO.w, 200 * .6 * 100 / 1e5, 1e-12); near(P.KO.cap, .015, 1e-12); near(P.SHEL.cap, 600 * 3.75 / 1e5, 1e-12, 'a credit spread loses its width less what is left of the credit');
+  assert.strictEqual([P.LLY.n, P.LLY.g, P.TSLA.n].join('|'), 'Eli Lilly|Health care|Tesla');
+  // a made-up account: $20,000 cash, 100 shares at $50, 20 short at $100, two bought calls worth $3 a share
+  const row = { ZZA: { price: 50 }, ZZB: { price: 100 }, ZZC270618C00050000: { price: 3 }, ZZC: { price: 52 } };
+  const R = riskTab({ getStockbookRow: t => row[t] || null, classifyAsset: () => 'equity', positionMultiplier: e => (/\d{8}$/.test(e.ticker) ? 100 : 1) }).T._books.portfolioPositions([
+    { position: 'Long', ticker: 'ZZA', qty: 100, costBasis: 40 }, { position: 'Short', ticker: 'ZZB', qty: 20, costBasis: 90 }, { position: 'Long', ticker: 'ZZC270618C00050000', qty: 2, costBasis: 4 },
+    { position: 'Watching', ticker: 'ZZD', qty: 5, costBasis: 1 }, { position: 'Sold', ticker: 'ZZA', qty: 5, costBasis: 1 }], 20000, t => row[t] && row[t].price, '2026-12-29');
+  near(R.eq, 20000 + 5000 - 2000 + 600, 1e-9, 'net equity as the Portfolio tab counts it'); assert.strictEqual(R.pos.length, 3); near(R.pos[0].w, 5000 / R.eq, 1e-12); near(R.pos[1].w, -2000 / R.eq, 1e-12);
+  assert.ok(R.pos[2].t === 'ZZC' && R.pos[2].no === 'no delta' && R.pos[2].w === 0, 'no closes yet: the option is left out and said so');
+  const { M } = riskTab(); near(M.bsDelta(true, 100, 100, 1, .2, .05), .6368, 1e-4, 'Hull: at the money, 20 %, 5 %'); near(M.bsDelta(false, 100, 100, 1, .2, .05), -.3632, 1e-4);
+});
+
+test('Z349 Risk: past crashes - a bought option stops at its premium, a name without prices stands in at beta, another market\'s holiday uses the close before', () => {
+  const { M } = riskTab(), two = (a, b) => [{ d: '2020-02-19', c: a }, { d: '2020-03-23', c: b }], spy = two(100, 66), h = { A: two(10, 5), OLD: [{ d: '2020-02-18', c: 10 }, { d: '2020-03-20', c: 8 }], NEW: [{ d: '2024-01-02', c: 1 }], X: [] };
+  const run = pos => M.stress(pos, t => h[t], t => ({ NEW: 2, A: 1 }[t]), spy);
+  let e = run([{ t: 'A', w: .5 }]); assert.strictEqual(e.length, 1); near(e[0].spx, -.34, 1e-12); near(e[0].book, -.25, 1e-12);
+  near(run([{ t: 'A', w: .5, cap: .02 }])[0].book, -.02, 1e-12); near(run([{ t: 'A', w: -.5 }])[0].book, .25, 1e-12, 'a short gains');
+  e = run([{ t: 'NEW', w: .1 }, { t: 'OLD', w: .1 }, { t: 'X', w: .4 }])[0]; near(e.book, -.068 - .02, 1e-12); assert.deepStrictEqual([e.fb, e.of], [1, 2]);
+});
+
+test('Z349 Risk: without the key the portfolio, the index and Quant are never read, and the page says only that they are private', async () => {
+  const read = [], spy = n => () => { read.push(n); return []; }, day0 = Date.UTC(2021, 0, 1);
+  const hist = Array.from({ length: 1400 }, (_, i) => ({ d: new Date(day0 + i * 864e5).toISOString().slice(0, 10), c: 100 + (i % 7) }));
+  const world = owner => riskTab({ isOwnerDevice: () => owner, loadPortfolio: spy('portfolio'), getCashPosition: () => { read.push('cash'); return 1; }, getGoodGlobeIndexEntries: spy('index'), getStockbookRow: () => ({ sector: 'Technology' }), classifyAsset: () => 'equity',
+    fetch: async u => { read.push('quant ' + u); return { ok: false }; }, loadBotState: () => ({ bets: [{ status: 'open', ticker: 'AAA', direction: 'long', shares: 10, entryPrice: 100 }] }), botBookValue: () => ({ cash: 9000, openMarketValue: 1000 }),
+    botRiskMetrics: () => ({ closesIn: true, annVol: .1, var95: -.01 }), _botDailySeries: () => [], _botClosesLoading: false, _botCloseCache: { AAA: 1 },
+    VChart: { fetchDaily: async () => hist, indexDaily: async () => { read.push('index'); return { points: [], members: [] }; }, accountSeries: async () => { read.push('ledger'); return null; } } });
+  let w = world(false); w.T.render(w.el('risk-mount')); await new Promise(r => setTimeout(r, 60));
+  assert.deepStrictEqual(read, [], 'nothing private read or fetched'); assert.strictEqual(w.T._books.BOOK.val.state, 'ready');
+  const rows = w.els['rk-rows'].innerHTML; assert.strictEqual((rows.match(/Opens only with the key/g) || []).length, 3); assert.ok(/data-book="val"/.test(rows) && /data-book="build"/.test(rows) && !/data-book="(idx|prt|quant)"/.test(rows));
+  w = world(true); w.T.render(w.el('risk-mount')); await new Promise(r => setTimeout(r, 60)); assert.ok(['portfolio', 'index'].every(x => read.includes(x)) && read.some(x => /TRAPP2-QUANT/.test(x)));
+  assert.ok(!/Opens only/.test(w.els['rk-rows'].innerHTML));
+});
+
+test('Z349 Risk: the old calculator is out, its saved rows open under Build your own, and the tab is wired', () => {
+  const { T } = riskTab(), old = T._books.fromOld(JSON.stringify({ legs: [{ name: 'GME · GameStop', weight: 25 }, { name: 'AAPL — Apple Inc', weight: 50 }, { name: 'Trend Following', weight: 12.5 }, { name: 'GME · GameStop', weight: 5 }] }), t => ['GME', 'AAPL'].includes(t));
+  assert.strictEqual(JSON.stringify(old), JSON.stringify({ legs: [{ t: 'GME', w: .3 }, { t: 'AAPL', w: .5 }], lost: 1 })); assert.strictEqual(T._books.fromOld('not json', () => true).legs.length, 0);
+  const app = src('app.js'), html = src('index.html');
+  assert.ok(!/renderHolyGrailChart|RISK_PRESETS|state\.risk\b/.test(app + src('derived.js')) && !/risk-comp-corr|holy-grail-svg/.test(html), 'no sliders, presets or typed returns');
+  assert.ok(app.includes("window.RiskTab.render(document.getElementById('risk-mount'))") && html.includes('<div id="risk-mount"></div>'));
+  assert.ok(html.indexOf('risk.js?v=') > html.indexOf('derived.js?v=') && html.indexOf('risk.js?v=') > html.indexOf('charts.js?v='));
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
