@@ -12,6 +12,8 @@
    Columns sort like the Stock Book: text A→Z first, numbers high→low first.
    z208: a chain TRAPP2-OPTIONS fetched with no live quotes (summary noQuotes - Yahoo's overnight answers: bid = ask = 0
    and placeholder IVs) shows no IV, move, rank, skew or slope (amber quotes cell, hover says why); it sorts last.
+   z361 (SR-229): an expected move runs to the listed expiry closest to 30 days out - 16 days for most names, 30 for some,
+   79 for a few - so its days stand beside it, and the column sorts on each move put on 30 days, not on unlike numbers.
    ========================================================================== */
 (function () {
   'use strict';
@@ -33,16 +35,18 @@
     const [summ, man] = await Promise.all([get('summary.json'), get('manifest.json')]);
     const st = (summ && summ.tickers) || {};
     const all = new Set([...((man && man.tickers) || []), ...Object.keys(st)].map(t => String(t).toUpperCase()).filter(t => t !== 'RUN_REPORT' && !t.startsWith('_')));
+    const at = (summ && Date.parse(summ.asOf)) || Date.now();       // the summary counts its days from here
     const rows = [...all].map(t => {
-      const s = st[t] || {};
+      const s = st[t] || {}, m30 = s.expectedMove30Pct != null, near = m30 ? null : dteOf(s.nearestExpiry, at);
       return { ticker: t, spot: num(s.spot), iv: num(s.atmIv30 != null ? s.atmIv30 : s.atmIv), ivBasis: s.atmIv30 != null ? `${s.dte30 || 30}-day` : (s.nearestExpiry ? `nearest (${s.nearestExpiry})` : ''),
-               move: num(s.expectedMove30Pct != null ? s.expectedMove30Pct : s.expectedMovePct), rank: num(s.ivRank && s.ivRank.rank), rankN: s.ivRank ? s.ivRank.n : null,
+               move: num(m30 ? s.expectedMove30Pct : s.expectedMovePct), moveDays: m30 ? num(s.dte30) || 30 : near == null ? null : Math.max(1, near), rank: num(s.ivRank && s.ivRank.rank), rankN: s.ivRank ? s.ivRank.n : null,
                skew: num(s.skew25), slope: num(s.termSlope), pcoi: num(s.putCallOI), pain: num(s.maxPain), quality: num(s.quoteQualityPct),
                unusual: Array.isArray(s.unusual) ? s.unusual.length : null, expiries: num(s.expiries), asOf: s.asOf ? Date.parse(s.asOf) : null, hasRead: !!st[t],
                noQ: !!s.noQuotes };
     });
     // z208: no live quotes behind the chain - its volatility figures are not readings
     rows.forEach(r => { if (r.noQ) { r.iv = r.move = r.rank = r.skew = r.slope = null; } });
+    rows.forEach(r => { r.move30 = moveOn30(r.move, r.moveDays); });
     // z341: every unusual print across the chains, with the ticker's spot (the summary's own list per ticker)
     // z350 (SR-179): a chain left over from an earlier session says so, and its prints aren't today's
     const sessOf = s => (s && s.session) || (s && s.asOf ? etDay(Date.parse(s.asOf)) : null);
@@ -63,7 +67,9 @@
   const STYLES = [['short', 'Short-dated', 0, 7], ['swing', 'Swing', 8, 45], ['position', 'Position', 46, 180], ['leaps', 'LEAPS', 181, 1e9]];
   // z350: days counted on New York's calendar, and an expiry is over at its day's close (the chain page's rule, app.js)
   const etDay = ms => { try { return new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); } catch (e) { return new Date(ms).toISOString().slice(0, 10); } };
-  const dteOf = iso => { const d = Date.parse(String(iso || '').slice(0, 10) + 'T00:00:00Z'); return isFinite(d) ? Math.round((d - Date.parse(etDay(Date.now()) + 'T00:00:00Z')) / 864e5) : null; };
+  const dteOf = (iso, at = Date.now()) => { const d = Date.parse(String(iso || '').slice(0, 10) + 'T00:00:00Z'); return isFinite(d) ? Math.round((d - Date.parse(etDay(at) + 'T00:00:00Z')) / 864e5) : null; };
+  // z361: a move grows with the square root of its days, so this is the same volatility over 30 of them
+  const moveOn30 = (move, days) => (move == null || !(days > 0) ? null : move * Math.sqrt(30 / days));
   const isLive = iso => { const n = dteOf(iso); return n != null && (n > 0 || (n === 0 && (typeof _optDayOver !== 'function' || !_optDayOver()))); };
   const styleOf = dte => (dte == null ? null : (STYLES.find(([, , lo, hi]) => dte >= lo && dte <= hi) || [])[0] || null);
   const styleName = k => ((STYLES.find(x => x[0] === k) || [])[1] || '—');
@@ -160,7 +166,7 @@
       case 'ticker': return `<button type="button" data-oh-x="${esc(r.ticker)}" title="Its contracts: unusual and most traded by style" style="background:none;border:none;color:var(--ink-dim);cursor:pointer;padding:0 4px 0 0;font-size:10px">${S.open.has(r.ticker) ? '▾' : '▸'}</button><a href="#" data-oh-open="${esc(r.ticker)}" style="color:var(--amber);font-weight:700;text-decoration:none;border-bottom:1px dotted var(--amber)">${esc(r.ticker)}</a>`;
       case 'spot': return r.spot == null ? '—' : '$' + r.spot.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       case 'iv': return r.iv == null ? '—' : `<span title="${esc(r.ivBasis)}">${pct1(r.iv)}</span>`;
-      case 'move': return r.move == null ? '—' : '±' + r.move.toFixed(2) + '%';
+      case 'move': return r.move == null ? '—' : `<span title="${r.moveDays ? `By the expiry closest to 30 days out, ${r.moveDays} day${r.moveDays === 1 ? '' : 's'} away.${r.moveDays === 30 ? '' : ` Over 30 days it would be ±${r.move30.toFixed(2)}%, and the column sorts on that.`}` : 'The file does not say how many days it covers, so it sorts last.'}">±${r.move.toFixed(2)}%${r.moveDays ? ` <span style="color:var(--ink-faint)">in ${r.moveDays}d</span>` : ''}</span>`;
       case 'rank': return r.rank != null ? r.rank.toFixed(0) : `<span style="color:var(--ink-faint)" title="IV rank needs 20 days of surface history">${r.rankN != null ? r.rankN + '/20 d' : '—'}</span>`;
       case 'skew': return `<span style="color:${r.skew == null ? 'inherit' : r.skew > 0.03 ? 'var(--neg)' : r.skew < 0 ? 'var(--pos)' : 'inherit'}">${pts(r.skew)}</span>`;
       case 'slope': return `<span style="color:${r.slope != null && r.slope < -0.01 ? 'var(--neg)' : 'inherit'}">${pts(r.slope)}</span>`;
@@ -174,15 +180,22 @@
   }
   function sorted(rows) {
     const col = COLS.find(c => c[0] === S.sort) || COLS[0], isNum = col[2] === 'num';
-    const tk = (a, b) => a.ticker.localeCompare(b.ticker, undefined, { numeric: true });
+    const tk = (a, b) => a.ticker.localeCompare(b.ticker, undefined, { numeric: true }), key = S.sort === 'move' ? 'move30' : S.sort;   // z361: like for like
     return rows.slice().sort((a, b) => {
-      const av = a[S.sort], bv = b[S.sort];
+      const av = a[key], bv = b[key];
       if (av == null && bv == null) return tk(a, b);
       if (av == null) return 1;
       if (bv == null) return -1;
       const c = isNum ? av - bv : String(av).localeCompare(String(bv), undefined, { sensitivity: 'base', numeric: true });
       return (S.dir === 'desc' ? -c : c) || tk(a, b);
     });
+  }
+
+  // z361: the printed moves are not in order when the rows run to different days, so the page says what the order is
+  function sortNote(rows) {
+    if (S.sort !== 'move') return '';
+    const d = rows.filter(r => r.move != null && r.moveDays).map(r => r.moveDays), lo = Math.min(...d), hi = Math.max(...d);
+    return d.length && lo !== hi ? `<div id="oh-sortnote" style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin:0 0 8px;line-height:1.5">Sorted as if every expected move ran 30 days. The moves shown cover ${lo} to ${hi} days, so they won't read in order.</div>` : '';
   }
 
   async function render(host, opts) {
@@ -207,12 +220,12 @@
         </div>
         <div id="oh-msg" style="font-size:10px;color:var(--ink-dim);margin-top:6px">${d.ok ? 'Tap a ticker for its full chain (Valuation → Options): Greeks, IV surface, Find a contract.' : '<span style="color:var(--red)">Couldn\'t reach TRAPP2-OPTIONS — check the connection and refresh.</span>'}</div>
       </div>
-      <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="sb-table" style="width:100%;min-width:760px">
+      ${sortNote(all)}<div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="sb-table" style="width:100%;min-width:760px">
         <thead><tr>${COLS.map(([k, l]) => `<th class="sortable" data-oh-sort="${k}" style="cursor:pointer;white-space:nowrap">${l}${icon(k)}</th>`).join('')}</tr></thead>
         <tbody>${rows.map(r => `<tr data-oh-row="${esc(r.ticker)}">${COLS.map(([k]) => `<td style="white-space:nowrap">${cell(r, k)}</td>`).join('')}</tr>${S.open.has(r.ticker) ? `<tr data-oh-xrow="${esc(r.ticker)}"><td colspan="${COLS.length}" style="background:var(--bg-elev)"><div style="font-size:10px;color:var(--ink-faint)">Loading ${esc(r.ticker)}'s contracts…</div></td></tr>` : ''}`).join('') || `<tr><td colspan="${COLS.length}" style="color:var(--ink-faint)">No ticker matches "${esc(S.q)}".</td></tr>`}</tbody>
       </table></div>
       ${all.length > rows.length ? `<div style="margin-top:8px;display:flex;gap:8px;align-items:center;font-family:var(--mono);font-size:10px;color:var(--ink-dim)">Showing ${rows.length} of ${all.length} - filter or sort to narrow, or <button class="btn btn-ghost" id="oh-more" style="padding:3px 9px;font-size:10px">show ${Math.min(300, all.length - rows.length)} more</button></div>` : ''}
-      <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px;line-height:1.5">ATM IV: at-the-money implied volatility from mid prices on the parity forward (30-day expiry when available, else the nearest) · expected move: ±1 standard deviation to that expiry · IV rank: today's ATM IV within its own history (needs 20 days) · 25Δ skew: put wing − call wing (positive = downside demand) · term slope: 90-day − 30-day ATM IV (negative = inverted, near-term stress) · quotes: share of clean two-sided quotes · unusual: strikes trading ≥ 500 contracts and ≥ 2× open interest.</div>`;
+      <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:6px;line-height:1.5">ATM IV: at-the-money implied volatility from mid prices on the parity forward (the listed expiry closest to 30 days out) · expected move: ±1 standard deviation by that expiry, with its days beside it; the column sorts on every move put on 30 days (move × √(30 ÷ days)) · IV rank: today's ATM IV within its own history (needs 20 days) · 25Δ skew: put wing − call wing (positive = downside demand) · term slope: 90-day − 30-day ATM IV (negative = inverted, near-term stress) · quotes: share of clean two-sided quotes · unusual: strikes trading ≥ 500 contracts and ≥ 2× open interest.</div>`;
     host.querySelectorAll('[data-oh-sort]').forEach(th => th.onclick = () => {
       const k = th.dataset.ohSort, isNum = (COLS.find(c => c[0] === k) || [])[2] === 'num';
       if (S.sort === k) S.dir = S.dir === 'asc' ? 'desc' : 'asc'; else { S.sort = k; S.dir = isNum ? 'desc' : 'asc'; }
@@ -272,5 +285,5 @@
   }
 
   window.OptionsHub = { render, load, openChain, _state: S };
-  if (typeof window !== 'undefined') window._optionsHub = Object.assign(window._optionsHub || {}, { contractsOf, popularByStyle, isUnusual, styleOf, moneyness, boardHtml, detailHtml, _S: S });   // z341: for the tests
+  if (typeof window !== 'undefined') window._optionsHub = Object.assign(window._optionsHub || {}, { contractsOf, popularByStyle, isUnusual, styleOf, moneyness, boardHtml, detailHtml, moveOn30, cell, sorted, sortNote, _S: S });   // z341: for the tests
 })();
