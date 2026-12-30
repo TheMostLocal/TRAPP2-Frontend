@@ -211,7 +211,7 @@
   function row(r) {
     const s = SEV[r.sev], on = r.card && st.card === r.id, q = on ? loadReviewQueue().find(x => x && x.id === r.card) : null;
     const f = r.filing, link = f && /^https:\/\/www\.sec\.gov\/[\w./-]+$/.test(f.url || '') ? `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">Open the ${esc(f.form || 'filing')}${f.filed ? ` filed ${esc(day(f.filed))}` : ''} ↗</a>` : '';
-    const nums = (r.nums || []).filter(x => x[1] != null);
+    const nums = on ? [] : (r.nums || []).filter(x => x[1] != null);     // open: the card has them
     return `<div class="fl-r" style="--c:${s[2]}" data-fl="${esc(r.id)}">
       <div class="fl-t${r.t ? '' : ' a'}">${esc(r.t || r.area || '')}</div>
       <div class="fl-b"><div class="fl-co"><u>${s[0]} ${s[1]}</u>${esc(r.co)}</div>${r.say ? `<div class="fl-s">${esc(r.say)}</div>` : ''}
