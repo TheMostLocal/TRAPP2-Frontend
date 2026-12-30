@@ -25,7 +25,7 @@
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.ReviewUndo || !window.ReviewLog) return;
-  const L = window.ReviewLog, VER = 'z402';
+  const L = window.ReviewLog, VER = 'z407';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const js = s => esc(String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
   const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`;
@@ -158,7 +158,7 @@
       savePosts(loadPosts().filter(p => !(p.text === it.text && Math.abs(Date.parse(p.acceptedAt) - Date.parse(r.at)) < 5000)));
       return a === 'bullish' || a === 'bearish' ? 'What the model learned from it stays in the lexicon.' : '';
     }
-    if (r.k === 'newticker' && a === 'yes') return 'If its line is already in tickers.txt, it stays there.';
+    if (r.k === 'newticker' && a === 'yes') return 'If it already went into a book by itself, its line goes out again by itself, unless a trader holds it. A line you pasted stays.';
     return '';
   }
   function fixBack(key, before, upTo) {         // an article's fix as it was before the answer; with none before, its deletion travels (recordXtrappTombstone)

@@ -6352,7 +6352,7 @@ const Z376 = {
 test('Z376 a new ticker\'s card: the company, its size, how many stories, their links; one tap answers it and keeps the record', () => {
   const Z = Z376, d = reviewDevice({ queue: [Z.adsk, Z.ctas, Z.ivvx, Z369.person] }), N = d.NewTickers;
   let h = N.card(Z.adsk);
-  assert.ok(h.includes('<b>ADSK</b> Autodesk, Inc.') && h.includes('Nasdaq · stock · $64.2B') && h.includes('Named in 2 separate stories. No book has it.'), h);
+  assert.ok(h.includes('<b>ADSK</b> Autodesk, Inc.') && h.includes('Nasdaq · stock · $64.2B') && h.includes('Named in 2 separate stories. No book has it.') && h.includes('Accept puts it into TRAPP2-3 by itself.'), h);
   assert.ok(h.includes('Autodesk (ADSK) &lt;b&gt;CEO&lt;/b&gt; on AI') && !h.includes('<b>CEO') && !h.includes('a"b') && h.includes('href="https://example.com/2"') && h.includes('Reuters, Dec 28'), 'the evening before in New York: ' + h);
   assert.ok(h.includes("NewTickers.answer('newticker:ADSK','yes')") && h.includes('>✓ Accept<') && h.includes('>✕ Decline<') && !h.includes('Reviewed'));
   h = N.card(Z.ctas);
@@ -6372,7 +6372,7 @@ test('Z376 a new ticker\'s card: the company, its size, how many stories, their 
   const r = d.loadReviewResolved();
   assert.deepStrictEqual(Object.keys(r).sort(), ['newticker:ADSK', 'newticker:ADSK#yes', 'newticker:CTAS', 'newticker:CTAS#no']);
   const log = d.log();
-  assert.deepStrictEqual(log.map(x => [x.id, x.k, x.t, x.v, x.a, x.w]), [['newticker:ADSK', 'newticker', 'ADSK', 'yes', 'yes', 'Accepted, goes in TRAPP2-3'], ['newticker:CTAS', 'newticker', 'CTAS', 'no', 'no', 'Not for the app']]);
+  assert.deepStrictEqual(log.map(x => [x.id, x.k, x.t, x.v, x.a, x.w]), [['newticker:ADSK', 'newticker', 'ADSK', 'yes', 'yes', 'Accepted, goes into TRAPP2-3 by itself'], ['newticker:CTAS', 'newticker', 'CTAS', 'no', 'no', 'Not for the app']]);
   assert.ok(log[0].q === Z.adsk.label && log[0].x.startsWith('Nasdaq stock, $64.2B'), 'what was asked and what the card showed');
   assert.strictEqual(d.ReviewLog.absorb(), 0, 'the #yes / #no beside the decision makes no second row');
   assert.deepStrictEqual([...d.loadReviewQueue()].map(x => x.id), [Z.ivvx.id, Z369.person.id]);
@@ -6383,36 +6383,87 @@ test('Z376 accept or decline all: one press, one record that lists them; the oth
   d.tick(); d.appConfirm = async () => false; await d.NewTickers.answerAll('yes');
   assert.strictEqual(d.loadReviewQueue().length, 4, 'not confirmed: nothing answered');
   d.appConfirm = async t => { d.asked = t; return true; }; await d.NewTickers.answerAll('yes');
-  assert.ok(/Accept all 3 new tickers\?/.test(d.asked) && /nothing is added until you do/.test(d.asked), d.asked);
+  assert.ok(/Accept all 3 new tickers\?/.test(d.asked) && /into the book of its sector by itself, at most 800 tickers a book/.test(d.asked) && /put it back under Answered/.test(d.asked), d.asked);
   assert.deepStrictEqual([...d.loadReviewQueue()].map(x => x.id), [Z369.person.id]);
   const l = d.log(), r = d.loadReviewResolved();
-  assert.ok(l.length === 1 && l[0].how === 'bulk' && l[0].w === 'Accepted, goes in TRAPP2-3' && l[0].items.map(x => x.t).join() === 'ADSK,CTAS,IVVX', JSON.stringify(l));
+  assert.ok(l.length === 1 && l[0].how === 'bulk' && l[0].w === 'Accepted, goes into TRAPP2-3 by itself' && l[0].items.map(x => x.t).join() === 'ADSK,CTAS,IVVX', JSON.stringify(l));
   assert.ok(['ADSK', 'CTAS', 'IVVX'].every(t => r[`newticker:${t}`] && r[`newticker:${t}#yes`]) && d.ReviewLog.absorb() === 0);
 });
 
-test('Z376 accepted tickers wait on a card with the lines to paste, until the file or a book has them; owner only', async () => {
-  const at = '2026-12-30T19:00:00.000Z', later = '2026-12-31T19:00:00.000Z';
+test('Z407 an accepted ticker goes in by itself: the card follows it to its book, and is gone once the app has it; owner only', async () => {
+  const at = '2026-12-30T18:30:00.000Z', later = '2026-12-31T19:00:00.000Z';                       // Wednesday 1:30 PM in New York; the device's clock says 2:00 PM
   const d = reviewDevice({ resolved: { 'newticker:ADSK': at, 'newticker:ADSK#yes': at, 'newticker:CTAS#yes': at, 'newticker:DKNG#yes': at, 'newticker:DKNG#no': later, 'newticker:ZZZ<b>#yes': at, 'holder:TSLA:elon-musk#yes': at } }), N = d.NewTickers;
   assert.deepStrictEqual(Array.from(N.accepted()), ['ADSK', 'CTAS'], 'a later no takes it off');
-  d.urls = []; d.fetch = async u => { d.urls.push(u); return { ok: true, status: 200, text: async () => '# TRAPP2-3 Tracked Tickers\nAAP\nCTAS   # uniforms\nZYXI\n' }; };
+  const rec = { _schema: 'valuatio-ticker-decisions/v1', decisions: { ADSK: { answer: 'accepted', name: 'Autodesk, <b>Inc.', sector: 'Technology', book: 'TRAPP2-6', at }, SAIC: { answer: 'accepted', book: 'TRAPP2-6' } } };
+  const lists = { 'TRAPP2-6': '# TRAPP2-6 Tracked Tickers\nABEV\nZVIA', 'TRAPP2-3': 'AAP\nZYXI\n' }, turn = async () => { for (let i = 0; i < 40; i++) await null; };
+  d.urls = [];
+  d.fetch = async u => { d.urls.push(u); const b = /TheMostLocal\/(TRAPP2[^/]*)\/main\/data\/tickers\.txt/.exec(u); return /decisions\.json/.test(u) ? { ok: true, status: 200, json: async () => rec } : { ok: !!(b && lists[b[1]]), status: 200, text: async () => lists[b[1]] }; };
   let h = N.toAdd();
-  assert.ok(h.includes('still to add · 2') && h.includes('ADSK\nCTAS</pre>') && h.includes('Copy 2 lines') && h.includes('https://github.com/TheMostLocal/TRAPP2-3/edit/main/data/tickers.txt'), h);
-  for (let i = 0; i < 9; i++) await null;
-  assert.strictEqual(d.urls.filter(u => /TRAPP2-3\/main\/data\/tickers\.txt/.test(u)).length, 1, 'read once, not on every redraw');
+  assert.ok(h.includes('Accepted · 2 on the way') && h.includes('<b style="color:var(--ink)">ADSK</b>') && h.includes('goes into the book of its sector') && /within the hour on a trading day, otherwise the next trading morning\. Nothing to paste\./.test(h) && !h.includes('<pre') && !h.includes('github.com'), h);
+  await turn();
+  const asked = () => d.urls.filter(u => /decisions\.json|tickers\.txt/.test(u)).length;
+  assert.strictEqual(asked(), 7, 'the answers and the six lists: ' + d.urls.join(' ')); N.toAdd(); await turn(); assert.strictEqual(asked(), 7, 'once, not on every redraw');
   h = N.toAdd();
-  assert.ok(h.includes('still to add · 1') && h.includes('>ADSK</pre>') && h.includes('which lists 3 tickers now') && N.copy() === 'ADSK', h);
-  d.state.stockbook = { rows: [{ ticker: 'ADSK' }] };
-  assert.strictEqual(N.toAdd(), '', 'a book has it');
-  d.state.stockbook = null; d.owner = false;
-  assert.strictEqual(N.toAdd(), '', 'a visitor sees none of it');
-  // the file can't be read: the card still stands
-  const e = reviewDevice({ resolved: { 'newticker:ADSK#yes': at } }); e.NewTickers.toAdd(); await null; await null; await null;
-  assert.ok(e.NewTickers.toAdd().includes('still to add · 1') && !e.NewTickers.toAdd().includes('which lists'));
+  assert.ok(h.includes('goes into TRAPP2-6') && h.includes('Autodesk, &lt;b&gt;Inc.') && h.includes('goes into the book of its sector'), h);
+  // its line is in the list, the price isn't in the app yet; you pasted the other one yourself, into another book
+  lists['TRAPP2-6'] += '\nADSK  # accepted in Review 2026-12-30 (z405)\n'; lists['TRAPP2-3'] += 'CTAS   # uniforms\n';
+  d.tick(6 * 60000); N.toAdd(); await turn();
+  assert.strictEqual(N.toAdd(), '', 'the app\'s own table isn\'t loaded: nothing to say yet');
+  d.state.stockbook = { rows: [{ ticker: 'KO' }] }; h = N.toAdd();
+  assert.ok(h.includes('Accepted · 2 in a list') && /ADSK<\/b> Autodesk[^<]* <span[^>]*>is in TRAPP2-6&#39;s list\. Its price comes|ADSK<\/b> Autodesk[^<]* <span[^>]*>is in TRAPP2-6's list\. Its price comes/.test(h) && /CTAS<\/b> <span[^>]*>is in TRAPP2-3's list/.test(h) && !h.includes('<pre'), h);
+  d.state.stockbook = { rows: [{ ticker: 'ADSK' }, { ticker: 'CTAS' }] };
+  assert.strictEqual(N.toAdd(), '', 'the app has them');
+  d.state.stockbook = { rows: [{ ticker: 'KO' }] }; d.tick(80 * 3600000);
+  assert.strictEqual(N.toAdd(), '', 'three days on, a listed one without a price is no news any more');
+  d.state.stockbook = null; d.owner = false; const v = reviewDevice({ resolved: { 'newticker:ADSK#yes': at }, owner: false });
+  assert.ok(N.toAdd() === '' && v.NewTickers.toAdd() === '', 'a visitor sees none of it');
   // answers from before the record existed, or from the other device: the right words
   const f = reviewDevice({ resolved: { 'newticker:ADSK': at, 'newticker:ADSK#yes': at, 'newticker:CTAS': at, 'newticker:CTAS#no': at } }); f.ReviewLog.absorb();
   assert.deepStrictEqual(f.log().map(x => [x.t, x.k, x.v, x.w]).sort(), [['ADSK', 'newticker', 'yes', 'Accepted'], ['CTAS', 'newticker', 'no', 'Not for the app']]);
   const ix = src('index.html');
-  assert.ok(ix.indexOf('src="newtickers.js?v=20260615z376"') > ix.search(/src="datareview\.js\?v=20260615z(376|39\d|4\d\d)"/) && /src="reviewlog\.js\?v=20260615z(376|3[89]\d|4\d\d)"/.test(ix));
+  assert.ok(ix.search(/src="newtickers\.js\?v=20260615z(40[7-9]|4[1-9]\d|[5-9]\d\d)"/) > ix.search(/src="datareview\.js\?v=20260615z(376|39\d|4\d\d)"/) && /src="reviewlog\.js\?v=20260615z(376|3[89]\d|4\d\d)"/.test(ix));
+});
+
+test('Z407 one that did not go in after six hours of trading days comes with its line to paste, as before, in its own book\'s file', async () => {
+  const at = '2026-12-30T18:30:00.000Z', turn = async () => { for (let i = 0; i < 40; i++) await null; };
+  const make = (resolved, rec) => {
+    const d = reviewDevice({ resolved }); d.marketHolidays = y => new Set(y === 2027 ? ['2027-01-01'] : []);
+    d.fetch = async u => (/decisions\.json/.test(u) ? { ok: !!rec, status: rec ? 200 : 404, json: async () => ({ _schema: 'valuatio-ticker-decisions/v1', decisions: rec }) } : { ok: true, status: 200, text: async () => 'AAP\nZYXI\n' });
+    return d;
+  };
+  const both = { 'newticker:ADSK#yes': at, 'newticker:CTAS#yes': at, 'newticker:SAIC#yes': at };
+  const d = make(both, { ADSK: { answer: 'accepted', book: 'TRAPP2-6' }, CTAS: { answer: 'accepted', book: 'TRAPP2-5' }, SAIC: { answer: 'accepted' } }), N = d.NewTickers;
+  assert.strictEqual(N.waited(at), 0); d.tick(5 * 3600000);                                          // 7 PM: five whole hours
+  assert.strictEqual(N.waited(at), 5); N.toAdd(); await turn();
+  assert.ok(N.toAdd().includes('3 on the way') && !N.toAdd().includes('<pre'));
+  d.tick(12 * 3600000); assert.strictEqual(N.waited(at), 5, 'the night doesn\'t count');              // 7 AM on the 31st
+  d.tick(3600000); N.toAdd(); await turn();
+  let h = N.toAdd();
+  assert.ok(h.includes('Accepted · 3 not in yet') && !h.includes('on the way'), h);
+  assert.ok(/These haven't gone in by themselves yet\. You can paste the lines at the end of TRAPP2-6's tickers\.txt/.test(h) && h.includes('ADSK\nSAIC</pre>') && h.includes('https://github.com/TheMostLocal/TRAPP2-6/edit/main/data/tickers.txt') && h.includes("NewTickers.copy('TRAPP2-6')"), h);
+  assert.ok(/This one hasn't gone in by itself yet\. You can paste the line at the end of TRAPP2-5's tickers\.txt/.test(h) && h.includes('>CTAS</pre>') && h.includes('https://github.com/TheMostLocal/TRAPP2-5/edit/main/data/tickers.txt'), h);
+  assert.ok(N.copy('TRAPP2-6') === 'ADSK\nSAIC' && N.copy('TRAPP2-5') === 'CTAS' && N.copy('TRAPP2-4') === '' && N.copy() === 'ADSK\nSAIC');
+  // a weekend and a holiday don't count: accepted on New Year's Eve at 5 PM, seen on Sunday evening
+  const e = make({ 'newticker:ADSK#yes': '2026-12-31T22:00:00.000Z' }, null); e.tick(4.4 * 86400000);
+  assert.strictEqual(new Date(e.Date.now()).toISOString().slice(0, 10), '2027-01-04'); assert.strictEqual(e.NewTickers.waited('2026-12-31T22:00:00.000Z'), 2);
+  e.NewTickers.toAdd(); await turn(); assert.ok(e.NewTickers.toAdd().includes('1 on the way'));
+  // nothing can be read: the way it was, with the line for the book new ones go to
+  e.tick(86400000); const quiet = e.NewTickers; assert.ok(!e.NewTickers.toAdd().includes('<pre') || e.NewTickers.state.at > 0); await turn();
+  h = quiet.toAdd(); assert.ok(h.includes('1 not in yet') && h.includes('>ADSK</pre>') && h.includes('/TRAPP2-6/edit/'), h);
+  // before the first read it says nothing about old ones: most of them went in long ago
+  const o = make({ 'newticker:ADSK#yes': '2026-11-02T15:00:00.000Z' }, { ADSK: { answer: 'accepted', book: 'TRAPP2-6', addedTo: 'TRAPP2-6', addedOn: '2026-11-02' } });
+  assert.strictEqual(o.NewTickers.toAdd(), ''); await turn(); assert.strictEqual(o.NewTickers.toAdd(), ''); assert.deepStrictEqual(Array.from(o.NewTickers.accepted()), []);
+});
+
+test('Z407 a hundred accepted at once stay readable, and a wrong book name in the feed is never shown', () => {
+  const at = '2026-12-30T18:30:00.000Z', ids = Array.from({ length: 30 }, (_, i) => `Q${String.fromCharCode(65 + i % 26)}${i > 25 ? 'X' : ''}`);
+  const d = reviewDevice({ resolved: Object.fromEntries(ids.map(t => [`newticker:${t}#yes`, at])) }), h = d.NewTickers.toAdd();
+  assert.ok(h.includes('30 on the way') && h.includes('and 18 more') && (h.match(/goes into the book of its sector/g) || []).length === 12);
+  const bad = Object.assign({}, Z376.adsk, { book: 'TRAPP2-6"><img>', sector: 'Technology' }), c = d.NewTickers.card(bad);
+  assert.ok(!c.includes('<img') && c.includes('Accept puts it into the book of its sector by itself.') && c.includes('$64.2B · Technology'), c);
+  const e = reviewDevice({ queue: [bad] }); e.said = []; e.flashStatus = m => e.said.push(m); e.NewTickers.answer(bad.id, 'yes');
+  assert.ok(e.said.join().includes('ADSK accepted. It goes into the book of its sector by itself') && e.log()[0].w === 'Accepted, goes into the book of its sector by itself');
+  assert.ok(!reviewDevice({ owner: false }).NewTickers.card(Z376.adsk).includes('Accept puts'), 'a visitor has nothing to accept');
 });
 
 test('Z377 seven books: every list of the data repos names TRAPP2-5 and TRAPP2-6, and a stock that moved is found in its new book', () => {
@@ -6600,7 +6651,7 @@ test('Z384 a press over many items: one of them or all of them go back, the rest
   d.ReviewLog.go('answered'); assert.ok(/Put all 40 back in Review/.test(d.html()));
   d.press('Put back in Review', 'newticker:T7'); assert.deepStrictEqual(d.q(), ['newticker:T7']); assert.strictEqual(d.loadReviewQueue()[0].name, 'Company 7');
   let h = d.html(); assert.ok(/Accepted · 39</.test(h) && /Put back · 1</.test(h) && /39 items of 40 in one press/.test(h) && !d.NewTickers.accepted().includes('T7') && d.NewTickers.accepted().length === 39);
-  d.press('Change to declined', 'newticker:T8'); h = d.html(); assert.ok(/Accepted · 38</.test(h) && /Declined · 1</.test(h) && /Before that: Accepted, goes in TRAPP2-3/.test(h));
+  d.press('Change to declined', 'newticker:T8'); h = d.html(); assert.ok(/Accepted · 38</.test(h) && /Declined · 1</.test(h) && /Before that: Accepted, goes into TRAPP2-3 by itself/.test(h));
   await d.press('Put all 38', 'newticker:'); assert.ok(d.q().length === 39 && !d.q().includes('newticker:T8')); assert.deepStrictEqual(JSON.parse(JSON.stringify(d.NewTickers.accepted())), []);
   h = d.html(); assert.ok(/Accepted · 0</.test(h) && /Declined · 1</.test(h) && /Put back · 39</.test(h)); assert.strictEqual(d.log().length, 4);
   d.appConfirm = async () => false; await d.NewTickers.answerAll('no'); assert.strictEqual(d.q().length, 39);
