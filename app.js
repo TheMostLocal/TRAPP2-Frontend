@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z349';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z350';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -203,7 +203,7 @@ const state = {
   mcResults: null,      // monte carlo array
 };
 // ---- z160: page modules - big pages load the first time they open (pages/<name>.js) ----
-const VALUATIO_BUILD = '20260615z330';   // pages/*.js: z330 probability.js (the calls' results by Collin's rules, open calls, close out, the analyst); z325 company.js (no products picked from a fund's description); z324 probability.js (the Fed's own forecast behind the Fed signal); z307 probability.js (range calls in the paste preview and the calls list); z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
+const VALUATIO_BUILD = '20260615z350';   // pages/*.js: z350 probability.js (odds maths); z330 probability.js (the calls' results by Collin's rules, open calls, close out, the analyst); z325 company.js (no products picked from a fund's description); z324 probability.js (the Fed's own forecast behind the Fed signal); z307 probability.js (range calls in the paste preview and the calls list); z304 probability.js (+ Add a thesis / Paste a call on the Theses tab); z300 probability.js (Add a name + its log; hand-logged calls carry their firm); z297 probability.js (list-of-targets preview, a thesis that holds now, settle on the close); company.js changed in z187 (TTM quarterly ratios, one currency); z220 (SEC statements, sources, newest balance sheet, true TTM); z221 (reporting currency on the statements); z222: the TA chart -> tachart.js; z227: UNITS in company.js (statements per period) + portfolio.js (cost / P/L per lot); z240 company.js (health inputs + their sources) + research.js (50 rows at a time); z241 probability.js (removing a call asks and is recorded); z244 probability.js (sync says when a device isn't the owner's); z246 probability.js (paste analyst calls); z249 company.js (equity stakes, stakes.js)
 const _pageLoads = {};
 function _loadPage(name) {
   if (_pageLoads[name]) return _pageLoads[name];
@@ -2395,7 +2395,7 @@ async function fetchStock(ticker) {
 
   if (!envelope.stooq && !envelope.yahooQuote && !envelope.overview && !envelope.sheetRow) {
     if (!key && !sheetUrl) throw new Error('No data source set. Click "Sources" or enter values manually.');
-    throw new Error('All data sources failed. Check your config or enter values manually.');
+    throw new Error((typeof isOwnerDevice !== 'function' || isOwnerDevice()) ? 'All data sources failed. Check your config or enter values manually.' : `No price for ${ticker} in Valuatio's files yet - you can type its figures in`);   // z350 (SR-183): plain words for a visitor
   }
 
   return envelope;
@@ -2994,6 +2994,7 @@ async function loadRegimeSnapshot(baseDir) {
     state.marketRegime = incoming;
     console.log(`✓ Regime loaded: ${data.regime} · confidence ${data.confidence} · ${obs(incoming)} transitions · ${keyDate(incoming) || 'no date'} (from ${url.slice(-48)})`);
     renderRegimeBadge();
+    if (typeof primeQuad === 'function') primeQuad();   // z350: the header's quad, without the Macro page having been opened
     renderRegimeDashboard();
   } catch (e) {
     console.warn('Regime load failed:', e.message);
@@ -3106,14 +3107,13 @@ function renderRegimeDashboard() {
 
   const info = REGIME_LABELS[r.regime] || REGIME_LABELS.neutral;
   const confPct = Math.round((r.confidence || 0) * 100);
-  // Display computed_at in the USER'S LOCAL TIME (not UTC). Otherwise the timestamp
-  // looks like the workflow ran in the user's afternoon when it actually ran at 4:30 UTC.
+  // z350: New York time, labelled, like every other time in the app (it was the device's own zone, unlabelled)
   let computed = '';
   let _staleNote = '';
   if (r.computed_at) {
     try {
       const d = new Date(/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(r.computed_at) ? r.computed_at : r.computed_at + 'Z');   // z338: '+00:00Z' was Invalid Date
-      computed = d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+      computed = d.toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'short', timeStyle: 'short' }) + ' ET';
       // Honest staleness flag: the regime pipeline runs nightly, so anything
       // older than ~48h means the backend compute likely failed/skipped and the
       // displayed regime is stale — say so rather than presenting an old call as
@@ -3131,7 +3131,7 @@ function renderRegimeDashboard() {
   hero.innerHTML = `
     <div class="regime-hero-loaded">
       <div>
-        <div class="regime-hero-label">CURRENT MARKET REGIME · ${r.date || ''}</div>
+        <div class="regime-hero-label">CURRENT MARKET REGIME · ${escapeHtml(regimeDayET(r))}</div>
         <div class="regime-hero-name" style="color:${info.color}">${info.label}</div>
         <div class="regime-hero-mood">${info.mood}</div>
         <div class="regime-hero-mood" id="regime-streak" style="margin-top:5px;color:var(--ink-faint)"></div>
@@ -4229,6 +4229,15 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
+// z350: the regime's day in New York. The file's own `date` is the runner's UTC day - tomorrow's, for a run after 7 PM ET
+function regimeDayET(r) {
+  if (!r) return '';
+  try {
+    const s = String(r.computed_at || '');
+    if (s) return _etParts(new Date(/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(s) ? s : s + 'Z')).date;
+  } catch (e) {}
+  return String(r.date || '');
+}
 function renderRegimeBadge() {
   const r = state.marketRegime;
   const el = document.getElementById('regime-badge');
@@ -4252,7 +4261,7 @@ function renderRegimeBadge() {
     <div class="regime-badge-inner" style="cursor:pointer" onclick="openRegimeDetailModal()" title="${escapeHtml(P.title || '')}">
       <div class="regime-badge-label">${escapeHtml(P.label)}</div>
       <div class="regime-badge-value" style="color:${P.value ? 'var(--ink)' : info.color}">${escapeHtml(P.value || info.label)}</div>
-      <div class="regime-badge-meta">${escapeHtml(P.meta || '')}${r.date ? ' · ' + escapeHtml(r.date) : ''}</div>
+      <div class="regime-badge-meta">${escapeHtml(P.meta || '')}${regimeDayET(r) ? ' · ' + escapeHtml(regimeDayET(r)) : ''}</div>
     </div>
   `;
       return;
@@ -4279,7 +4288,7 @@ function renderRegimeBadge() {
     <div class="regime-badge-inner" style="cursor:pointer" onclick="openRegimeDetailModal()" title="${disagrees ? `The regime engine reads ${info.label} (${confPct}% sure of its own signals) but the growth / inflation quad is Quad ${quad} - they disagree. Macro Data → Macro Quad shows both.` : `${confPct}% confidence in its own signals`}">
       <div class="regime-badge-label">REGIME${disagrees ? ' · MIXED READ' : ''}</div>
       <div class="regime-badge-value" style="color:${info.color}">${info.label}</div>
-      <div class="regime-badge-meta">${disagrees ? `<span style="color:var(--data-amber)">disagrees with Quad ${quad}</span>` : `${confPct}% confidence`} · ${r.date || ''}</div>
+      <div class="regime-badge-meta">${disagrees ? `<span style="color:var(--data-amber)">disagrees with Quad ${quad}</span>` : `${confPct}% confidence`} · ${escapeHtml(regimeDayET(r))}</div>
     </div>
   `;
 }
@@ -5821,6 +5830,7 @@ function normalizeStock(envelope) {
 
 // ---------- BUILD INPUT FORM FROM STOCK DATA ----------
 function buildInputs(stock) {
+  _rangeWithToday(stock);
   // Compute initial values (auto-derived, but user can override every one)
   // z314 (SR-123): from the statements, dated (dcfcash.js) - never the book's Yahoo freeCashflow estimate. In manual mode
   // (no stock._dcf) the figures typed or fetched stand as before.
@@ -5856,7 +5866,7 @@ function buildInputs(stock) {
     expectedInflation: DEFAULTS.expectedInflation * 100,
 
     // === COST OF EQUITY (CAPM) ===
-    riskFreeRate: DEFAULTS.riskFreeRate * 100,
+    riskFreeRate: riskFree10Y().pct,             // z350 (SR-175): the Treasury's 10-year of the day
     beta: stock.beta || DEFAULTS.defaultBeta,
     matureERP: DEFAULTS.matureERP * 100,
 
@@ -5899,6 +5909,22 @@ function buildInputs(stock) {
 // (dcfcash.js pick(): operating cash flow - capital spending, twelve months, dated and named), with the reason when there is
 // none to trust. `docP` is fetchRepoFinancials(ticker), started with the stock's own fetch; waits `ms` for it, then goes on
 // and marks the figure pending (loadValuation redoes it when the statements land).
+// z350 (SR-175): the box says '10-year US Treasury yield' and every valuation ran on a typed 4.50 % (the 10-year: 5.06 % on
+// 12-29). It is now the newest day of the Treasury's own table (loadTreasuryCurve); 4.50 % stands in only when that can't be
+// read, and the box says so. -> {pct, date | null}
+function riskFree10Y() {
+  try {
+    const r = [...(_tsyCurve.rows || [])].reverse().find(x => x['10yr'] > 0);
+    if (r) return { pct: r['10yr'], date: r.date };
+  } catch (e) {}
+  return { pct: DEFAULTS.riskFreeRate * 100, date: null };
+}
+function riskFreeNote() {
+  const q = riskFree10Y(), v = state.inputs && state.inputs.riskFreeRate;
+  const same = Math.abs((v || 0) - q.pct) < 0.005;
+  if (!q.date) return same ? "a stand-in: the Treasury's table couldn't be read" : 'kept as typed or saved';
+  return same ? `US Treasury, ${q.date}` : `kept as typed or saved - the 10-year is ${q.pct.toFixed(2)}% (${q.date})`;
+}
 async function dcfCashFor(stock, docP, ms = 4000) {
   const D = (typeof window !== 'undefined') ? window.DcfCash : null;
   if (!D || !stock || !stock.ticker) return null;
@@ -5956,6 +5982,15 @@ function range52FromDaily(rows, rate, today) {
 // `given`: daily rows already in hand (the price chart's history: { date, close | price }); else the books' daily
 // files. The books' master.csv carries no high52 / low52 for any row of TRAPP2, TRAPP2-2 or TRAPP2-3 (12-25 check),
 // and 7203.T has no book row or book history at all - its chart history comes from the price-history fetch.
+// z350: a new low or high today belongs in the range - EUR/USD at 1.0632 stood 'below' its 52-week low of 1.0676, the lowest
+// close to yesterday. (A price half the low or twice the high is a units mix-up, not a new low.)
+function _rangeWithToday(s) {
+  const p = +(s && s.price);
+  if (!(p > 0 && s.low52 > 0 && s.high52 > 0)) return s;
+  if (p < s.low52 && p > s.low52 / 2) s.low52 = p;
+  if (p > s.high52 && p < s.high52 * 2) s.high52 = p;
+  return s;
+}
 async function fill52wFromBook(stock, given) {
   if (!stock || !stock.ticker || (stock.high52 > 0 && stock.low52 > 0)) return false;
   let rows = null;
@@ -5974,6 +6009,7 @@ async function fill52wFromBook(stock, given) {
   if (!fits(r) && isFinite(rate) && rate > 0 && rate !== 1) r = range52FromDaily(rows, 1);
   if (!fits(r)) return false;
   stock.high52 = r.high; stock.low52 = r.low; stock._range52From = 'daily closes';
+  _rangeWithToday(stock);
   return true;
 }
 
@@ -5987,11 +6023,11 @@ const INPUT_GROUPS = [
   ['growthYears', 'Projection Horizon', 'yrs', 'Years until the company reaches stable growth. 5–10 typical, 15–20 for high-growth firms with durable advantages. Cash flows fade linearly to terminal growth.'],
   ['terminalGrowth', 'Terminal Growth (nominal)', '%', 'Perpetual nominal growth after high-growth phase. CANNOT exceed the risk-free rate (the proxy for long-run nominal economic growth).'],
   ['expectedInflation', 'Expected Inflation', '%', 'Long-run inflation expectation. Used to convert between nominal (future $) and real (today\'s purchasing power) projections. The model is internally consistent: nominal cash flows + nominal discount rate.'],
-  ['riskFreeRate', 'Risk-Free Rate (nominal)', '%', '10-year US Treasury yield — already includes inflation. Real Rf ≈ Nominal Rf − Inflation. The starting point for cost of equity (CAPM).'],
+  ['riskFreeRate', 'Risk-Free Rate (nominal)', '%', '10-year US Treasury yield, the newest day of the Treasury\'s own table — already includes inflation. Real Rf ≈ Nominal Rf − Inflation. The starting point for cost of equity (CAPM).'],
   ['beta', 'Beta', 'β', 'Sensitivity to market movements. >1 = more volatile than market. Bottom-up beta is more reliable than regression beta.'],
   ['matureERP', 'Mature Market ERP', '%', 'Equity risk premium for a mature market like the US (~5.5% historically per Damodaran).'],
   ['domesticCRP', 'Domestic CRP', '%', 'Country Risk Premium for the company\'s home country. Zero for US/developed markets.'],
-  ['foreignRevenuePct', 'Foreign Revenue %', '%', 'Percent of revenue from outside the home country. Higher = more diversified country risk.'],
+  ['foreignRevenuePct', 'Foreign Revenue %', '%', 'Percent of revenue from outside the home country. 30% is an assumption for every company, not its own figure: type its filed split. Higher = more diversified country risk.'],
   ['foreignCRP', 'Avg Foreign CRP', '%', 'Weighted-average country risk premium for the company\'s foreign markets.'],
   ['operatingMargin', 'Operating Margin', '%', 'EBIT / Revenue. Used in efficiency-growth checks.'],
   ['taxRate', 'Marginal Tax Rate', '%', 'Long-run tax rate. Use marginal, not effective, for long-horizon models.'],
@@ -6143,6 +6179,7 @@ function renderInputs() {
           <span class="unit">${unit}</span>
         </label>
         <input type="text" data-key="${key}" value="${formatted}"${unknown ? ' placeholder="not known"' : ''} />
+        ${key === 'riskFreeRate' ? `<div data-rf-note style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:3px">${escapeHtml(riskFreeNote())}</div>` : ''}
       </div>
     `;
   }).join('');
@@ -6156,6 +6193,7 @@ function renderInputs() {
         : parseFloat(e.target.value);
       if (!isNaN(val)) {
         state.inputs[key] = val;
+        if (key === 'riskFreeRate') { const n = document.querySelector('[data-rf-note]'); if (n) n.textContent = riskFreeNote(); }
         // z314: a cash flow or margin typed in is yours: the DCF runs on it
         if (state.stock && state.stock._dcf && window.DcfCash) {
           const p = state.stock._dcf;
@@ -6455,7 +6493,7 @@ function monteCarlo(i, n = 10000) {
   for (let k = 0; k < n; k++) {
     inputs.growthRate = i.growthRate + boxMuller() * gv;
     inputs.operatingMargin = Math.max(0, i.operatingMargin + boxMuller() * mv);
-    inputs.beta = Math.max(0.1, i.beta + boxMuller() * (dv / 5));
+    inputs.beta = Math.max(Math.min(0.1, i.beta), i.beta + boxMuller() * (dv / 5));   // z350 (SR-153): never lifted above the DCF's own beta (59 companies are under 0.1), so both start from one cost of equity
     inputs.terminalGrowth = Math.min(i.terminalGrowth, i.riskFreeRate - 0.5);
 
     const dcf = dcfValue(inputs);
@@ -6912,8 +6950,8 @@ function renderSummary(s) {
   const ciEl = document.getElementById('s-company-info');
   if (ciEl) {
     const items = [];
-    if (s.ceo)        items.push(`<span><span class="ci-label">CEO</span><span class="ci-value">${escapeHtml(s.ceo)}</span></span>`);
-    if (s.countryFull && s.countryFull !== '—') items.push(`<span><span class="ci-label">Country</span><span class="ci-value">${escapeHtml(s.countryFull)}</span></span>`);
+    if (s.ceo)        items.push(`<span><span class="ci-label">CEO</span><span class="ci-value" data-ceo="${escapeHtml(s.ticker)}">${escapeHtml(s.ceo)}</span></span>`);
+    if (s.countryFull && s.countryFull !== '—' && !['fx', 'future', 'crypto', 'index'].includes(typeof classifyAsset === 'function' ? classifyAsset(s.ticker) : 'equity')) items.push(`<span><span class="ci-label">Country</span><span class="ci-value">${escapeHtml(s.countryFull)}</span></span>`);
     if (s.city || s.stateLoc) {
       const loc = [s.city, s.stateLoc].filter(Boolean).join(', ');
       items.push(`<span><span class="ci-label">HQ</span><span class="ci-value">${escapeHtml(loc)}</span></span>`);
@@ -6923,6 +6961,7 @@ function renderSummary(s) {
     if (items.length > 0) {
       ciEl.innerHTML = items.join('');
       ciEl.style.display = '';
+      if (s.ceo) ceoFromFilings(s.ticker, s.ceo);
     } else {
       ciEl.style.display = 'none';
     }
@@ -7051,6 +7090,7 @@ function renderSummary(s) {
   // 52W range mini-bar
   const wrap = document.getElementById('s-52w-bar-wrap');
   const range = document.getElementById('s-52w');
+  _rangeWithToday(s);
   if (s.high52 && s.low52 && s.price && s.high52 > s.low52) {
     range.textContent = `${fmt$(s.low52)} – ${fmt$(s.high52)}`;
     const pct = (s.price - s.low52) / (s.high52 - s.low52);
@@ -7065,6 +7105,7 @@ function renderSummary(s) {
     range.textContent = '—';
     wrap.style.display = 'none';
   }
+  if (typeof classifyAsset === 'function' && classifyAsset(s.ticker) === 'fx') updateFxPriceDisplay(s);   // z350: a rate's range is not in $
 
   document.getElementById('summary').classList.add('visible');
 
@@ -7390,7 +7431,7 @@ function renderResults() {
       num: '04',
       name: 'Monte Carlo',
       ...(none && !dcf                                // z314: no cash flow to run on
-        ? { sub: '10,000 simulations', value: '—', delta: '<span style="color:var(--ink-faint)">—</span>', detail: `<strong>No value:</strong> ${escapeHtml(window.DcfCash.brief(none))}` }
+        ? { sub: 'not run', value: '—', delta: '<span style="color:var(--ink-faint)">—</span>', detail: `<strong>No value:</strong> ${escapeHtml(window.DcfCash.brief(none))}` }
         : mcMethodCard(state.mcResults, price, i)),    // z319 (SR-140): sub, value, delta, detail
     },
   ].map(m => `
@@ -8325,6 +8366,7 @@ async function loadValuation(savedRecord = null) {
     const raw = await fetchStock(ticker);
     const stock = _valuationToUsd(normalizeStock(raw));   // z258: a foreign listing's model runs in USD
     stock._dcf = await dcfCashFor(stock, _docP);
+    try { await Promise.race([loadTreasuryCurve(), new Promise(r => setTimeout(r, 2500))]); } catch (e) {}   // z350: the day's 10-year (kept 10 minutes)
     state.stock = stock;
     // Merge any richer fetched financial fields back into the stockbook row so
     // the Research tab gains coverage from what valuation pulled (foreign ADRs
@@ -10350,10 +10392,34 @@ function fedRateExpectation() {
 // fetched by TRAPP2-1 since z90) or, until those land, the effective funds
 // rate (DFF) the day after the meeting, rounded to the 25bp grid.
 let _fedSyncAt = 0, _fedSyncing = false;
+// the newest decision on file is today's range
+function _fedLatest(f) {
+  f.history.sort((a, b) => a.date < b.date ? -1 : 1);
+  const latest = f.history[f.history.length - 1];
+  if (latest && (!f.currentRange || !f.currentRange.asOf || latest.date >= f.currentRange.asOf)) f.currentRange = { low: latest.rangeLow, high: latest.rangeHigh, asOf: latest.date };
+}
 async function syncFedDecisionsFromFred(force) {
   if (_fedSyncing || (!force && Date.now() - _fedSyncAt < 6 * 3600 * 1000)) return false;
   _fedSyncing = true;
   try {
+    // z350: the Fed's own decisions first (ANALYTICS data/macro/calendar.json, read off its calendar page every day). They
+    // came only from FRED through TRAPP2-1, so with that book down the page said 3.50-3.75 % 'as of 2026-04-29' - eight months
+    // and two hikes ago.
+    let own = 0;
+    try {
+      const P = window.Planning;
+      if (P) {
+        await P.load();
+        const f0 = loadFedState(), had = new Set((f0.history || []).map(h => h.date));
+        for (const m of ((P._S.doc || {}).fed || {}).meetings || []) {
+          const o = m.outcome;
+          if (!o || had.has(m.date) || o.lower == null || o.upper == null) continue;
+          f0.history.push({ date: m.date, move: o.move, bps: Math.abs(o.bp || 0), rangeLow: +o.lower, rangeHigh: +o.upper, note: 'from the Fed\'s calendar', source: 'fomc' });
+          own++;
+        }
+        if (own) { _fedLatest(f0); saveFedState(f0); }
+      }
+    } catch (e) {}
     const base = (typeof getMacroBaseOverride === 'function' && getMacroBaseOverride()) ||
                  ((typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal') + '/TRAPP2-1/main/data');
     const get = async id => { try { const r = await fetch(`${base}/macro/${id}.json`, { cache: 'no-cache' }); if (!r.ok) return null;
@@ -10361,7 +10427,7 @@ async function syncFedDecisionsFromFred(force) {
     const [up, lo, dff] = await Promise.all([get('DFEDTARU'), get('DFEDTARL'), get('DFF')]);
     const usingTarget = !!(up && up.length && lo && lo.length);
     const series = usingTarget ? up : dff;
-    if (!series || !series.length) return false;
+    if (!series || !series.length) return own > 0;
     const at = (arr, pred) => { let x = null; for (const o of arr) { if (pred(o.d)) x = o; } return x; };
     const firstAfter = (arr, from, to) => arr.find(o => o.d >= from && o.d <= to) || null;
     const addDays = (ds, n) => new Date(Date.parse(ds + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
@@ -10383,14 +10449,10 @@ async function syncFedDecisionsFromFred(force) {
                        note: usingTarget ? 'from FRED target range' : 'from FRED effective rate (DFF)', source: usingTarget ? 'DFEDTARU' : 'DFF' });
       added++;
     }
-    f.history.sort((a, b) => a.date < b.date ? -1 : 1);
-    const latest = f.history[f.history.length - 1];
-    if (latest && (!f.currentRange || !f.currentRange.asOf || latest.date >= f.currentRange.asOf)) {
-      f.currentRange = { low: latest.rangeLow, high: latest.rangeHigh, asOf: latest.date };
-    }
+    _fedLatest(f);
     if (added) saveFedState(f);
     _fedSyncAt = Date.now();
-    return added > 0;
+    return added + own > 0;
   } finally { _fedSyncing = false; }
 }
 if (typeof window !== 'undefined') window.syncFedDecisionsFromFred = syncFedDecisionsFromFred;
@@ -11220,6 +11282,67 @@ function _optIvOf(o) {
   }
   return v;
 }
+// ---- z350: the pipeline's own option maths (TRAPP2-OPTIONS fetch_options.py, z347), in the browser: Black-76 on the
+// expiry's parity forward, from a contract's live bid and ask - never from its last trade or Yahoo's placeholder IV
+function _optN(x) {                                                       // the normal distribution (error < 1e-7)
+  const t = 1 / (1 + 0.2316419 * Math.abs(x)), p = 0.3989422804014327 * Math.exp(-x * x / 2)
+    * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return x >= 0 ? 1 - p : p;
+}
+function _opt76(type, F, K, T, r, v) {
+  const s = v * Math.sqrt(T), d1 = Math.log(F / K) / s + s / 2, d2 = d1 - s;
+  return Math.exp(-r * T) * (type === 'call' ? F * _optN(d1) - K * _optN(d2) : K * _optN(-d2) - F * _optN(-d1));
+}
+function _opt76Iv(type, px, F, K, T, r) {                                 // null when no volatility gives that price
+  if (!(px > 0) || !(F > 0) || !(K > 0) || !(T > 0)) return null;
+  let lo = 0.005, hi = 6;
+  if (px <= _opt76(type, F, K, T, r, lo) || px >= _opt76(type, F, K, T, r, hi)) return null;
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (_opt76(type, F, K, T, r, m) > px) hi = m; else lo = m; }
+  return (lo + hi) / 2;
+}
+// years from the chain's own time to 16:00 ET on the expiry day (the file's `t`; older files don't carry it)
+function _optYears(e, asOf) {
+  if (e && e.t > 0) return +e.t;
+  const at = asOf ? Date.parse(asOf) : NaN;
+  if (!isFinite(at) || !e || !e.expiry) return e && e.dte > 0 ? e.dte / 365 : null;
+  let end = Date.parse(e.expiry + 'T21:00:00Z');
+  try { if (new Date(e.expiry + 'T20:00:00Z').toLocaleString('en-GB', { timeZone: 'America/New_York', hour: '2-digit' }).slice(0, 2) === '16') end -= 36e5; } catch (x) {}   // daylight time
+  return end > at ? (end - at) / (365 * 864e5) : null;
+}
+const _optLive = o => !!(o && o.bid > 0 && o.ask >= o.bid);
+// a contract's volatility and Greeks from its mid: {iv, delta, gamma, theta (a day), vega (a point of IV)}, or null
+function _optGreeks(o, type, e, S, r, asOf) {
+  const T = _optYears(e, asOf), K = o && +o.strike;
+  if (!_optLive(o) || !(S > 0) || !(T > 0) || !(K > 0)) return null;
+  r = e.r != null && isFinite(e.r) ? +e.r : (isFinite(r) ? +r : 0);
+  const F = e.forward > 0 ? +e.forward : S * Math.exp(r * T), v = _opt76Iv(type, (+o.bid + +o.ask) / 2, F, K, T, r);
+  if (!v) return null;
+  const s = v * Math.sqrt(T), d1 = Math.log(F / K) / s + s / 2, d2 = d1 - s, disc = Math.exp(-r * T), dq = F * disc / S, q = r - Math.log(F / S) / T;
+  const phi = 0.3989422804014327 * Math.exp(-d1 * d1 / 2), c = type === 'call' ? 1 : -1;
+  return { iv: v, delta: c * dq * _optN(c * d1), gamma: dq * phi / (S * s), vega: S * dq * phi * Math.sqrt(T) / 100,
+           theta: (-S * dq * phi * v / (2 * Math.sqrt(T)) - c * r * K * disc * _optN(c * d2) + c * q * S * dq * _optN(c * d1)) / 365 };
+}
+// the 25-delta wing: [IV, half the bid-ask gap in IV], between the two out-of-the-money contracts around 25 delta
+function _optWing(e, type, T, r) {
+  const F = +e.forward, pts = [];
+  if (!(F > 0) || !(T > 0)) return null;
+  for (const o of (type === 'call' ? e.calls : e.puts) || []) {
+    const K = +o.strike;
+    if (!_optLive(o) || !(K > 0) || (type === 'put' ? K > F * 1.02 : K < F * 0.98)) continue;
+    const v = _opt76Iv(type, (+o.bid + +o.ask) / 2, F, K, T, r);
+    if (!v) continue;
+    const h = ((_opt76Iv(type, +o.ask, F, K, T, r) || 9) - (_opt76Iv(type, +o.bid, F, K, T, r) || 0)) / 2;
+    if (h > Math.max(0.04, 0.10 * v)) continue;                           // no real market
+    const s = v * Math.sqrt(T), nd = _optN(Math.log(F / K) / s + s / 2), dl = type === 'call' ? nd : 1 - nd;
+    if (dl >= 0.02 && dl <= 0.62) pts.push([dl, v, h]);
+  }
+  pts.sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < pts.length; i++) {
+    const [d0, v0, h0] = pts[i - 1], [d1, v1, h1] = pts[i];
+    if (d0 <= 0.25 && d1 >= 0.25 && d1 - d0 <= 0.45) { const w = d1 > d0 ? (0.25 - d0) / (d1 - d0) : 0; return [v0 + (v1 - v0) * w, h0 + (h1 - h0) * w]; }
+  }
+  return null;
+}
 function optionsSkewTerm(od) {
   const S = od && od.spot, exps = (od && Array.isArray(od.expiries)) ? od.expiries : [];
   if (!S || !exps.length) return null;
@@ -11234,18 +11357,16 @@ function optionsSkewTerm(od) {
     const ivs = rows.filter(o => o.strike === k).map(_optIvOf);
     return ivs.length ? ivs.reduce((a, b) => a + b, 0) / ivs.length : null;
   };
-  const atDelta = (rows, target) => {
-    const xs = (rows || []).filter(o => o.delta != null && _optIvOf(o));
-    if (!xs.length) return null;
-    const o = xs.reduce((b, x) => Math.abs(x.delta - target) < Math.abs(b.delta - target) ? x : b);
-    return Math.abs(o.delta - target) <= 0.12 ? _optIvOf(o) : null;
-  };
   const e30 = near(30), e90 = near(90);
   const a30 = e30 ? atm(e30) : null, a90 = e90 ? atm(e90) : null;
   const out = { skew25: null, termSlope: null, atmIv30: a30 != null ? +a30.toFixed(4) : null, dte30: e30 ? e30.dte : null };
-  if (e30) {
-    const p25 = atDelta(e30.puts, -0.25), c25 = atDelta(e30.calls, 0.25);
-    if (p25 && c25) out.skew25 = +(p25 - c25).toFixed(4);
+  // z350: the pipeline's 25-delta skew (z347) - the contract nearest 25 delta, with any IV at all, gave up to +300 points
+  for (const e of exps.filter(e => (e.dte || 0) >= 14 && e.dte <= 60).sort((a, b) => Math.abs(a.dte - 30) - Math.abs(b.dte - 30))) {
+    const T = _optYears(e, od.asOf), r = e.r != null && isFinite(e.r) ? +e.r : (+od.riskFreeRate || 0), p = _optWing(e, 'put', T, r), c = _optWing(e, 'call', T, r), m = atm(e);
+    if (p && c && (!m || [p[0], c[0]].every(v => v >= 0.6 * m && v <= 2.2 * m))) {
+      out.skew25 = +(p[0] - c[0]).toFixed(4); out.skewErr = +Math.hypot(p[1], c[1]).toFixed(4); out.skewExpiry = e.expiry;
+      break;
+    }
   }
   if (a30 && a90 && e90 !== e30) out.termSlope = +(a90 - a30).toFixed(4);
   return out;
@@ -11452,13 +11573,20 @@ async function loadOptionsForTicker(ticker, force) {
       data.expiries = data.expiries.map(e => {
         e.dteNow = Math.round((Date.parse(e.expiry + 'T00:00:00Z') - Date.parse(et.day + 'T00:00:00Z')) / 86400000);
         return e;
-      }).filter(e => e.dteNow > 0 || (e.dteNow === 0 && et.min < 16 * 60));
+      }).filter(e => e.dteNow > 0 || (e.dteNow === 0 && !_optDayOver()));
     }
     _optionsCache[tk] = { data, t: Date.now() };
     return data;
   } catch (e) { console.warn('[options] load failed', tk, e.message); return null; }
 }
 
+// z350: has today's options session closed? 16:00 ET, 13:00 on a half day (marketSession knows them)
+function _optDayOver() {
+  const et = _optEtNow();
+  let close = 16 * 60;
+  try { const ms = marketSession(); if (ms && ms.date === et.day && ms.closeMin) close = ms.closeMin; } catch (e) {}
+  return et.min >= close;
+}
 // z343: today's date and the minutes past midnight in New York (the options close at 16:00 ET)
 function _optEtNow(now) {
   const d = now ? new Date(now) : new Date();
@@ -11496,24 +11624,40 @@ async function renderOptionsTab(ticker) {
   const exp = data.expiries[OPTIONS_STATE.expiryIdx];
   const spot = data.spot;
   const ageMin = data.asOf ? Math.round((Date.now() - new Date(data.asOf).getTime()) / 60000) : null;
-  const freshness = ageMin == null ? '' : ageMin < 60 ? `LIVE · ${ageMin}m ago` : ageMin < 1440 ? `${Math.round(ageMin/60)}h ago` : `${Math.round(ageMin/1440)}d ago — stale`;
+  // z350 (SR-169, SR-170): 'live' only while the options trade; else when the chain was read. Its spot is that moment's,
+  // and today's price stands beside it once it has moved
+  const readAt = data.asOf ? new Date(data.asOf).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET' : '';
+  const optsOpen = (() => { try { return marketSession().isOpen; } catch (e) { return false; } })();
+  const freshness = ageMin == null ? '' : ageMin < 60 && optsOpen ? `LIVE · ${ageMin}m ago` : `read ${readAt}${ageMin >= 2880 ? ' — stale' : ''}`;
+  let nowTxt = '';
+  try {
+    const q = _tapeQuote(tk, getStockbookRow(tk), Date.now());
+    if (q && q.price > 0 && spot > 0 && Math.abs(q.price / spot - 1) > 0.0025 && Math.abs(q.price / spot - 1) < 0.6) nowTxt = ` · ${q.closeLabel ? escapeHtml(q.closeLabel) : 'now'} $${_optFmt(q.price)}`;
+  } catch (e) {}
   const freshColor = ageMin == null ? 'var(--ink-faint)' : ageMin < 240 ? 'var(--pos)' : ageMin < 1440 ? 'var(--data-amber)' : 'var(--neg)';
 
   // Expiry selector pills — labeled by term bucket so weeklies, monthlies, and
   // LEAPS are visually distinct. Bucket comes from the pipeline; if absent
   // (older data), derive it from DTE so the UI still labels correctly.
-  const _bucketOf = (e) => {
-    if (e.bucket) return e.bucket;
-    const d = e.dteNow ?? e.dte;
-    return d <= 45 ? 'near' : d <= 120 ? 'monthly' : 'leap';
+  // z350 (SR-191): the pipeline's bucket is a distance (near / monthly / leap), so January's monthly read 'W' at 17 days.
+  // M = the month's standard expiry: the third Friday, or the Thursday when the exchange is closed that Friday
+  const _isMonthly = (e) => {
+    if (e.monthly != null) return !!e.monthly;
+    const d = new Date(e.expiry + 'T12:00:00Z'), day = d.getUTCDate(), dow = d.getUTCDay();
+    if (dow === 5) return day >= 15 && day <= 21;
+    if (dow !== 4 || day < 14 || day > 20) return false;
+    try { return !marketSession(new Date(d.getTime() + 864e5)).tradingDay; } catch (x) { return false; }
   };
+  const _bucketOf = (e) => ((e.dteNow ?? e.dte) > 180 ? 'leap' : _isMonthly(e) ? 'monthly' : 'near');
+  const _thisYear = _optEtNow().day.slice(0, 4);           // SR-192: another year is written out ('06-15' was June 2029)
+  const _expLabel = (e) => e.expiry.slice(5) + (e.expiry.slice(0, 4) === _thisYear ? '' : ` ’${e.expiry.slice(2, 4)}`);
   const _bucketTag = { near: 'W', monthly: 'M', leap: 'LEAP' };
   const _bucketColor = { near: 'var(--ink-dim)', monthly: '#7faaca', leap: '#c08ae0' };
   const expiryPills = data.expiries.map((e, i) => {
     const bk = _bucketOf(e);
     const sel = i === OPTIONS_STATE.expiryIdx;
     const tagColor = sel ? '#1a1a1a' : _bucketColor[bk];
-    return `<button class="opt-expiry-pill" data-idx="${i}" title="${e.expiry}${e.isLeap ? ' · LEAP' : ''}${e.isFriday ? ' · standard Friday expiry' : ' · non-Friday'}" style="font-family:var(--mono);font-size:10px;padding:4px 9px;border-radius:3px;border:1px solid ${sel ? 'var(--amber)' : 'var(--rule)'};background:${sel ? 'var(--amber)' : 'transparent'};color:${sel ? '#1a1a1a' : 'var(--ink-dim)'};cursor:pointer;white-space:nowrap">${e.expiry.slice(5)}${e.isFriday ? '' : '*'} · ${e.dteNow ?? e.dte}d <span style="color:${tagColor};font-weight:700;font-size:8px">${_bucketTag[bk]}</span></button>`;
+    return `<button class="opt-expiry-pill" data-idx="${i}" title="${e.expiry}${e.isLeap ? ' · LEAP' : ''}${_isMonthly(e) ? ' · the month\'s standard expiry' : e.isFriday ? ' · weekly' : ' · non-Friday'}" style="font-family:var(--mono);font-size:10px;padding:4px 9px;border-radius:3px;border:1px solid ${sel ? 'var(--amber)' : 'var(--rule)'};background:${sel ? 'var(--amber)' : 'transparent'};color:${sel ? '#1a1a1a' : 'var(--ink-dim)'};cursor:pointer;white-space:nowrap">${_expLabel(e)}${e.isFriday || _isMonthly(e) ? '' : '*'} · ${e.dteNow ?? e.dte}d <span style="color:${tagColor};font-weight:700;font-size:8px">${_bucketTag[bk]}</span></button>`;
   }).join('');
   // Term-structure legend (only when more than one bucket is present).
   const _bucketsPresent = new Set(data.expiries.map(_bucketOf));
@@ -11537,15 +11681,19 @@ async function renderOptionsTab(ticker) {
     const body = rows.map(o => {
       const atm = Math.abs(o.strike - spot) / spot < 0.02;
       const itmBg = o.inTheMoney ? 'background:rgba(120,160,120,0.07)' : '';
+      // z350 (SR-193): volatility and Greeks come from a live bid and ask only. A contract nobody quotes shows its last
+      // trade, marked, and no Greeks: Yahoo's IV behind them was a placeholder (380 put: $0.44, 83 %, delta +0.00)
+      const live = _optLive(o), k = _optGreeks(o, type === 'calls' ? 'call' : 'put', exp, spot, data.riskFreeRate, data.asOf) || {};
       return `<tr style="${itmBg};${atm ? 'outline:1px solid var(--amber)' : ''}">
         <td style="text-align:right;font-family:var(--mono);font-weight:700;font-size:11px">${_optFmt(o.strike)}</td>
-        <td style="text-align:right;font-family:var(--mono);font-size:11px">$${_optFmt(o.mid || o.last)}</td>
-        <td style="text-align:right;font-family:var(--mono);font-size:10px;color:var(--ink-dim)" title="${o.ivMid ? 'IV from the mid on the parity-implied forward (Yahoo ' + (o.iv ? (o.iv*100).toFixed(0) + '%' : 'n/a') + ')' : 'Yahoo IV'}">${(o.ivMid || o.iv) ? ((o.ivMid || o.iv)*100).toFixed(0)+'%' : '—'}</td>
-        <td style="text-align:right;font-family:var(--mono);font-size:10px;color:${_optGreekColor(o.delta)}">${_optFmt(o.delta)}</td>
-        <td style="text-align:right;font-family:var(--mono);font-size:10px;color:var(--ink-dim)">${_optFmt(o.gamma, 3)}</td>
-        <td style="text-align:right;font-family:var(--mono);font-size:10px;color:${_optGreekColor(o.theta)}">${_optFmt(o.theta, 3)}</td>
-        <td style="text-align:right;font-family:var(--mono);font-size:10px;color:var(--ink-dim)">${_optFmt(o.vega, 3)}</td>
-        <td style="text-align:right;font-family:var(--mono);font-size:9px;color:var(--ink-faint)">${o.openInterest.toLocaleString()}</td>
+        ${live ? `<td style="text-align:right;font-family:var(--mono);font-size:11px" title="bid $${_optFmt(o.bid)} · ask $${_optFmt(o.ask)}">$${_optFmt((+o.bid + +o.ask) / 2)}</td>`
+          : `<td style="text-align:right;font-family:var(--mono);font-size:10px;color:var(--ink-faint)" title="No live bid and ask when the chain was read - this is the last trade, which can be days old">${o.last > 0 ? 'last $' + _optFmt(o.last) : '—'}</td>`}
+        <td style="text-align:right;font-family:var(--mono);font-size:10px;color:var(--ink-dim)" title="${k.iv ? 'From the mid of its bid and ask, on the forward the calls and puts imply' : live ? 'Priced at or below its exercise value: no volatility to read' : 'No live quote: no volatility to read'}">${k.iv ? (k.iv * 100).toFixed(0) + '%' : '—'}</td>
+        <td style="text-align:right;font-family:var(--mono);font-size:10px;color:${_optGreekColor(k.delta)}">${_optFmt(k.delta)}</td>
+        <td style="text-align:right;font-family:var(--mono);font-size:10px;color:var(--ink-dim)">${_optFmt(k.gamma, 3)}</td>
+        <td style="text-align:right;font-family:var(--mono);font-size:10px;color:${_optGreekColor(k.theta)}">${_optFmt(k.theta, 3)}</td>
+        <td style="text-align:right;font-family:var(--mono);font-size:10px;color:var(--ink-dim)">${_optFmt(k.vega, 3)}</td>
+        <td style="text-align:right;font-family:var(--mono);font-size:9px;color:var(--ink-faint)">${(+o.openInterest || 0).toLocaleString()}</td>
       </tr>`;
     }).join('');
     return `<table class="sb-table" style="width:100%"><thead>${head}</thead><tbody>${body}</tbody></table>`;
@@ -11589,7 +11737,7 @@ async function renderOptionsTab(ticker) {
       <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
         <div>
           <span style="font-family:var(--mono);font-size:18px;font-weight:700">${escapeHtml(tk)} options</span>
-          <span style="font-family:var(--mono);font-size:12px;color:var(--ink-dim);margin-left:8px">spot $${_optFmt(spot)}</span>
+          <span style="font-family:var(--mono);font-size:12px;color:var(--ink-dim);margin-left:8px" title="The share price when this chain was read (${escapeHtml(readAt)})">spot $${_optFmt(spot)}${nowTxt}</span>
         </div>
         <span style="font-family:var(--mono);font-size:10px;color:${freshColor}">${freshness}</span>
       </div>
@@ -11597,14 +11745,14 @@ async function renderOptionsTab(ticker) {
       ${expiryLegend}
       <div style="display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap">
         ${sideBtns}
-        <span style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-left:auto">${exp.expiry}${exp.isFriday ? ' (Fri)' : ' *non-Friday'} · ${exp.dteNow ?? exp.dte} days · r ${(data.riskFreeRate*100).toFixed(1)}%</span>
+        <span style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-left:auto">${exp.expiry}${exp.isFriday ? ' (Fri)' : _isMonthly(exp) ? ' (Thu, the month\'s standard expiry)' : ' *non-Friday'} · ${exp.dteNow ?? exp.dte} days · <span title="${escapeHtml(data.rateSource ? `${data.rateSource}${data.rateDate ? ', ' + data.rateDate : ''} - the maturity nearest this expiry` : 'The rate the chain was built with')}">r ${((exp.r != null ? exp.r : data.riskFreeRate) * 100).toFixed(exp.r != null ? 2 : 1)}%</span></span>
       </div>
       ${ivReadHtml}
     </div>
     <div class="company-card" style="margin:0">
       <div style="overflow-x:auto;-webkit-overflow-scrolling:touch">${boardHtml}</div>
       <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:8px;line-height:1.5">
-        Premium = bid/ask mid (or last). Greeks = Black-Scholes from each contract's IV. ATM strike outlined; ITM shaded. Expired contracts drop automatically. * = non-Friday expiry.
+        Premium = the middle of bid and ask. IV and Greeks are worked out from it (Black-Scholes on the forward the calls and puts imply); a contract with no live quote shows its last trade and no Greeks. ATM strike outlined; ITM shaded. Expired contracts drop automatically. * = non-Friday expiry.
       </div>
     </div>`;
 
@@ -11648,7 +11796,7 @@ function _renderMarketOptionsPanel() {
       <div><span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint);text-transform:uppercase">Richest IV: </span>${lead(mo.richestIV, 'iv', v => (v*100).toFixed(0)+'%')}</div>
       ${mo.breadth && Array.isArray(mo.breadth.heaviestSkew25) && mo.breadth.heaviestSkew25.length ? `<div><span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint);text-transform:uppercase">Heaviest downside skew (25Δ put − call): </span>${lead(mo.breadth.heaviestSkew25, 'skew25', v => (v >= 0 ? '+' : '') + (v*100).toFixed(1)+' pts')}${mo.breadth.skew25Suspect ? `<span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint)" title="A 25-delta skew beyond 30 pts is a quote problem, not a reading - left out of the leaders (z240)">· ${mo.breadth.skew25Suspect} left out (beyond 30 pts)</span>` : ''}</div>` : ''}
     </div>
-    ${mo.breadth ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-dim);margin-top:8px">Breadth (${mo.breadth.n} names): term structure inverted <span style="color:${(mo.breadth.invertedShare || 0) >= 0.3 ? 'var(--neg)' : 'var(--ink)'}">${mo.breadth.invertedShare != null ? (mo.breadth.invertedShare * 100).toFixed(0) + '%' : '—'}</span> · 25Δ skew ≥ 6 pts ${mo.breadth.skewHighShare != null ? (mo.breadth.skewHighShare * 100).toFixed(0) + '%' : '—'} · IV rank ≥ 80 ${mo.breadth.ivRankHighShare != null ? (mo.breadth.ivRankHighShare * 100).toFixed(0) + '%' : '—'} · put/call OI ${mo.breadth.putCallOI != null ? mo.breadth.putCallOI.toFixed(2) : '—'} · unusual activity put-led ${mo.breadth.unusualPutLedShare != null ? (mo.breadth.unusualPutLedShare * 100).toFixed(0) + '%' : '—'}</div>` : ''}
+    ${mo.breadth ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-dim);margin-top:8px">Breadth (${mo.breadth.n} names): term structure inverted <span style="color:${(mo.breadth.invertedShare || 0) >= 0.3 ? 'var(--neg)' : 'var(--ink)'}">${mo.breadth.invertedShare != null ? (mo.breadth.invertedShare * 100).toFixed(0) + '%' : '—'}</span> · 25Δ skew ≥ 6 pts ${mo.breadth.skew6Share != null ? `<span title="Of the ${mo.breadth.skew25N} names whose quotes give a 25-delta skew">${(mo.breadth.skew6Share * 100).toFixed(0)}%</span>` : mo.breadth.skewHighShare != null ? (mo.breadth.skewHighShare * 100).toFixed(0) + '%' : '—'} · IV rank ≥ 80 ${mo.breadth.ivRankHighShare != null ? (mo.breadth.ivRankHighShare * 100).toFixed(0) + '%' : '—'} · put/call OI ${mo.breadth.putCallOI != null ? mo.breadth.putCallOI.toFixed(2) : '—'} · unusual activity put-led ${mo.breadth.unusualPutLedShare != null ? (mo.breadth.unusualPutLedShare * 100).toFixed(0) + '%' : '—'}</div>` : ''}
     <div style="font-family:var(--mono);font-size:8px;color:var(--ink-faint);margin-top:8px;opacity:0.85">${mo.source === 'market.json' ? 'Precomputed by TRAPP2-OPTIONS: the read over the index ETFs and the full-ladder names (core list + 400 largest); breadth over every fresh chain.' : 'Aggregated across the loaded option chains.'} Feeds the bot's regime (rich IV / fear de-risks) and a market-trend tilt. Index IV is the market's expected move; downside skew (25Δ put − call, + = puts richer) = crash-protection bid; term (90-day − 30-day ATM IV) &lt;0 = inverted, near-term event risk.</div>
   </div>`;
 }
@@ -12100,9 +12248,11 @@ function renderQuadHero() {
         <span style="color:${verdictColor};font-weight:700;margin-left:14px;padding:2px 8px;background:${verdictColor}22;border-radius:2px">${verdict} with Quad ${m.current.quad}</span>
         ${hv && hv.say ? `<div style="color:var(--ink-dim);font-size:10px;margin-top:4px">${escapeHtml(hv.say.charAt(0).toUpperCase() + hv.say.slice(1))}.</div>` : ''}
         <div style="color:var(--ink-faint);font-size:10px;margin-top:4px">
-          ${agrees
-            ? 'Both classifiers point to the same market regime — high-confidence call.'
-            : `Quad expects <strong style="color:var(--ink-dim)">${expected.map(e => REGIME_LABELS[e]?.label || e).join(' or ')}</strong> but the unified signal stack disagrees. Watch for transition.`}
+          ${verdict === 'CLOSE CALL'
+            ? 'Neither confirms nor contradicts the other - the signals sit on the line between two quads.'
+            : agrees
+              ? 'Both read the same economy.'
+              : `Quad ${m.current.quad} usually comes with <strong style="color:var(--ink-dim)">${expected.map(e => REGIME_LABELS[e]?.label || e).join(' or ')}</strong>; the regime engine's signals say otherwise.`}
         </div>
       `;
     }
@@ -14784,7 +14934,12 @@ function _priceChartLive(tk, tx, lastDate) {
   if (d === todayET && min < 570) {                       // before the open: the latest price is the last close
     d = typeof lastTradingDate === 'function' ? lastTradingDate(new Date(Date.now() - 864e5)) : d;   // the session before today
     label = 'last close';
-  } else label = (d === todayET && min < 960) ? 'today, live (15-min quotes)' : (d === todayET ? "today's close" : 'last close');
+  } else {
+    // z350 (SR-169): 'live' only when a live quote is behind it (the backend tape's, under an hour old) - not by the clock
+    let live = false;
+    try { const q = vTapePrice(tk), at = q && (q.asOf || q.t || q.at || q.ts), ms = typeof at === 'number' ? (at > 1e12 ? at : at * 1000) : Date.parse(at || ''); live = !!q && isFinite(ms) && Date.now() - ms < 36e5; } catch (e) {}
+    label = (d === todayET && min < 960) ? (live ? 'today, live (15-min quotes)' : "today, the books' last saved price") : (d === todayET ? "today's close" : 'last close');
+  }
   if (lastDate && d <= lastDate) return null;
   return { d, v: tx(px), label };
 }
@@ -14793,7 +14948,7 @@ function _renderPriceChartShared() {
   const h = state.priceChart.history;
   if (!wrap || !h || h.length < 2 || !(window.VChart && window.VChart.mountSeriesChart)) return false;
   const tk = String(state.priceChart.ticker || (state.stock && state.stock.ticker) || '').toUpperCase();
-  const isFx = /=X$/.test(tk), inv = isFx && state.priceChart.fxInvert !== false;
+  const isFx = /=X$/.test(tk), inv = isFx && fxInvertOn(tk);
   const invBtn = document.getElementById('fx-invert-toggle');
   if (invBtn) { invBtn.style.display = isFx ? '' : 'none'; invBtn.classList.toggle('active', inv); }
   const tx = v => (inv && v > 0 ? 1 / v : v);
@@ -14843,7 +14998,7 @@ function renderPriceChart() {
   // intuitive "performance against the dollar" view. Tiny decimals expected.
   const _tk = (state.priceChart.ticker || state.stock?.ticker || '').toUpperCase();
   const _isFx = /=X$/.test(_tk);
-  const _fxInverted = _isFx && state.priceChart.fxInvert !== false;  // default ON for FX
+  const _fxInverted = _isFx && fxInvertOn(state.priceChart.ticker || (state.stock && state.stock.ticker));  // z350: on unless the pair is quoted in dollars
   // Show the invert toggle only for FX pairs
   const _invBtn = document.getElementById('fx-invert-toggle');
   if (_invBtn) {
@@ -15056,9 +15211,11 @@ document.getElementById('price-range-control')?.addEventListener('click', e => {
 // (USD/KRW = won per dollar) and the inverted decimal (KRW/USD = dollar value
 // of one won), the latter being the "performance against the dollar" view.
 document.getElementById('fx-invert-toggle')?.addEventListener('click', () => {
-  state.priceChart.fxInvert = state.priceChart.fxInvert === false ? true : false;
+  const fxTk = state.priceChart.ticker || (state.stock && state.stock.ticker);
+  state.priceChart.fxInvert = !fxInvertOn(fxTk);
+  state.priceChart.fxInvertFor = String(fxTk || '').toUpperCase();       // z350: your choice, for this pair
   const btn = document.getElementById('fx-invert-toggle');
-  if (btn) btn.classList.toggle('active', state.priceChart.fxInvert !== false);
+  if (btn) btn.classList.toggle('active', state.priceChart.fxInvert);
   renderPriceChart();
   // Keep the headline price in sync with the chart's invert state: flip between
   // the inverted decimal (dollars per unit) and the raw won-per-dollar rate.
@@ -15077,15 +15234,41 @@ function updateFxPriceDisplay(s) {
   let base, quote;
   if (t.length === 6) { base = t.slice(0, 3); quote = t.slice(3); }
   else { base = 'USD'; quote = t; }
-  const inverted = !state.priceChart || state.priceChart.fxInvert !== false;
-  if (inverted && s.price > 0) {
-    const dpu = 1 / s.price;
-    priceEl.textContent = `${dpu.toPrecision(5)} ${base}/${quote}`;
-    priceEl.title = `1 ${quote} = ${dpu.toPrecision(6)} ${base} (inverse of ${s.price.toLocaleString(undefined,{maximumFractionDigits:4})} ${quote}/${base})`;
-  } else {
-    priceEl.textContent = `${s.price.toLocaleString(undefined, { maximumFractionDigits: 4 })} ${quote}/${base}`;
-    priceEl.title = `1 ${base} = ${s.price.toLocaleString(undefined, { maximumFractionDigits: 4 })} ${quote}`;
+  // z350 (SR-178): EUR/USD read '0.93980 EUR/USD', the wrong way round beside 1.0641 on the tape. A pair quoted in dollars
+  // is shown as it is quoted; the others in dollars a unit (the toggle turns either); and the units are written out
+  const inverted = fxInvertOn(s.ticker) && s.price > 0, n4 = v => v.toLocaleString(undefined, { maximumFractionDigits: 4 });
+  priceEl.textContent = inverted ? `${(1 / s.price).toPrecision(5)} ${base} per ${quote}` : `${n4(s.price)} ${quote} per ${base}`;
+  priceEl.title = inverted ? `1 ${quote} = ${(1 / s.price).toPrecision(6)} ${base} (${n4(s.price)} ${quote} per ${base}, turned over)` : `1 ${base} = ${n4(s.price)} ${quote}`;
+  const lo = document.getElementById('s-52w-low'), hi = document.getElementById('s-52w-high'), rg = document.getElementById('s-52w');
+  if (s.high52 > 0 && s.low52 > 0 && lo && hi && rg) {                    // the range the same way round, never with a '$'
+    const f = v => (inverted ? v.toPrecision(5) : n4(v)), L = inverted ? 1 / s.high52 : s.low52, H = inverted ? 1 / s.low52 : s.high52, P = inverted ? 1 / s.price : s.price;
+    const at = Math.max(0, Math.min(1, H > L ? (P - L) / (H - L) : 0));
+    rg.textContent = `${f(L)} – ${f(H)}`; lo.textContent = f(L); hi.textContent = f(H);
+    for (const [id, k] of [['s-52w-fill', 'width'], ['s-52w-marker', 'left']]) { const e = document.getElementById(id); if (e) e.style[k] = (at * 100) + '%'; }
+    const pe = document.getElementById('s-52w-pct'); if (pe) pe.textContent = (at * 100).toFixed(0) + '% of range';
   }
+}
+// z350 (SR-134): the feed names the first officer on its list (Apple: Tim Cook; Amazon: Jeff Bezos). When the company's SEC
+// filings name another chief executive, that name takes the place, and hovering says which filing it is from.
+async function ceoFromFilings(ticker, feedName) {
+  const S = (typeof window !== 'undefined') ? window.SecFilings : null;
+  if (!S || !S.ceoNow || !ticker) return null;
+  let c = null;
+  try { c = S.ceoNow(await S.doc(ticker), feedName); } catch (e) { return null; }
+  if (!c) return null;
+  document.querySelectorAll('[data-ceo]').forEach(el => {
+    if (el.dataset.ceo !== ticker) return;
+    el.textContent = c.name + (c.title === 'CEO' ? '' : ` (${c.title.replace(/ CEO$/, '').toLowerCase()})`);
+    el.title = `From the company's SEC filings (${c.source}, ${c.asOf}). The data feed says ${feedName}.`;
+  });
+  return c;
+}
+// z350: is this pair shown turned over? Your toggle for this pair, else: yes unless it is quoted in dollars (EURUSD=X)
+function fxInvertOn(tk) {
+  const t = String(tk || '').toUpperCase(), c = state.priceChart || {};
+  if (c.fxInvertFor === t && (c.fxInvert === true || c.fxInvert === false)) return c.fxInvert;
+  const p = t.replace('=X', '');
+  return !(p.length === 6 && p.slice(3) === 'USD');
 }
 
 // Hover tooltip
@@ -15342,7 +15525,7 @@ async function fnDES(ticker) {
 
   // Build company info row from FMPDATA fields
   const ci = [];
-  if (merged.ceo)        ci.push(`<div><div class="l">CEO</div><div class="v">${escapeHtml(merged.ceo)}</div></div>`);
+  if (merged.ceo)        ci.push(`<div><div class="l">CEO</div><div class="v" data-ceo="${escapeHtml(merged.ticker || ticker)}">${escapeHtml(merged.ceo)}</div></div>`);
   if (merged.exchange)   ci.push(`<div><div class="l">Exchange</div><div class="v">${escapeHtml(merged.exchange)}</div></div>`);
   if (merged.ipoDate) {
     // z257 (SR-78): a date after the ticker's first daily bar is not its IPO - it is the listing on the CURRENT exchange
@@ -15471,6 +15654,7 @@ async function fnDES(ticker) {
       </div>
     </div>
   `);
+  if (merged.ceo) ceoFromFilings(merged.ticker || ticker, merged.ceo);   // z350 (SR-134)
 }
 
 // --- GP: Price chart (uses existing chart, just opens valuation tab and scrolls to chart) ---
@@ -16465,7 +16649,7 @@ async function fnCRPR(ticker) {
         <div><div class="l">Interest Coverage Ratio</div><div class="v">${intCoverage != null ? intCoverage.toFixed(2) : '—'}</div></div>
         <div><div class="l">Synthetic Rating</div><div class="v" style="color:var(--amber);font-size:20px">${match ? match.rating : '—'}</div></div>
         <div><div class="l">Implied Default Spread</div><div class="v">${match ? (match.spread * 100).toFixed(2) + '%' : '—'}</div></div>
-        <div><div class="l">Implied Cost of Debt</div><div class="v">${match ? ((state.inputs?.riskFreeRate / 100 || 0.045) + match.spread).toFixed(4) * 100 + '%' : '—'}</div></div>
+        <div><div class="l">Implied Cost of Debt</div><div class="v">${match ? ((state.inputs?.riskFreeRate || riskFree10Y().pct) / 100 + match.spread).toFixed(4) * 100 + '%' : '—'}</div></div>
       </div>
     </div>
   `);
@@ -20296,14 +20480,8 @@ async function autoMergeFmpToAssumptions(ticker) {
         touched = true;
       }
     }
-    if (inc.incomeTaxExpense && inc.incomeBeforeTax && inc.incomeBeforeTax > 0) {
-      const taxRate = (inc.incomeTaxExpense / inc.incomeBeforeTax) * 100;
-      // Only set if reasonable (5-50%) and current is default 21
-      if (taxRate > 5 && taxRate < 50 && Math.abs(i.taxRate - 21) < 0.5) {
-        i.taxRate = taxRate;
-        touched = true;
-      }
-    }
+    // z350 (SR-177): last year's EFFECTIVE rate used to be written into the 'Marginal Tax Rate' box (UNH 12.86 %), against
+    // the box's own advice. The marginal rate stays; interest saves tax at it, whatever last year's credits were.
   }
 
   if (balance && balance.length > 0) {
@@ -22761,7 +22939,7 @@ function enrichRowClassification(row) {
   if (!row.subSector) {
     const subLabels = {
       metals:      'Precious & Industrial Metals',
-      energy:      'Crude & Distillates',
+      energy:      'Energy Futures',                 // z350 (SR-182): natural gas is neither crude nor a distillate
       grains:      'Grain Futures',
       softs:       'Soft Commodities',
       livestock:   'Livestock Futures',
@@ -23700,11 +23878,24 @@ if (typeof window !== 'undefined') window.getIntradayPoints = getIntradayPoints;
 
 // Convert today's intraday ticks into history-shaped rows (date = today, close =
 // price), so a no-daily-history ticker can still chart from intraday alone.
+// z350 (SR-174): the ticks are dollars (the tape and the books are converted), a foreign listing's daily history is in its
+// own currency. 2222.SR's $7.00 joined a riyal series and became its 52-week low - $1.87 after the page converted it again.
+// -> what a dollar tick is multiplied by to sit in the listing's own series; null = no rate, so no tick is added
+function _tickToListing(ticker) {
+  const ccy = (typeof _tickerLocalCurrency === 'function') ? _tickerLocalCurrency(ticker) : null;
+  const r = (typeof getStockbookRow === 'function') ? getStockbookRow(ticker) : null;
+  if (r) {
+    try { ensureRowNormalized(r); } catch (e) {}
+    if (r._usdNormalized && r._fxRate > 0) return 1 / r._fxRate;
+    if (r._currencyUnconverted) return 1;                    // no rate: its price is still in the listing's currency
+  }
+  return !ccy || ccy === 'USD' ? 1 : null;
+}
 function _intradayAsHistory(ticker, _unused) {
-  const pts = getIntradayPoints(ticker);
-  if (!pts.length) return null;
+  const pts = getIntradayPoints(ticker), k = pts.length ? _tickToListing(ticker) : 1;
+  if (!pts.length || k == null) return null;
   const date = etTradingDate();
-  return pts.map(p => ({ date, t: p.t, close: p.p, price: p.p, _intraday: true }));
+  return pts.map(p => ({ date, t: p.t, close: p.p * k, price: p.p * k, _intraday: true }));
 }
 
 // Append today's intraday ticks to a normalized daily series. The daily series
@@ -23715,11 +23906,12 @@ function _appendIntradayToHistory(ticker, series) {
   try {
     if (!Array.isArray(series) || !series.length) return series;
     const pts = getIntradayPoints(ticker);
-    if (!pts.length) return series;
+    const k = pts.length ? _tickToListing(ticker) : null;     // z350: in the listing's own currency, like the closes
+    if (!pts.length || k == null) return series;
     const today = etTradingDate();
     // Remove any existing same-day row(s) so we don't double-count today.
     const base = series.filter(r => String(r.date).slice(0, 10) !== today);
-    const intra = pts.map(p => ({ date: today, t: p.t, close: p.p, price: p.p, _intraday: true }));
+    const intra = pts.map(p => ({ date: today, t: p.t, close: p.p * k, price: p.p * k, _intraday: true }));
     return base.concat(intra);
   } catch { return series; }
 }
@@ -27823,6 +28015,10 @@ const PRODUCT_EXTRACTION_BLOCKLIST = new Set([
   'Inc', 'LLC', 'Ltd', 'Corp', 'Corporation', 'Company',
 ]);
 
+const NOT_A_PRODUCT = new RegExp('^(?:' + [
+  'It|In|On|At|By|As|We|He|She|They|For|From|With|While|Through|Under|Since|And|But|Or|An|A|To|Of|If|When|Where|Further|Furthermore|Also|However|Additionally|Moreover|Following|Such|There|Currently|Headquartered|Founded|Based|Together|Overall|Prior|Formerly|Effective|Company|Group|Corporation|Business|Businesses|Segment|Segments|Products?|Services?|Solutions|Other|All Other|Others|GICS|Inc|Ltd|LLC|PLC',
+  'North America|South America|Latin America|Central America|Americas?|United States|U\\.?S\\.?A?|United Kingdom|UK|Europe|European Union|EU|EMEA|APAC|Asia|Asia[- ]Pacific|Africa|Middle East|Oceania|Australia|New Zealand|Japan|China|Mainland China|Hong Kong|Taiwan|South Korea|Korea|India|Indonesia|Singapore|Thailand|Vietnam|Malaysia|Philippines|Canada|Mexico|Brazil|Argentina|Chile|Colombia|Peru|Germany|France|Italy|Spain|Netherlands|Belgium|Switzerland|Austria|Sweden|Norway|Denmark|Finland|Ireland|Poland|Portugal|Greece|Turkey|Russia|Ukraine|Israel|Saudi Arabia|United Arab Emirates|Egypt|South Africa|Nigeria',
+].join('|') + ')$|\\b(?:Corporation|Incorporated|Inc|Company|Co|Ltd|Limited|PLC|N\\.?V|S\\.?A|AG|Holdings)\\.?$', 'i');
 function extractProductsFromDescription(text, ticker) {
   if (!text) return [];
   const found = new Set();
@@ -27871,6 +28067,8 @@ function extractProductsFromDescription(text, ticker) {
     if (PRODUCT_EXTRACTION_BLOCKLIST.has(candidate)) continue;
     if (candidate.toLowerCase() === lowerTicker) continue;
     if (candidate.length < 2 || candidate.length > 60) continue;
+    // z350 (SR-173): a sentence's first word, a place, or a company's own full name is not a product
+    if (NOT_A_PRODUCT.test(candidate)) continue;
     // Skip single very common words
     if (/^(The|This|That|These|Those|Our|Their|His|Her|Its|Some|Many|Other|Most|Each|Every|All|Both|Several|Various|First|Second|Third|Last)$/.test(candidate)) continue;
     // Skip person-like name pairs (heuristic: two Title-Case words, both 3-15 chars, all alpha)
@@ -28668,7 +28866,7 @@ async function renderCompanyProducts() {
           </div>
         `).join('')}
       </div>
-    ` : `
+    ` : isFund ? '' : `
       <div class="company-card">
         <h4>Products & Services</h4>
         <div style="padding:14px;color:var(--ink-dim);font-family:var(--mono);font-size:11px;line-height:1.7">
@@ -28679,7 +28877,7 @@ async function renderCompanyProducts() {
 
     ${structureSections.join('')}
 
-    ${isFund ? `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-dim);line-height:1.6">${escapeHtml(s.ticker)} is a fund: it holds other companies' shares and has no products of its own. Its holdings aren't shown on this page yet.</div></div>` : ''}
+    ${isFund ? `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-dim);line-height:1.6">${escapeHtml(s.ticker)} is a fund: it has no products of its own. What it holds is below.</div></div><div id="company-fund-holdings"></div>` : ''}
     <div class="company-card">
       <h4>Browse Live · ${escapeHtml(s.name || s.ticker)}${isFund ? '' : ' Catalog'}</h4>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -28690,6 +28888,23 @@ async function renderCompanyProducts() {
       </div>
     </div>
   `;
+  if (isFund) _companyFundHoldings(forTicker).catch(() => {});
+}
+// z350 (SR-161): a fund's largest holdings on its own page - the newest Form N-PORT, as the Stock Book's holdings window reads it
+async function _companyFundHoldings(ticker) {
+  const at = () => { const e = document.getElementById('company-fund-holdings'); return e && state.stock && state.stock.ticker === ticker ? e : null; };
+  if (!at() || !window.FundsLook) return;
+  const h = await window.FundsLook.holdings(ticker), no = h ? null : await window.FundsLook.whyNot(ticker), el = at();
+  if (!el) return;
+  const line = t => `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);line-height:1.6">${t}</div>`;
+  if (!h) { el.innerHTML = `<div class="company-card"><h4>Holdings</h4>${line(no ? `No SEC Form N-PORT: ${escapeHtml(no)}.` : 'No SEC Form N-PORT on file for this fund yet.')}</div>`; return; }
+  const rows = h.rows.filter(r => r.weight != null).sort((a, b) => b.weight - a.weight), top = rows.slice(0, 25), sum = top.reduce((s, r) => s + r.weight, 0);
+  el.innerHTML = `<div class="company-card"><h4>Largest holdings <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· ${top.length} of ${rows.length} listed, ${sum.toFixed(1)}% of net assets</span></h4>
+    <div style="overflow-x:auto"><table class="sb-table" style="width:100%;font-family:var(--mono);font-size:10.5px"><thead><tr><th>Ticker</th><th>Holding</th><th style="text-align:right">Weight</th><th style="text-align:right">Value</th></tr></thead><tbody>${top.map(r =>
+      `<tr><td>${escapeHtml(r.asset || '—')}</td><td>${escapeHtml(r.name || '')}</td><td style="text-align:right">${r.weight.toFixed(2)}%</td><td style="text-align:right">${r.marketValue == null ? '—' : fmt$(r.marketValue)}</td></tr>`).join('')}</tbody></table></div>
+    ${rows.length > top.length ? `<button class="btn btn-ghost" style="font-size:10px;margin:8px 0" data-all-holdings>All ${rows.length} holdings</button>` : ''}${line(window.FundsLook.sourceHtml(h.meta))}</div>`;
+  const b = el.querySelector('[data-all-holdings]');
+  if (b) b.onclick = () => showEtfHoldings(ticker);
 }
 
 // ---- Geography tab ----
@@ -31384,9 +31599,15 @@ function _getPriorCloseBefore(ticker, targetDateMs) {
 
 // Returns today's % change vs prior trading day's close. Uses cached history
 // since stockbook's `changesPercentage` field is often missing for non-equities.
-function _getTodayPctChange(ticker) {
+// z350: with nowMs, only when the last bar is the newest session there is (today's while the market is open or has closed,
+// the last trading day before the open and at weekends) - another day's move is not 'today'.
+function _getTodayPctChange(ticker, nowMs) {
   const sorted = _newsHistoryFor(ticker);
   if (!sorted || sorted.length < 2) return null;
+  if (nowMs != null) {
+    try { if (String(sorted[sorted.length - 1].date).slice(0, 10) !== _tapeFallbackCloseDate(nowMs) && String(sorted[sorted.length - 1].date).slice(0, 10) !== _etParts(new Date(nowMs)).date) return null; }
+    catch (e) { return null; }
+  }
   const last = sorted[sorted.length - 1];
   const prev = sorted[sorted.length - 2];
   if (!last?.price || !prev?.price) return null;
@@ -31527,24 +31748,15 @@ function renderNewsFeed() {
 
     // Pull current price/change from stockbook + history
     const sbRow = getStockbookRow(article.ticker);
-    const currentPrice = sbRow?.price;
+    // z344 (SR-195), z350: price, % and day from ONE quote - the ticker tape's: live in the session, else the last close
+    // with its date as the label. The price-history cache's last two bars came first before, whatever day they were from:
+    // 'Today' could be Friday's move. They stand in now only when the last bar is the session the label names.
+    let _tq = null;
+    try { _tq = typeof _tapeQuote === 'function' ? _tapeQuote(article.ticker, sbRow, Date.now()) : null; } catch (e) {}
+    const currentPrice = _tq && _tq.price != null ? _tq.price : sbRow?.price;
     const priceStr = currentPrice != null ? fmt$(currentPrice) : '—';
-
-    // Today's % change — prefer cached history (more reliable than stockbook field)
-    let dayChange = _getTodayPctChange(article.ticker);
-    let dayLabel = 'Today';
-    if (dayChange == null && sbRow?.changesPercentage != null) {
-      // Stockbook field is stored as already-percent (e.g. 1.23 = 1.23%), divide by 100
-      dayChange = sbRow.changesPercentage / 100;
-    }
-    // z344 (SR-195, Duet's 12-29 audit: 'Today' read '—' on every card while the tape showed LIVE): the same quote the
-    // ticker tape shows - live in the session, else the last close, with its date as the label
-    if (dayChange == null && typeof _tapeQuote === 'function') {
-      try {
-        const q = _tapeQuote(article.ticker, sbRow, Date.now());
-        if (q && q.pct != null && isFinite(q.pct)) { dayChange = q.pct; if (q.closeLabel) dayLabel = q.closeLabel; }
-      } catch (e) {}
-    }
+    let dayLabel = _tq && _tq.closeLabel ? _tq.closeLabel : 'Today';
+    let dayChange = _tq && _tq.pct != null && isFinite(_tq.pct) ? _tq.pct : _getTodayPctChange(article.ticker, Date.now());
     const dayChangeClass = dayChange == null ? '' : dayChange > 0 ? 'news-item-sentiment-positive' : dayChange < 0 ? 'news-item-sentiment-negative' : '';
     const dayChangeStr = dayChange != null ? (dayChange >= 0 ? '+' : '') + (dayChange * 100).toFixed(2) + '%' : '—';
 
@@ -31678,7 +31890,7 @@ function renderNewsFeed() {
         <div class="news-item-priority ${article.priority}"></div>
         <div class="news-item-header">
           <span class="news-item-ticker">${article.ticker ? escapeHtml(article.ticker) : `<span style="color:var(--ink-faint)" title="${article._noTicker ? 'General news (no ticker) — set by you' : 'No ticker yet — tap ✎ fix to assign one or mark it general news'}">${article._noTicker ? 'GENERAL' : 'NO TICKER'}</span>`}</span>
-          <span class="news-item-mcap" title="Market cap: ${fmt$(article.marketCap)}">${(() => { const tk = String(article.ticker || ''); const kind = /^\^/.test(tk) ? 'Index' : /=F$/.test(tk) ? 'Futures' : /=X$/.test(tk) ? 'Currency' : /-USD$/.test(tk) ? 'Crypto' : null;   // z343 (SR-195)
+          <span class="news-item-mcap" title="Market cap: ${article.marketCap > 0 ? fmt$(article.marketCap) : 'none on file'}">${(() => { const tk = String(article.ticker || ''); const kind = /^\^/.test(tk) ? 'Index' : /=F$/.test(tk) ? 'Futures' : /=X$/.test(tk) ? 'Currency' : /-USD$/.test(tk) ? 'Crypto' : null;   // z343 (SR-195)
             return kind || (article.marketCap > 0 ? `${article.priorityLabel} · ${fmt$H(article.marketCap)}` : 'Market cap n/a'); })()}</span>
           ${reassignBadge}
           ${breakingBadge}
@@ -31713,7 +31925,7 @@ function renderNewsFeed() {
           ` : ''}
           <div class="news-item-stat">
             <span class="news-item-stat-label">Mkt Cap</span>
-            <span class="news-item-stat-value" title="${exactValue(article.marketCap, true)}">${fmt$(article.marketCap)}</span>
+            <span class="news-item-stat-value" title="${article.marketCap > 0 ? exactValue(article.marketCap, true) : 'none on file'}">${article.marketCap > 0 ? fmt$(article.marketCap) : '—'}</span>
           </div>
           ${sbRow?.pe ? `<div class="news-item-stat"><span class="news-item-stat-label">P/E</span><span class="news-item-stat-value">${sbRow.pe.toFixed(1)}</span></div>` : ''}
           ${sbRow?.beta ? `<div class="news-item-stat"><span class="news-item-stat-label">Beta</span><span class="news-item-stat-value">${sbRow.beta.toFixed(2)}</span></div>` : ''}
@@ -32542,32 +32754,11 @@ async function fetchTreasuryYieldCurve() {
     return newer.length ? { rows: tsy.concat(newer), source: 'mixed' } : { rows: tsy, source: 'treasury' };
   }
 
-  // Try the live Treasury endpoint (richest when reachable).
+  // z350 (SR-152): the Treasury address asked here has been gone for months (it answered with an error on 12-26); our own copy of
+  // the Treasury's table is read above
   let liveCurve = null;
-  try {
-    const endpoint = 'https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/daily_treasury_yield_curve_rates';
-    const params = new URLSearchParams({ sort: '-record_date', 'page[size]': '90' });
-    const j = await fetchJsonWithProxies(`${endpoint}?${params}`);
-    if (j?.data && Array.isArray(j.data)) {
-      liveCurve = j.data.map(row => ({
-        date: row.record_date,
-        '1mo':  parseFloat(row.bc_1month) || null,
-        '2mo':  parseFloat(row.bc_2month) || null,
-        '3mo':  parseFloat(row.bc_3month) || null,
-        '6mo':  parseFloat(row.bc_6month) || null,
-        '1yr':  parseFloat(row.bc_1year)  || null,
-        '2yr':  parseFloat(row.bc_2year)  || null,
-        '3yr':  parseFloat(row.bc_3year)  || null,
-        '5yr':  parseFloat(row.bc_5year)  || null,
-        '7yr':  parseFloat(row.bc_7year)  || null,
-        '10yr': parseFloat(row.bc_10year) || null,
-        '20yr': parseFloat(row.bc_20year) || null,
-        '30yr': parseFloat(row.bc_30year) || null,
-      })).reverse();
-    }
-  } catch {}
 
-  // FRED next (live via proxies) if Treasury didn't return.
+  // FRED (live via proxies).
   if (!liveCurve) {
     try {
       const fred = await fetchFredYieldCurve();
@@ -32983,7 +33174,7 @@ function renderYieldCurveTable(yieldCurveData) {
         <td class="${cls(dWeek)}">${fmtBp(dWeek)}</td>
         <td class="${cls(dMonth)}">${fmtBp(dMonth)}</td>
         <td class="${cls(d3M)}">${fmtBp(d3M)}</td>
-        ${typeof bondCells === 'function' ? bondCells(key, t, m3) : ''}
+        ${typeof bondCells === 'function' ? bondCells(key, t, m3, today) : ''}
       </tr>
     `;
   };
@@ -33019,7 +33210,7 @@ function renderYieldCurveTable(yieldCurveData) {
       </tbody>
     </table>
     </div>
-    ${typeof bondCells === 'function' ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin-top:6px;line-height:1.55">z339 · per $1,000 of face value. Notes and bonds (2Y-30Y): a new one at today's yield pays that yield as its coupon, half every six months. Bills (1M-1Y) pay no coupon - bought below $1,000, paid $1,000 at maturity. 'Bought 3M ago → now': a bond bought at $1,000 three months ago (its coupon was that day's yield), priced at today's yield for the same maturity - rising yields lower it, falling yields raise it; for bills, what holding it since has made. 'If yields +1 %': what today's new bond would lose, with its duration (years of price change per point).</div>` : ''}
+    ${typeof bondCells === 'function' ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint);margin-top:6px;line-height:1.55">z339 · per $1,000 of face value. Notes and bonds (2Y-30Y): a new one at today's yield pays that yield as its coupon, half every six months. Bills (1M-1Y) pay no coupon - bought below $1,000, paid $1,000 at maturity. 'Bought 3M ago → now': a bond bought at $1,000 three months ago (its coupon was that day's yield), now with three months less to run and priced at today's curve for what is left - rising yields lower it, falling yields raise it; the interest it has earned meanwhile is in the hover; for bills, what holding it since has made. 'If yields +1 %': what today's new bond would lose, with its duration (years of price change per point).</div>` : ''}
   `;
 }
 
@@ -44893,7 +45084,7 @@ const SUPPLY_CHAINS = [
     ],
     citations: [
       'TSMC 2024 Annual Report — top 10 customer disclosures',
-      'ASML 2024 10-K — equipment shipment book',
+      'ASML 2024 annual report (Form 20-F) — equipment shipment book',
       'NVIDIA / AMD / Apple — TSMC partnerships publicly disclosed',
     ],
   },
@@ -46412,8 +46603,7 @@ function getSupplyChainExposureForPortfolio() {
 // Render one supply chain as a 3-column upstream→midstream→downstream flow.
 // Highlights tickers the user already holds.
 function renderChainCard(chain, opts = {}) {
-  const myTickers = new Set();
-  (state.stockbook?.rows || []).forEach(r => { if (r.ticker) myTickers.add(r.ticker); });
+  const myTickers = new Set();                             // z350 (SR-181): your holdings only - it also held every book row, so all were 'in your portfolio'
   try {
     const portfolio = (typeof loadPortfolio === 'function' ? loadPortfolio() : []) || [];
     portfolio.forEach(p => { if (p.ticker) myTickers.add(p.ticker); });
@@ -46549,7 +46739,7 @@ function renderChainCard(chain, opts = {}) {
         </div>
         <div class="sc-chain-meta">
           <span class="sc-chain-meta-pill">${escapeHtml(chain.sector)}</span>
-          ${myCount > 0 ? `<span class="sc-chain-meta-pill exposed">${myCount} of yours</span>` : ''}
+          ${myCount > 0 ? `<span class="sc-chain-meta-pill exposed">${myCount} you hold</span>` : ''}
           <span class="sc-chain-meta-pill" title="Total participants across all tiers">${perf?.total || 0} tickers</span>
         </div>
       </div>

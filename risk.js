@@ -71,13 +71,20 @@
     const v = cov(b, b);
     return a.length >= NEED.vol && v > 0 ? cov(a, b) / v : null;
   }
-  // The last n days of a name. One listed inside the window stands in at beta x market before its first close; one with
-  // fewer than NEED.vol days of its own can't be measured (null).
+  // The last n days of a name. One listed inside the window stands in, before its first close, at beta x market plus its own
+  // day-to-day moves (what the market doesn't explain, mean taken out, repeated in order) - z350: with beta alone a new,
+  // jumpy name looked as calm as an index fund over the days it didn't trade. One with fewer than NEED.vol days of its own
+  // can't be measured (null).
   function windowOf(r, mkt, n) {
     const x = r.slice(r.length - n), m = mkt.slice(mkt.length - n); let own = 0;
     for (const v of x) if (!isNaN(v)) own++;
     if (own < Math.min(NEED.vol, n)) return null;
-    if (own < n) { const b = betaOf(r, mkt) || 0; for (let i = 0; i < n; i++) if (isNaN(x[i])) x[i] = b * m[i]; }
+    if (own < n) {
+      const b = betaOf(r, mkt) || 0, e = [];
+      for (let i = 0; i < r.length; i++) if (!isNaN(r[i])) e.push(r[i] - b * mkt[i]);
+      const mu = e.reduce((s, v) => s + v, 0) / e.length;
+      for (let i = 0, k = 0; i < n; i++) if (isNaN(x[i])) x[i] = b * m[i] + e[k++ % e.length] - mu;
+    }
     return { r: x, own };
   }
   // legs: [{t, n, g, w, r (LONG days)}] - one per name. mkt: the S&P 500's LONG days. dates: their dates.
@@ -297,7 +304,7 @@
         if (!isFinite(de) || b.optionDelta == null || !(px > 0)) { out.push(Object.assign(p, { w: 0, opt: 1, no: 'no delta' })); continue; }
         const most = b.optionCredit ? Math.max(0, (+b.optionWidth || 0) - mark) : mark;
         out.push(Object.assign(p, { w: n * de * px / eq, cap: b.optionCredit && !(+b.optionWidth > 0) ? null : n * most / eq, opt: 1 }));
-      } else out.push(Object.assign(p, { w: (lev || b.direction !== 'short' ? 1 : -1) * (+b.shares || 0) * (+b.leverage || 1) * (px || 0) / eq }));
+      } else out.push(Object.assign(p, { w: (lev || b.direction !== 'short' ? 1 : -1) * (+b.shares || 0) * (lev ? 1 : +b.leverage || 1) * (px || 0) / eq }));   // z350: a leveraged ETF's own closes already carry its leverage
     }
     return out;
   }
@@ -535,7 +542,7 @@
           ['Sharpe ratio', '3 years of its own record', plural(rec ? rec.n : 0, 'day'), `Stays hidden${k === 'val' && rec && rec.sharpe != null && rec.n ? `. Bets shows ${rec.sharpe.toFixed(2).replace('-', '\u2212')} today, and the real range runs from ${(rec.sharpe - 1.96 * Math.sqrt(252 / rec.n)).toFixed(1).replace('-', '\u2212')} to ${(rec.sharpe + 1.96 * Math.sqrt(252 / rec.n)).toFixed(1).replace('-', '\u2212')}` : ''}`]]
           .map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}
       </tbody></table>${[miss.length ? `${miss.length > 3 ? miss.slice(0, 3).join(', ') + ` and ${miss.length - 3} more` : miss.join(' and ')} ${miss.length === 1 ? 'is' : 'are'} left out${all > 0 && gone > 0 ? ` (${pct(gone / all, 0)} of its exposure)` : ''}: too few daily closes to measure.` : '',
-        m.young ? `${plural(m.young, 'name')} listed inside this window ${m.young === 1 ? 'stands' : 'stand'} in at ${m.young === 1 ? 'its' : 'their'} beta before that.` : '',
+        m.young ? `${plural(m.young, 'name')} listed inside this window ${m.young === 1 ? 'stands' : 'stand'} in before that at ${m.young === 1 ? 'its' : 'their'} beta plus ${m.young === 1 ? 'its' : 'their'} own daily moves, repeated.` : '',
         b.pos.some(p => p.opt && !p.no) ? `Options count at ${b.pos.some(p => p.est) ? 'an estimated delta' : 'their delta when they were opened'}, and a bought option can\u2019t lose more than it\u2019s worth.` : ''].filter(Boolean).map(t => `<p class="rk-sub rk-fine">${esc(t)}</p>`).join('')}</div></section>`;
     drawDays($('rk-days'), m, rec, k === 'val' ? 'The account' : b.name); drawCurve($('rk-curve'), m, b.name);
   }

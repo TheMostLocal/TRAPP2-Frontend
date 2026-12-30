@@ -31,7 +31,7 @@
     return above ? N(d2) : N(-d2);
   };
   const yrs = (a, b) => Math.max(0, (Date.parse(b + 'T21:00:00Z') - Date.parse(a + 'T21:00:00Z')) / (365 * 864e5));
-  const todayISO = () => new Date().toISOString().slice(0, 10);
+  const todayISO = () => { try { return new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); } catch (e) { return new Date().toISOString().slice(0, 10); } };   // z350: New York's day
   const money = v => (v == null || !isFinite(v)) ? '—' : '$' + (+v).toFixed(2);
   const pct = v => (v == null || !isFinite(v)) ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(0)}%`;
 
@@ -63,16 +63,20 @@
   }
 
   function findContracts(data, target, date, nowISO) {
-    const S = +data.spot, r = +data.riskFreeRate || 0.04, now = nowISO || todayISO();
+    const S = +data.spot, r0 = +data.riskFreeRate || 0.04, now = nowISO || todayISO();
     const side = target >= S ? 'calls' : 'puts', type = side === 'calls' ? 'call' : 'put';
     const exps = (data.expiries || []).filter(e => e.expiry >= date);
     const use = (exps.length ? exps : (data.expiries || []).slice(-1)).slice(0, 3);
     const out = [];
+    let r = r0;
     for (const e of use) {
       const Trem = yrs(date, e.expiry), Tnow = yrs(now, e.expiry);
+      r = e.r != null && isFinite(e.r) ? +e.r : r0;                       // z350: the Treasury rate of its own maturity, when the file has it
       const eAtm = atmIvOf(e, S);                                         // z240 SR-F12: this expiry's ATM IV for the odds
       for (const c of (e[side] || [])) {
-        const cost = (+c.ask > 0) ? +c.ask : ((+c.mid > 0) ? +c.mid : +c.last);
+        // z350: a contract nobody is offering has no price to buy it at - its last trade ranked '$0.05, +900 %' first
+        if (!(+c.bid > 0 && +c.ask >= +c.bid)) continue;
+        const cost = +c.ask;
         const civ = +(c.ivMid || c.iv);          // z107: parity-consistent mid IV when available
         if (!(cost > 0.01) || !(civ > 0)) continue;
         const val = bs(type, target, +c.strike, Trem, r, civ);
@@ -108,7 +112,7 @@
     const date = $('#opt-f-date').value;
     if (!(target > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { out.innerHTML = '<div style="color:var(--ink-faint);font-family:var(--mono);font-size:10px">Enter a target price and date.</div>'; return; }
     const r = findContracts(data, target, date);
-    if (!r.list.length) { out.innerHTML = '<div style="color:var(--ink-faint);font-family:var(--mono);font-size:10px">No priced contracts on that side of the chain.</div>'; return; }
+    if (!r.list.length) { out.innerHTML = '<div style="color:var(--ink-faint);font-family:var(--mono);font-size:10px">No contract on that side had a live bid and ask when this chain was read.</div>'; return; }
     const head = `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-dim);margin-bottom:6px">${esc(tk)} ${target >= r.S ? '▲' : '▼'} to ${money(target)} (${pct(target / r.S - 1)}) by ${esc(date)} → best ${r.side}, valued at that date if ${esc(tk)} is there.
       ${r.pTarget != null ? `Options market odds of ${esc(tk)} being past ${money(target)} by then: <strong style="color:var(--ink)">${(r.pTarget * 100).toFixed(0)}%</strong> <span style="color:var(--ink-faint)">(IV ${(r.ivd.iv * 100).toFixed(1)}%, ${esc(r.ivd.how)}, ${r.ivd.days} days)</span>.` : ''}</div>`;
     out.innerHTML = head + `<div style="overflow-x:auto"><table class="sb-table" style="font-size:11px;min-width:max-content"><thead><tr>
@@ -138,7 +142,7 @@
   function readHtml(tk, s) {
     if (!s) return '';
     if (s.noQuotes) {                                                   // z208: fetched with no live quotes
-      return `<div class="company-card" id="opt-read" style="margin:0 0 12px;font-family:var(--mono)"><div style="font-size:10px;letter-spacing:.12em;color:var(--ink-dim);margin-bottom:6px">OPTIONS READ · ${esc(tk)} <span style="color:var(--ink-faint)">· ${esc(String(s.asOf || '').slice(0, 16).replace('T', ' '))}</span></div>`
+      return `<div class="company-card" id="opt-read" style="margin:0 0 12px;font-family:var(--mono)"><div style="font-size:10px;letter-spacing:.12em;color:var(--ink-dim);margin-bottom:6px">OPTIONS READ · ${esc(tk)} <span style="color:var(--ink-faint)">· ${esc(etWhen(s.asOf))}</span></div>`
         + `<div style="font-size:11px;color:var(--amber);line-height:1.5">This chain was fetched with no live quotes (${s.quoteQualityPct != null ? s.quoteQualityPct + '% two-sided' : 'none two-sided'} - Yahoo's overnight answer: bid = ask = 0 and placeholder volatilities). No IV, expected move, skew or term read until the next chain with quotes; open interest and max pain below still stand.</div>`
         + `<div style="font-size:11px;margin-top:6px">Put/call OI ${s.putCallOI != null ? s.putCallOI.toFixed(2) : '—'} · max pain ${s.maxPain != null ? '$' + s.maxPain : '—'}</div></div>`;
     }
@@ -152,7 +156,7 @@
     const tsCol = s.termSlope == null ? null : s.termSlope < -0.01 ? 'var(--neg)' : null;
     const ua = (s.unusual || []).slice(0, 4).map(u => `<div>${esc(u.expiry)} ${u.strike} ${u.type === 'call' ? 'C' : 'P'} · vol ${u.volume.toLocaleString()} vs OI ${u.openInterest.toLocaleString()} (${u.volOi}×)</div>`).join('');
     return `<div class="company-card" id="opt-read" style="margin:0 0 12px;font-family:var(--mono)">
-      <div style="font-size:10px;letter-spacing:.12em;color:var(--ink-dim);margin-bottom:8px">OPTIONS READ · ${esc(tk)} <span style="color:var(--ink-faint)">· ${esc(String(s.asOf || '').slice(0, 16).replace('T', ' '))}</span></div>
+      <div style="font-size:10px;letter-spacing:.12em;color:var(--ink-dim);margin-bottom:8px">OPTIONS READ · ${esc(tk)} <span style="color:var(--ink-faint)">· ${esc(etWhen(s.asOf))}</span></div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px 14px">
         ${kv('ATM IV (30d)', pc(s.atmIv30), s.dte30 ? `nearest ${s.dte30}-day expiry` : '')}
         ${kv('IV RANK', rank, rankSub)}
@@ -183,6 +187,9 @@
     } catch (e) { if (msg) msg.textContent = 'Request failed: ' + e.message; btn.disabled = false; }
   }
 
+  // z350: when the read was made, in New York time (the file's stamp is UTC: '2026-12-29 20:51' was 3:51 PM)
+  const etWhen = t => { const d = new Date(t); return t && isFinite(d) ? d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET' : '—'; };
+
   // Wrap the app's Options renderer: after it draws, add the finder (or the
   // request button when there's no chain).
   function wrap() {
@@ -203,7 +210,7 @@
           const go = () => renderFinder(tk, data);
           $('#opt-f-go').onclick = go; $('#opt-f-px').onkeydown = e => { if (e.key === 'Enter') go(); };
           go();
-        } else if (!$('#opt-req', body)) {
+        } else if (!$('#opt-req', body) && localStorage.getItem('valuatio.github.token') && !/=X$|=F$|^\^|-USDT?$/.test(tk)) {   // z350 (SR-171): only where it can do something - with the token, and for a listing that has US options
           body.insertAdjacentHTML('beforeend', `<div class="company-card" id="opt-req" style="margin:12px 0 0;font-family:var(--mono);font-size:11px">
             <button class="btn" id="opt-req-btn" style="padding:5px 12px;font-size:10px">Request options for ${esc(tk)}</button>
             <div id="opt-req-msg" style="color:var(--ink-faint);font-size:10px;margin-top:6px">Adds ${esc(tk)} to TRAPP2-OPTIONS coverage and fetches its chain now.</div></div>`);

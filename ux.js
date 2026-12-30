@@ -35,6 +35,14 @@
   // (Explicit "(USD)" / "$ALL" mentions in text still link.)
   const STOP = new Set(['A', 'ALL', 'AI', 'ANY', 'ARE', 'BUY', 'CAN', 'CASH', 'ETF', 'FOR', 'GO', 'HIGH', 'IT', 'KEY', 'LONG',
                         'LOW', 'NEW', 'NOW', 'ON', 'ONE', 'OPEN', 'SELL', 'SHORT', 'TOP', 'TWO', 'USD', 'YOU', 'BE', 'SO', 'UP']);
+  // z350 (SR-141): SAR in "3.75 SAR" or "USD/SAR" is the riyal, not Saratoga; COP the peso, not ConocoPhillips. A currency
+  // code beside a number, a slash or "per" in its own cell is left as text
+  const CCY = new Set('AED ARS AUD BRL CAD CHF CLP CNY COP CZK DKK EGP EUR GBP HKD HUF IDR ILS INR ISK JPY KRW KWD MAD MXN MYR NGN NOK NZD PEN PHP PKR PLN QAR RON RUB SAR SEK SGD THB TRY TWD UAH USD VND ZAR'.split(' '));
+  function isCurrencyCode(el, t) {
+    if (!CCY.has(t)) return false;
+    const near = String((el.parentElement && el.parentElement.textContent) || el.textContent || '').slice(0, 160);
+    return new RegExp(`[\\d.,]\\s*${t}\\b|\\b[A-Z]{3}\\s*/\\s*${t}\\b|\\b${t}\\s*/\\s*[A-Z]{3}\\b|\\bper\\s+${t}\\b|\\b${t}\\s+per\\b|${t}=X`).test(near);
+  }
   function tagLeaf(el, set) {
     if (el.nodeType !== 1 || el.classList.contains('tk-link')) return;
     if (el.children.length) {
@@ -45,7 +53,7 @@
         const raw = n.textContent.trim();
         if (!raw || raw.length > 14 || !SHAPE.test(raw)) continue;
         const t = raw.replace(/^\$/, '');
-        if (!set.has(t) || STOP.has(t) || t.length === 1) continue;
+        if (!set.has(t) || STOP.has(t) || t.length === 1 || isCurrencyCode(el, t)) continue;
         const s = document.createElement('span');
         s.className = 'tk-link'; s.dataset.tk = t; s.tabIndex = 0; s.setAttribute('role', 'link'); s.title = `Value ${t}`;
         s.textContent = n.textContent;
@@ -57,7 +65,7 @@
     if (raw.length < 1 || raw.length > 14 || !SHAPE.test(raw)) return;
     const t = raw.replace(/^\$/, '');
     if (!set.has(t) || STOP.has(t) || t.length === 1) return;   // single letters = grades/labels (A, B, C, F, X)
-    if (el.closest(SKIP)) return;
+    if (el.closest(SKIP) || isCurrencyCode(el, t)) return;
     el.classList.add('tk-link');
     el.dataset.tk = t;
     if (!el.hasAttribute('tabindex')) el.tabIndex = 0;

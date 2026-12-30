@@ -17,7 +17,10 @@
   const fmtN = v => (v == null ? '—' : Math.round(v).toLocaleString('en-US'));
   const fmtK = v => (v >= 1e6 ? (v / 1e6).toFixed(v % 1e6 ? 1 : 0) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'K' : String(Math.round(v)));
   const pct = (v, d = 1) => (v == null ? '—' : `<span style="color:${v < 0 ? 'var(--neg)' : v > 0 ? 'var(--pos)' : 'inherit'}">${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(d)}%</span>`);
-  const money = v => (v == null ? '—' : v >= 1e12 ? '$' + (v / 1e12).toFixed(2) + 'T' : v >= 1e9 ? '$' + (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M' : '$' + Math.round(v / 1e3).toLocaleString('en-US') + 'K');
+  // z350 (SR-166): in the currency the company reports in - ASML's euros and Toyota's yen carried a '$'
+  const SYM = { USD: '$', EUR: '€', GBP: '£', JPY: '¥', CNY: 'CN¥', TWD: 'NT$', KRW: '₩', INR: '₹', HKD: 'HK$', CAD: 'C$', AUD: 'A$', BRL: 'R$' };
+  const money = (v, ccy) => { const s = usd$(v); return ccy && ccy !== 'USD' && s !== '—' ? s.replace('$', SYM[ccy] || ccy + ' ') : s; };
+  const usd$ = v => (v == null ? '—' : v >= 1e12 ? '$' + (v / 1e12).toFixed(2) + 'T' : v >= 1e9 ? '$' + (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M' : '$' + Math.round(v / 1e3).toLocaleString('en-US') + 'K');
   const qlab = ds => { const d = new Date(ds + 'T12:00:00Z'); return `Q${Math.floor(d.getUTCMonth() / 3) + 1} '${String(d.getUTCFullYear()).slice(2)}`; };
   const niceStep = mx => { const raw = mx / 4, p = Math.pow(10, Math.floor(Math.log10(raw))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= raw) return m * p; return 10 * p; };
   const SRC = { filing: 'filing', tenk: 'annual report', sec: 'SEC', wikidata: 'Wikidata', profile: 'quote page' };
@@ -65,13 +68,14 @@
     // headcount date; the quote page's TTM revenue only when the reports don't line up
     const rpeNow = (rpe.length && rpe[rpe.length - 1].date === last.date) ? rpe[rpe.length - 1] : (m.rpeNow || (rpe.length ? rpe[rpe.length - 1] : null));
     const rpeYoY = rpe.length >= 2 ? (() => { const a = rpe[rpe.length - 1], tgt = Date.parse(a.date) - 365 * 864e5; const b = rpe.slice(0, -1).reduce((best, r) => (Math.abs(Date.parse(r.date) - tgt) < Math.abs(Date.parse(best.date) - tgt) ? r : best)); return Math.abs(Date.parse(b.date) - tgt) < 80 * 864e5 ? (a.rpe / b.rpe - 1) * 100 : null; })() : null;
+    const left = Array.isArray(doc.leftOut) ? doc.leftOut : [];   // z350: what the pipeline set aside (z348)
     const srcs = [...new Set(pts.map(p => SRC[p.source] || p.source))].join(', ');
     const rpeBars = rpe.length >= 2 ? (() => {
       const W = 640, H = 90, mx = Math.max(...rpe.map(r => r.rpe)), bw = (W - 60) / rpe.length;
       return `<svg viewBox="0 0 ${W} ${H + 14}" style="width:100%;height:auto;display:block;margin-top:4px" role="img" aria-label="Revenue per employee">
         <line x1="0" x2="${W - 56}" y1="${H}" y2="${H}" stroke="var(--rule)"/>
-        ${rpe.map((r, i) => { const h = (H - 6) * r.rpe / mx; return `<rect x="${(i * bw + bw * 0.15).toFixed(2)}" y="${(H - h).toFixed(2)}" width="${(bw * 0.7).toFixed(2)}" height="${h.toFixed(2)}" fill="var(--amber)" opacity="0.8"><title>${esc(r.date)}: ${money(r.rpe)} (TTM ${money(r.revenue)} ÷ ${fmtN(r.employees)})</title></rect><text x="${(i * bw + bw / 2).toFixed(2)}" y="${H + 11}" font-size="8" text-anchor="middle" fill="var(--ink-faint)" font-family="var(--mono)">${esc(annual ? r.date.slice(0, 4) : qlab(r.date))}</text>`; }).join('')}
-        <text x="${W - 50}" y="12" font-size="9" fill="var(--ink-faint)" font-family="var(--mono)">${money(mx)}</text></svg>`;
+        ${rpe.map((r, i) => { const h = (H - 6) * r.rpe / mx; return `<rect x="${(i * bw + bw * 0.15).toFixed(2)}" y="${(H - h).toFixed(2)}" width="${(bw * 0.7).toFixed(2)}" height="${h.toFixed(2)}" fill="var(--amber)" opacity="0.8"><title>${esc(r.date)}: ${money(r.rpe, m.currency)} (TTM ${money(r.revenue, m.currency)} ÷ ${fmtN(r.employees)})</title></rect><text x="${(i * bw + bw / 2).toFixed(2)}" y="${H + 11}" font-size="8" text-anchor="middle" fill="var(--ink-faint)" font-family="var(--mono)">${esc(annual ? r.date.slice(0, 4) : qlab(r.date))}</text>`; }).join('')}
+        <text x="${W - 50}" y="12" font-size="9" fill="var(--ink-faint)" font-family="var(--mono)">${money(mx, m.currency)}</text></svg>`;
     })() : '';
     sec.innerHTML = `<div class="company-card"><h4>Headcount <span style="color:var(--ink-faint);font-size:9px;text-transform:none;letter-spacing:0;font-weight:400">· ${esc(tk)} · ${annual ? 'annual reports' : 'quarterly reports'} · ${esc(srcs)}</span></h4>
       <div style="display:flex;flex-wrap:wrap;gap:10px 24px;font-family:var(--mono);font-size:11px;margin:4px 0 8px">
@@ -81,9 +85,10 @@
         <div><div style="color:var(--ink-faint);font-size:9px">FROM PEAK</div><div style="font-size:14px">${pct(m.fromPeakPct)}</div><div style="font-size:9px;color:var(--ink-faint)">peak ${fmtN(m.peak && m.peak.employees)} (${esc(m.peak && m.peak.date)})</div></div></div>
       ${bars(pts, { annual, label: tk + ' employee count' })}
       <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">bars at their report dates (true time spacing) · amber = latest · grey = the quote page's count, dated at the latest fiscal-year end</div>
+      ${left.length ? `<div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:2px">left out as misreadings, because the reports on both sides disagree with them: ${left.slice(0, 4).map(p => `${fmtN(p.employees)} (${esc(p.date)}, ${esc(SRC[p.source] || p.source)})`).join(' · ')}${left.length > 4 ? ` · and ${left.length - 4} more` : ''}</div>` : ''}
       <div style="margin-top:12px;font-family:var(--mono);font-size:11px"><span style="color:var(--ink-faint);font-size:9px;letter-spacing:.08em">REVENUE PER EMPLOYEE</span>
-        <div style="font-size:15px;font-weight:700;margin-top:2px">${rpeNow ? money(rpeNow.rpe) : '—'}${rpeYoY != null ? ` <span style="font-size:11px;font-weight:400">${pct(rpeYoY)} vs a year earlier</span>` : ''}</div>
-        <div style="font-size:9px;color:var(--ink-faint)">${rpeNow ? `trailing-12-month revenue ${money(rpeNow.revenue)} ÷ ${fmtN(rpeNow.employees)} employees${m.currency && m.currency !== 'USD' ? ' · ' + esc(m.currency) : ''}` : 'needs revenue and headcount for the same period'}</div></div>
+        <div style="font-size:15px;font-weight:700;margin-top:2px">${rpeNow ? money(rpeNow.rpe, m.currency) : '—'}${rpeYoY != null ? ` <span style="font-size:11px;font-weight:400">${pct(rpeYoY)} vs a year earlier</span>` : ''}</div>
+        <div style="font-size:9px;color:var(--ink-faint)">${rpeNow ? `trailing-12-month revenue ${money(rpeNow.revenue, m.currency)} ÷ ${fmtN(rpeNow.employees)} employees${m.currency && m.currency !== 'USD' ? ' · ' + esc(m.currency) : ''}` : 'needs revenue and headcount for the same period'}</div></div>
       ${rpeBars}</div>`;
   }
 

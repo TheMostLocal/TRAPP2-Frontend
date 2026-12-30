@@ -201,7 +201,7 @@
     const f = st.feed;
     const meta = f ? `feed built ${esc(new Date(f.generatedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))} ET · ${f.counts && f.counts.reviewed ? f.counts.reviewed + ' already reviewed' : ''}` : esc(st.err || 'reading the feed…');
     return `<div style="margin-bottom:20px" id="drv-section">
-      <div class="regime-section-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <div class="regime-section-title" style="padding-left:0;padding-right:0;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <span>DATA CHECKS · ${list.length}${sev.error ? ` · <span style="color:var(--red, var(--neg))">${sev.error} error</span>` : ''}${sev.stale ? ` · <span style="color:var(--amber)">${sev.stale} stale</span>` : ''}</span>
         <span style="display:flex;gap:6px;flex-wrap:wrap">
           ${btn('↻ Re-read', 'DataReview.sync(true)', 'ghost')}

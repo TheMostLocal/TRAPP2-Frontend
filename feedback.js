@@ -236,7 +236,7 @@
       document.body.style.cursor = '';
       S.picking = false;
       if (spot) S.spot = spot;
-      m.style.display = '';
+      m.style.display = 'flex';                        // z350: '' dropped the flex centring - the panel sat at the top left
       render();
     };
     const onTap = e => { if (e.target === tip) return; e.preventDefault(); e.stopPropagation(); done(spotOf(e.target)); };
@@ -266,7 +266,7 @@
       m.querySelector('[data-fb-close]').onclick = close;
       document.body.appendChild(m);
     }
-    m.style.display = '';
+    m.style.display = 'flex';
     S.rows = null;
     if (pre && typeof pre === 'object') {
       if (pre.category && CATS.some(([k]) => k === pre.category)) S.cat = pre.category;

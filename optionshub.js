@@ -44,9 +44,16 @@
     // z208: no live quotes behind the chain - its volatility figures are not readings
     rows.forEach(r => { if (r.noQ) { r.iv = r.move = r.rank = r.skew = r.slope = null; } });
     // z341: every unusual print across the chains, with the ticker's spot (the summary's own list per ticker)
+    // z350 (SR-179): a chain left over from an earlier session says so, and its prints aren't today's
+    const sessOf = s => (s && s.session) || (s && s.asOf ? etDay(Date.parse(s.asOf)) : null);
+    const newest = (summ && summ.session) || Object.values(st).map(sessOf).filter(Boolean).sort().pop() || null;
+    rows.forEach(r => { r.session = sessOf(st[r.ticker]); r.old = !!(r.session && newest && r.session < newest); });
     const prints = [];
-    for (const [t, s] of Object.entries(st)) for (const u of (Array.isArray(s.unusual) ? s.unusual : [])) prints.push(Object.assign({ ticker: String(t).toUpperCase(), spot: num(s.spot) }, u));
-    S.data = { rows, prints, asOf: (summ && summ.asOf) || (man && man.asOf) || null, ok: !!(summ || man) };
+    for (const [t, s] of Object.entries(st)) {
+      if (newest && sessOf(s) < newest) continue;
+      for (const u of (Array.isArray(s.unusual) ? s.unusual : [])) if (isLive(u.expiry)) prints.push(Object.assign({ ticker: String(t).toUpperCase(), spot: num(s.spot) }, u));
+    }
+    S.data = { rows, prints, session: newest, old: rows.filter(r => r.old).length, asOf: (summ && summ.asOf) || (man && man.asOf) || null, ok: !!(summ || man) };
     S.at = Date.now();
     return S.data;
   }
@@ -54,16 +61,20 @@
   // ---------------- z341: the actual contracts (Collin 12-29: 'show the actual contracts, highlight the unusual ones,
   // most popular per style') ----------------
   const STYLES = [['short', 'Short-dated', 0, 7], ['swing', 'Swing', 8, 45], ['position', 'Position', 46, 180], ['leaps', 'LEAPS', 181, 1e9]];
-  const dteOf = iso => { const d = Date.parse(String(iso || '') + 'T21:00:00Z'); return isFinite(d) ? Math.max(0, Math.round((d - Date.now()) / 864e5)) : null; };
+  // z350: days counted on New York's calendar, and an expiry is over at its day's close (the chain page's rule, app.js)
+  const etDay = ms => { try { return new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); } catch (e) { return new Date(ms).toISOString().slice(0, 10); } };
+  const dteOf = iso => { const d = Date.parse(String(iso || '').slice(0, 10) + 'T00:00:00Z'); return isFinite(d) ? Math.round((d - Date.parse(etDay(Date.now()) + 'T00:00:00Z')) / 864e5) : null; };
+  const isLive = iso => { const n = dteOf(iso); return n != null && (n > 0 || (n === 0 && (typeof _optDayOver !== 'function' || !_optDayOver()))); };
   const styleOf = dte => (dte == null ? null : (STYLES.find(([, , lo, hi]) => dte >= lo && dte <= hi) || [])[0] || null);
   const styleName = k => ((STYLES.find(x => x[0] === k) || [])[1] || '—');
   const moneyness = (strike, spot, type) => { if (!spot || !strike) return null; const m = (strike - spot) / spot; return type === 'put' ? -m : m; };   // + = out of the money
-  // unusual by the chain's own numbers: volume at least open interest, and at least 100 contracts (500 when there is no OI)
-  const isUnusual = c => (c.openInterest > 0 ? c.volume >= c.openInterest && c.volume >= 100 : c.volume >= 500);
+  // z350: the pipeline's own rule (fetch_options.py unusual_activity), so a row's ⚡ and the board above it agree
+  const isUnusual = c => c.volume >= 500 && c.volume >= 2 * Math.max(c.openInterest || 0, 1);
   function contractsOf(chain) {
     const out = [];
     for (const e of (chain && chain.expiries) || []) {
-      const dte = e.dte != null ? e.dte : dteOf(e.expiry);
+      if (!isLive(e.expiry)) continue;                       // z350: SPY's table opened on that morning's dead contracts
+      const dte = dteOf(e.expiry);
       for (const [type, list] of [['call', e.calls], ['put', e.puts]]) for (const c of list || []) {
         const vol = num(c.volume) || 0, oi = num(c.openInterest) || 0;
         out.push({ expiry: e.expiry, dte, style: styleOf(dte), type, strike: num(c.strike), bid: num(c.bid), ask: num(c.ask), mid: num(c.mid), last: num(c.last),
@@ -109,7 +120,7 @@
     return `<div style="padding:8px 4px">
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:10px;color:var(--ink-dim)"><b style="color:var(--ink)">${esc(t)}</b> spot ${$2(spot)} · ${list.length.toLocaleString()} contracts on ${((chain.expiries || []).length)} expiries · as of ${esc(when(chain.asOf ? Date.parse(chain.asOf) : null))}
         <a href="#" data-oh-open="${esc(t)}" style="margin-left:auto;color:var(--amber)">Full chain, Greeks, surface →</a></div>
-      ${block('Unusual - volume at or above open interest (⚡)', unusual, 'Nothing unusual on this chain today.')}
+      ${block('Unusual - 500 contracts or more, at least twice the open interest (⚡)', unusual, 'Nothing unusual on this chain today.')}
       ${STYLES.map(([k, name, lo, hi]) => block(`Most traded · ${name} (${hi > 1e8 ? `${lo}+` : `${lo}-${hi}`} days)`, pop[k], `No ${name.toLowerCase()} contracts traded today.`)).join('')}
     </div>`;
   }
@@ -136,7 +147,7 @@
           || `<tr><td colspan="9" style="color:var(--ink-faint)">No unusual prints${S.ux.side || S.ux.style ? ' for this filter' : ''} in today's chains.</td></tr>`}
       </tbody></table></div>
       ${f.length > 25 ? `<button class="btn btn-ghost" data-oh-uxall style="font-size:10px;margin-top:6px">${S.ux.all ? 'Show fewer' : `Show all ${f.length.toLocaleString()}`}</button>` : ''}
-      <div style="font-size:9px;color:var(--ink-faint);margin-top:6px;line-height:1.5">Unusual = TRAPP2-OPTIONS' flag: today's volume well past the contract's open interest - new positions, not churn; biggest first ('new' = open interest under 10, a fresh strike). Style by days to expiry: Short-dated ≤ 7, Swing 8-45, Position 46-180, LEAPS 181+. OTM / ITM against the ticker's spot. Tap a ticker for its contracts.</div>
+      <div style="font-size:9px;color:var(--ink-faint);margin-top:6px;line-height:1.5">${d.session ? `The ${esc(d.session)} session${d.old ? ` · ${d.old.toLocaleString()} chain${d.old === 1 ? '' : 's'} left over from an earlier one ${d.old === 1 ? 'is' : 'are'} not on this board` : ''}. ` : ''}Unusual = TRAPP2-OPTIONS' flag: 500 contracts or more and at least twice the open interest - new positions, not churn; biggest first ('new' = open interest under 10, a fresh strike). Style by days to expiry: Short-dated ≤ 7, Swing 8-45, Position 46-180, LEAPS 181+. OTM / ITM against the ticker's spot. Tap a ticker for its contracts.</div>
     </div>`;
   }
 
@@ -157,7 +168,7 @@
       case 'pain': return r.pain == null ? '—' : '$' + r.pain.toLocaleString();
       case 'quality': return r.noQ ? `<span style="color:var(--amber)" title="Fetched with no live quotes (Yahoo's overnight answer: bid = ask = 0) - no volatility read until the next chain with quotes">${r.quality == null ? '—' : r.quality.toFixed(0) + '%'} · none live</span>` : (r.quality == null ? '—' : r.quality.toFixed(0) + '%');
       case 'unusual': return r.unusual == null ? '—' : r.unusual ? `<span style="color:var(--amber)">${r.unusual}</span>` : '0';
-      case 'asOf': return when(r.asOf);
+      case 'asOf': return r.old ? `<span style="color:var(--amber)" title="From the ${esc(r.session)} session - newer chains have been fetched since">${when(r.asOf)} · earlier session</span>` : when(r.asOf);
     }
     return '—';
   }
@@ -189,7 +200,7 @@
           <span style="font-size:10px;letter-spacing:.12em;color:var(--ink-dim)">OPTIONS · ${d.rows.length} TICKER${d.rows.length === 1 ? '' : 'S'} WITH A CHAIN</span>
           <span style="font-size:10px;color:var(--ink-faint)">TRAPP2-OPTIONS · summary ${esc(when(d.asOf ? Date.parse(d.asOf) : null))}</span>
           <input id="oh-q" class="sb-search" placeholder="filter ticker" value="${esc(S.q)}" style="max-width:140px;font-size:11px;padding:4px 8px">
-          <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
+          <span style="margin-left:auto;display:${localStorage.getItem('valuatio.github.token') ? 'flex' : 'none'};gap:6px;align-items:center">
             <input id="oh-req" placeholder="add a ticker" style="width:100px;font-size:11px;padding:4px 8px;font-family:var(--mono)">
             <button id="oh-req-btn" class="btn btn-ghost" style="padding:3px 9px;font-size:10px">Request chain</button>
           </span>

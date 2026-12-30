@@ -168,11 +168,12 @@
     const add = (label, v, f, title) => { if (v != null && isFinite(v)) m.push(cell(label, f(v), '', null, title)); };
     const eps = ok('eps') ? num(t.eps) : null, rev = ok('rev') ? num(t.rev) : null, eq = ok('eq') ? num(b.eq) : null;
     const ebitda = ok('ebitda') ? num(t.ebitda) : null, debt = ok('debt') ? num(b.debt) : null, cash = ok('cash') ? num(b.cashT) : null;
-    const ev = mcLive != null && debt != null && cash != null ? mcLive + debt - cash : null;
+    const other = (num(b.pref) || 0) + (num(b.nci) || 0);     // z350: the other owners' claims, as the pipeline's EV has them (z348)
+    const ev = mcLive != null && debt != null && cash != null ? mcLive + debt + other - cash : null;
     add('P/E', px && eps > 0 ? px / eps : null, v => v.toFixed(1), 'Today\'s price / the filing\'s TTM diluted EPS.');
     add('P/S', mcLive && rev > 0 ? mcLive / rev : null, v => v.toFixed(2), 'Market cap / TTM revenue as filed.');
     add('P/B', mcLive && eq > 0 ? mcLive / eq : null, v => v.toFixed(2), 'Market cap / common equity as filed.');
-    add('EV', ev, big, 'Market cap + debt − cash and short-term investments.');
+    add('EV', ev, big, `Market cap + debt${other ? ` + preferred stock and minority interests (${big(other)})` : ''} − cash and short-term investments.`);
     add('EV / sales', ev != null && rev > 0 ? ev / rev : null, v => v.toFixed(2));
     add('EV / EBITDA', ev != null && ebitda > 0 ? ev / ebitda : null, v => v.toFixed(1));
     add('EV / EBIT', ev != null && cur('oi') && num(t.oi) > 0 ? ev / num(t.oi) : null, v => v.toFixed(1));
