@@ -7206,6 +7206,27 @@ test('Z403 a skip still holds when its record was shortened to save space; every
   e.isOwnerDevice = () => false; assert.strictEqual(e.ReviewLog.skipped('https://y/5'), false);
 });
 
+test('Z390 a history TRAPP2-1 does not list is not asked for there; no list yet, asked as before', async () => {
+  const pre = "const GH_RAW = 'R'; const FX_OFFICIAL_HIST = 'R/TRAPP2-ANALYTICS/main/data/fx/history/'; const _histBookGet = () => null; const window = {};";
+  const t21 = 'R/TRAPP2-1/main/data/history/', many = Array.from({ length: 60 }, (_, i) => 'T' + i);
+  const list = new Set(many.concat(['000001.SS', 'KRW=X', '^GSPC', 'EWG']));
+  const on = load(['_histBases', '_t21HasHistory'], { pre, globals: { state: { _t21History: list } } })._histBases;
+  for (const t of ['KRWUSD=X', 'USDTWD=X', 'USDKRW=X', 'ADA-USD', 'EWU', 'PARA', 'KVUE']) assert.ok(!on(t).includes(t21), t);
+  for (const t of ['KRW=X', '^GSPC', '000001.SS', 'EWG']) assert.ok(on(t).includes(t21), t);
+  assert.ok(on('USDKRW=X')[0].includes('/fx/history/') && on('PARA')[0] === 'R/TRAPP2/main/data/history/' && on('PARA').some(x => x.includes('/archive/')));
+  const off = load(['_histBases', '_t21HasHistory'], { pre, globals: { state: {} } })._histBases;
+  assert.ok(off('EWU').includes(t21) && off('USDKRW=X')[0] === t21, 'no list on this visit: every book is asked');
+  // the list is TRAPP2-1's own, whichever manifest the page registers last
+  const st = { _historyManifest: {} }, files = u => ({ ok: true, json: async () => ({ tickers: /TRAPP2-1/.test(u) ? [...list] : many.concat(['AAPL']) }) });
+  const { fetchHistoryManifest } = load(['fetchHistoryManifest'], { globals: { state: st, fetchWithBranchFallback: async u => files(u) } });
+  await fetchHistoryManifest('https://raw.githubusercontent.com/TheMostLocal/TRAPP2-1/main/data/history_manifest.json');
+  await fetchHistoryManifest('https://raw.githubusercontent.com/TheMostLocal/TRAPP2/main/data/history_manifest.json');
+  assert.ok(st._t21History.has('KRW=X') && !st._t21History.has('AAPL'));
+  // the sample file is looked for in history/ first, and Shanghai's index goes by the books' name
+  const f = extract('fetchAnyDataSource'); assert.ok(f.indexOf('fetchPerTickerHistory(historySubdir') > 0 && f.indexOf('fetchPerTickerHistory(historySubdir') < f.indexOf('fetchPerTickerHistory(manifestDir'));
+  const primed = /PRIMED_REFERENCE_TICKERS = \[[\s\S]*?\];/.exec(src('app.js'))[0]; assert.ok(primed.includes("'000001.SS'") && !primed.includes("'^SSEC'"));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;
