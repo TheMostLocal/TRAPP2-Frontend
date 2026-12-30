@@ -5974,7 +5974,7 @@ test('Z370 a role that does not add up is not saved, and says why', () => {
 test('Z370 only the owner answers', () => {
   const h = holderHub({ owner: false, queue: [TV_CARD] });
   const c = h.D.card(TV_CARD);
-  assert.ok(!c.includes('<button') && c.includes('22.3% of TV'), 'a visitor sees the question, no buttons');
+  assert.ok(!/<button|<select|drv-role/.test(c) && c.includes('22.3% of TV'), 'a visitor sees the question, no buttons and no roles to pick');
   h.D.holder(TV_CARD.id, 'yes'); h.D.openRole(TV_CARD.id, true); h.D.saveRole(TV_CARD.id);
   assert.ok(!Object.keys(h.resolved()).length && !h.log().length && h.queue().length === 1);
 });

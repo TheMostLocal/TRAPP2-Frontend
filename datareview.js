@@ -348,7 +348,7 @@
         ${line(`Running ${esc(T)}, by its filings`, who(q.officers) || 'no officer on file')}
         ${line('Same surname on file', who(q.same))}
         ${line('Other people with a stake', (q.others || []).map(o => `${esc(o[0])}${num(o[1]) ? ` ${esc(o[1].toFixed(1))}%` : ''}`).join(' · '))}</div>` : '';
-    const say = typed(q.id).role ? '' : `<div style="font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-faint);margin-bottom:6px;overflow-wrap:anywhere">No officer or director on file has this name. With a role now: ${esc(effect(q, true).replace(/^./, c => c.toLowerCase()))} No role, or only a former one: never counted. You're asked once.</div>`;
+    const say = typed(q.id).role ? '' : `<div style="font-family:var(--mono);font-size:10px;line-height:1.55;color:var(--ink-dim);margin-bottom:6px;overflow-wrap:anywhere">No officer or director on file has this name. With a role now: ${esc(effect(q, true).replace(/^./, c => c.toLowerCase()))} No role, or only a former one: never counted. You're asked once.</div>`;
     return `<div class="company-card drv-card" style="border-left:3px solid ${s.color};margin:0 0 10px" data-rev="${esc(q.id)}">
       ${header(q)}
       <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px;overflow-wrap:anywhere">${esc(askRole(q.name, T))}</div>
