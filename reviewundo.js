@@ -11,6 +11,8 @@
 //                         goes back to Review and opens there, on top, ready for the other answer
 //  The question comes back as the card it was (the record keeps it 30 days, reviewlog.js card()), else from the feed on screen,
 //  else rebuilt from its id and names, else with the next data check. One that can't come back says so and gets no button.
+//  z388: a card this device no longer holds is rebuilt from the record, or fetched from the copy XTRAPP or the data checks saved then
+//  (reviewfind.js), so a news answer, a news fix or a thesis can always go back, however old it is.
 //  The history only grows: an undo is a record of its own, so nothing is lost and the undo itself reaches the other devices.
 //  app.js is not touched. These of its functions are wrapped here, as tachart.js replaces taRenderChart:
 //    loadReviewResolved   without what was put back; of two answers to one question the newer (ReviewLog.live)
@@ -23,7 +25,7 @@
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.ReviewUndo || !window.ReviewLog) return;
-  const L = window.ReviewLog, VER = 'z384';
+  const L = window.ReviewLog, VER = 'z388';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const js = s => esc(String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
   const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`;
@@ -86,13 +88,24 @@
       return fields.length ? Object.assign(it, { source: 'Financials audit', area: 'Financials', label: `${t}: ${n(fields.length, 'financial field')} to check again`, fields }) : null;
     }
     if (k === 'news' && ref.article && i.q) return { id: i.id, type: 'news', articleKey: ref.article, url: /^https?:/.test(ref.article) ? ref.article : null, headline: i.q, matchedTicker: t || null, allTickers: t ? [t] : [] };
+    // z388: the app's own cards, from what the record says
+    const OPT = { newsFix: [['Approve fix', 'approveNewsFix'], ['Revert', 'revertNewsFix']], newsRemoved: [['Confirm bad/irrelevant', 'confirmNewsRemoval'], ['Restore', 'restoreNewsArticle']], leadershipEdit: [['Approve', 'approveLeadershipEdit'], ['Revert', 'revertLeadershipEdit']],
+      newsReport: [[`Keep ${t || 'ticker'}`, 'newsReportKeep'], ['Fix ticker…', 'newsReportFix'], ['Remove article', 'newsReportRemove']] }[k];
+    if (OPT && ref.key && i.q) return { id: i.id, type: k, _dedupe: `${k}:${ref.key}`, key: ref.key, label: i.q, detail: i.x || '', ticker: t || null, value: null, confidence: null, options: OPT.map(([label, action]) => ({ label, action })) };
+    if (k === 'grade' && t) return { id: i.id, type: 'grade', ticker: t, reason: i.q || 'flagged from Research for data/grade review' };
+    if (k === 'thesis' && ref.thesis && typeof _thesesLive === 'function') {
+      const th = _thesesLive().find(x => x && x.id === ref.thesis);
+      if (th) return { id: i.id, type: 'thesis', thesisId: th.id, ticker: th.ticker, strike: th.strike, direction: th.direction, targetDate: th.targetDate, sourceText: th.sourceText || '', thesis: Object.assign({}, th, { snapshots: [] }), allTickers: [th.ticker] };
+    }
     if (['wrap', 'fin', 'ledger'].includes(k) && i.q && !i.old) return Object.assign(it, { label: i.q, detail: i.x || '' });
     return null;
   }
-  // The card -> 'now'; a question only a data check can ask again -> 'later'; nothing to show -> null
-  const cardOf = (r, i) => L.card(i, r.k) || feedHas(i.id) || rebuild(r.k, i);
+  // The card -> 'now'; in a saved copy -> 'find' (z388); a question only a data check can ask again -> 'later'; nothing to show -> null
+  const cardOf = (r, i) => L.card(i, r.k) || (L.found && L.found.card(i.id)) || feedHas(i.id) || rebuild(r.k, i);
+  const can = (r, i) => !!(L.found && !r.miss && L.found.can(r, i));
   function way(r, i) {
     if (cardOf(r, i)) return 'now';
+    if (can(r, i)) return 'find';
     if (r.k === 'wrap') return null;            // that day's check: the next one asks its own
     return L.FEED.has(r.k) ? 'later' : null;
   }
@@ -230,17 +243,30 @@
   const redraw = () => { if (typeof renderReviewHub === 'function') renderReviewHub(); };
   // The app's status line is on another tab, so the row itself says what happened, where it stood, until you filter or leave the view.
   const tell = (row, say, place) => { L.state.now[`${row.id}@${row.at}${row.g === 'back' ? '#back' : ''}`] = { say, at: place }; redraw(); };
-  function back(id, at) {
-    const h = L.owner() && hit(id, at);
+  async function fetched(h, items) {             // z388: the cards this device let go, from the saved copies, before anything is undone
+    const need = items.filter(i => way(h.r, i) === 'find');
+    if (!need.length) return true;
+    tell(h.r, need.length === 1 ? 'Getting the question from your saved copies…' : `Getting ${n(need.length, 'question')} from your saved copies…`, h.r.at);
+    if (h.r.old) await window.ReviewFind.run(true); else await window.ReviewFind.fetchCards(h.r, need);
+    return true;
+  }
+  const NOCOPY = "The saved copies couldn't be read, so nothing was changed. Check your connection and the GitHub token, then try again.";
+  async function back(id, at) {
+    let h = L.owner() && hit(id, at);
     if (!h || !way(h.r, h.i)) return;
+    if (way(h.r, h.i) === 'find') {
+      await fetched(h, [h.i]); h = hit(id, at);
+      if (!h || !['now', 'later'].includes(way(h.r, h.i))) { if (h) tell(h.r, NOCOPY, at); return; }
+    }
     const d = putBack([h]);
     tell({ id: h.r.id, at: h.r.at, g: 'back' }, `${d.now ? 'Back in Review, under To decide.' : 'Taken back. The question returns with the next data check, if the problem is still there.'}${d.notes ? ' ' + d.notes : ''}`, at);
   }
   async function backAll(id, at) {              // a whole press; id: any item of it
-    const h = L.owner() && hit(id, at);
+    let h = L.owner() && hit(id, at);
     if (!h || !h.r.items) return;
-    const list = h.r.items.map(i => ({ r: h.r, i })).filter(x => way(x.r, x.i));
-    if (!list.length) return;
+    if (h.r.items.some(i => way(h.r, i) === 'find')) { await fetched(h, h.r.items); h = hit(id, at); if (!h || !h.r.items) return; }
+    const list = h.r.items.map(i => ({ r: h.r, i })).filter(x => ['now', 'later'].includes(way(x.r, x.i)));
+    if (!list.length) { tell(h.r, NOCOPY, at); return; }
     const ok = typeof appConfirm === 'function' ? await appConfirm(`Put ${list.length === 1 ? 'this item' : `these ${list.length.toLocaleString('en-US')} items`} back in Review? What the answers changed is undone.`) : true;
     if (!ok) return;
     const d = putBack(list);
@@ -248,8 +274,8 @@
   }
   const plain = r => !Object.keys(r.more || {}).length;
   const other = (r, i) => { const two = TWO[r.k]; return two && two[r.a] && plain(i === r ? r : i) ? Object.keys(two).find(a => a !== r.a) : null; };
-  function change(id, at) {
-    const h = L.owner() && hit(id, at);
+  async function change(id, at) {
+    let h = L.owner() && hit(id, at);
     if (!h) return;
     const to = other(h.r, h.i);
     if (to) {                                   // two answers: the other one, now
@@ -262,7 +288,8 @@
       tell(rec, `Changed to ${word}.${{ person: ' The SEC leadership follows at the next SEC run (7:05 AM / 6:10 PM ET).', holder: ' The management score follows at the next SEC run (7:05 AM / 6:10 PM ET).' }[h.r.k] || ''}`, at);
       return;
     }
-    if (way(h.r, h.i) !== 'now') return;
+    if (way(h.r, h.i) === 'find') { await fetched(h, [h.i]); h = hit(id, at); if (h && way(h.r, h.i) !== 'now') tell(h.r, NOCOPY, at); }
+    if (!h || way(h.r, h.i) !== 'now') return;
     const more = h.r.more;
     const d = putBack([h]);
     if (h.r.k === 'holder' && more && window.DataReview && window.DataReview.state.roles) {   // the role as it was typed, open to change
@@ -285,8 +312,8 @@
   const faint = t => `<span style="font-family:var(--mono);font-size:10px;line-height:1.5;color:var(--ink-faint)">${t}</span>`;
   function buttons(r, i, small) {
     const w = way(r, i), to = other(r, i), args = `'${js(i.id)}','${js(r.at)}'`;
-    if (!w && !to) return small ? '' : faint(r.k === 'wrap' ? "That day's check is over, so it can't go back to Review." : `${r.old ? 'So it' : "The question wasn't saved, so it"} can't go back to Review.`);
-    return (to ? btn(`Change to ${TWO[r.k][to][2]}`, `ReviewUndo.change(${args})`, small) : w === 'now' ? btn('Change answer', `ReviewUndo.change(${args})`, small) : '')
+    if (!w && !to) return small || L.lacks(r).includes('a way back') ? '' : faint(r.k === 'wrap' ? "That day's check is over, so it can't go back to Review." : "Nothing saved can bring the question back to Review.");
+    return (to ? btn(`Change to ${TWO[r.k][to][2]}`, `ReviewUndo.change(${args})`, small) : w === 'now' || w === 'find' ? btn('Change answer', `ReviewUndo.change(${args})`, small) : '')
       + (w ? btn('Put back in Review', `ReviewUndo.back(${args})`, small) : '')
       + (w === 'later' && !small ? faint('The question returns with the next data check, if the problem is still there.') : '');
   }
@@ -307,5 +334,6 @@
     return `<div style="margin-bottom:20px" id="rvu-back"><div class="regime-section-title" style="padding-left:0;padding-right:0">PUT BACK FROM ANSWERED · ${top.length}</div>${top.slice(0, 50).map(DR.card).join('')}${top.length > 50 ? `<div class="gt-section-sub">${(top.length - 50).toLocaleString('en-US')} more after these.</div>` : ''}</div>${rest}`;
   };
 
+  L.wayBack = (r, i) => (r.k === 'wrap' ? true : way(r, i));   // a finished session's check has no question left to ask: not a fault
   window.ReviewUndo = { VER, back, backAll, change, open, way, cardOf, effect, buttons, restore };
 })();

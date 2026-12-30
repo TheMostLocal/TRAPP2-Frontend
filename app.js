@@ -30077,6 +30077,8 @@ function removeCompanyNewsArticle(articleKeyStr, ticker) {
 }
 if (typeof window !== 'undefined') window.removeCompanyNewsArticle = removeCompanyNewsArticle;
 
+// z388: one id per card - a news load queues many in one go, and two in the same millisecond shared an id: one answer took both away
+function _reviewNewId(kind, q) { let t = Date.now(); while (q.some(x => x && x.id === `rev-${kind}-${t}`)) t++; return `rev-${kind}-${t}`; }
 function queueArticleForReview(article) {
   if (typeof loadReviewQueue !== 'function') return;
   // Once a human has fixed this article (via Review → XTRAPP), never re-queue it.
@@ -30085,7 +30087,7 @@ function queueArticleForReview(article) {
   const key = articleKey(article);
   if (q.some(x => x.articleKey === key)) return;  // already queued
   q.unshift({
-    id: `rev-news-${Date.now()}`,
+    id: _reviewNewId('news', q),
     type: 'news',
     articleKey: key,
     url: article.url || null,
@@ -30115,7 +30117,7 @@ function flagForReview(kind, payload) {
   const dedupeKey = `${kind}:${payload.key || payload.ticker || payload.headline || ''}`;
   if (q.some(x => x._dedupe === dedupeKey)) return;  // already flagged
   q.unshift({
-    id: `rev-${kind}-${Date.now()}`,
+    id: _reviewNewId(kind, q),
     type: kind,                 // e.g. 'derivative', 'fxConvert', 'genericDoubt'
     _dedupe: dedupeKey,
     key: payload.key || null,   // stable key the action handlers (revert/restore) read
