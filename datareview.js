@@ -487,7 +487,7 @@
   }
   function section(items) {
     if (!st.feed && !st.busy && Date.now() - st.at > 60000) { st.at = Date.now(); sync(false); }
-    const list = (items || []).slice().sort((a, b) => (ORDER[a.sev] ?? 9) - (ORDER[b.sev] ?? 9) || (b.mcap || 0) - (a.mcap || 0));
+    const list = (items || []).slice().sort((a, b) => (ORDER[a.sev] ?? 9) - (ORDER[b.sev] ?? 9) || (b.again ? 1 : 0) - (a.again ? 1 : 0) || (b.mcap || 0) - (a.mcap || 0));
     const shown = list.filter(inFilter), sev = {};
     shown.forEach(q => { sev[q.sev] = (sev[q.sev] || 0) + 1; });
     const page = shown.slice(0, st.limit);
