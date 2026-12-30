@@ -4522,6 +4522,34 @@ test('Z343 audit fixes: an expiry is gone at the 4 PM ET close (SR-196), index s
   assert.ok(src('optionshub.js').includes("timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET'"));
 });
 
+// ------------------------------------------------------------------------------------------------ z344 ---
+test('Z344 audit fixes: Macro Quad loads by itself (SR-198), the news card Today from the tape quote (SR-195), no Beta 1.00 / EPS $0.00 on an empty card (SR-200)', () => {
+  const app = src('app.js');
+  assert.ok(/if \(tabName === 'macro' && !state\.macro\) \{\s*loadMacroTab\(false\);\s*\}/.test(app), 'the Macro Quad tab loads without waiting for Refresh');
+  assert.ok(app.includes("const q = _tapeQuote(article.ticker, sbRow, Date.now());") && app.includes('${escapeHtml(dayLabel)}'));
+  const stub = app.slice(app.indexOf('function openManualMode(ticker)'), app.indexOf('function openManualMode(ticker)') + 900);
+  assert.ok(/beta: null,/.test(stub) && /eps: null,/.test(stub) && !/beta: 1\.0,/.test(stub));
+  assert.ok(app.includes('beta: stock.beta || DEFAULTS.defaultBeta,') && app.includes('eps: stock.eps || 0,'), 'the model keeps its defaults');
+});
+
+test('Z344 SR-199: Communication Services is XLC and Materials is XLB (they were XLK and XLI); FRED goes through the key proxy and the app never asks for a key', () => {
+  const { sectorNameToETF } = load(['sectorNameToETF'], { pre: src('app.js').slice(src('app.js').indexOf('const SECTOR_ETFS = ['), src('app.js').indexOf('// Curated list of representative large-cap holdings')) + '\nglobalThis.__z344etfs = SECTOR_ETFS;\n' });
+  const cases = { 'Communication Services': 'XLC', 'Basic Materials': 'XLB', 'Materials': 'XLB', 'Technology': 'XLK', 'Industrials': 'XLI',
+    'Telecom Services': 'XLC', 'Entertainment': 'XLC', 'Specialty Chemicals': 'XLB', 'Industrial Metals & Mining': 'XLB', 'Steel': 'XLB',
+    'Communication Equipment': 'XLK', 'Aerospace & Defense': 'XLI', 'Building Products & Equipment': null, 'Gold': 'XLB', 'Semiconductors': 'XLK' };
+  for (const [name, want] of Object.entries(cases)) assert.strictEqual(sectorNameToETF(name), want, name);
+  const etfs = globalThis.__z344etfs; delete globalThis.__z344etfs;
+  const xlc = etfs.find(e => e.ticker === 'XLC'), xlb = etfs.find(e => e.ticker === 'XLB');
+  assert.deepStrictEqual([xlc.favors, xlc.hurts, xlb.favors, xlb.hurts], [[1], [], [], []]);
+  const app = src('app.js');
+  // every ticker a quad playbook names has a row (TLT / GLD included)
+  const quads = app.slice(app.indexOf('const QUADS = {'), app.indexOf('// Sector ETF ticker'));
+  for (const m of quads.matchAll(/'([A-Z]{2,4}) \(/g)) assert.ok(etfs.some(e => e.ticker === m[1]), m[1] + ' has a row');
+  assert.ok(/XLC:\s+\['META'/.test(app) && /XLB:\s+\['LIN'/.test(app));
+  assert.ok(app.includes("const useKey = fredKey || (viaKeyProxy ? KEY_VIA_PROXY : '');"));
+  assert.ok(!/add a free FRED API key|Add a FRED API key|Add a free FRED API key/.test(app), 'no prompt asks the user for a FRED key');
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;

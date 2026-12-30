@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z343';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z344';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -8471,8 +8471,8 @@ function openManualMode(ticker) {
     price: null,
     marketCap: null,
     sharesOutstanding: null,
-    beta: 1.0,
-    pe: null, forwardPE: null, eps: 0,
+    beta: null,                                     // z344 (SR-200): shown as '—'; the model uses DEFAULTS.defaultBeta
+    pe: null, forwardPE: null, eps: null,           // shown as '—'; the model reads it as 0 until entered
     revenue: 0, ebitda: 0,
     operatingIncome: 0, netIncome: 0,
     capex: 0, depreciation: 0,
@@ -9911,9 +9911,14 @@ const QUADS = {
 const SECTOR_ETFS = [
   { ticker: 'XLK', name: 'Technology',          favors: [1, 2, 3], hurts: [4] },
   { ticker: 'XLY', name: 'Consumer Discretionary', favors: [1, 2], hurts: [3, 4] },
+  // z344 (SR-199, Duet's 12-29 audit): Communication Services was filed under XLK and Materials under XLI, so the Quad 1
+  // playbook's XLC overweight had no row and T / VZ / DIS / NFLX took Tech's stance in every quad. XLC's stance is the
+  // playbook's (Quad 1 overweight, never an underweight); XLB is in no quad's list, so it reads neutral.
+  { ticker: 'XLC', name: 'Communication Services', favors: [1], hurts: [] },
   { ticker: 'XLI', name: 'Industrials',         favors: [1, 2], hurts: [3] },
   { ticker: 'XLF', name: 'Financials',          favors: [2], hurts: [3, 4] },
   { ticker: 'XLE', name: 'Energy',              favors: [2, 3], hurts: [1] },
+  { ticker: 'XLB', name: 'Materials',           favors: [], hurts: [] },
   { ticker: 'XLP', name: 'Consumer Staples',    favors: [4], hurts: [1] },
   { ticker: 'XLV', name: 'Healthcare',          favors: [4], hurts: [] },
   { ticker: 'XLU', name: 'Utilities',           favors: [3, 4], hurts: [1] },
@@ -9933,8 +9938,8 @@ const SECTOR_TO_ETF = {
   'Healthcare': 'XLV', 'Health Care': 'XLV',
   'Utilities': 'XLU',
   'Real Estate': 'XLRE',
-  'Communication Services': 'XLK',
-  'Basic Materials': 'XLI',
+  'Communication Services': 'XLC', 'Communications': 'XLC',     // z344 (SR-199): was XLK
+  'Basic Materials': 'XLB', 'Materials': 'XLB',                 // was XLI
 };
 
 // Curated list of representative large-cap holdings per sector ETF.
@@ -9949,6 +9954,8 @@ const SECTOR_HOLDINGS = {
   XLV:  ['LLY', 'UNH', 'JNJ', 'MRK', 'ABBV', 'TMO', 'ABT', 'PFE', 'DHR', 'BMY', 'AMGN', 'CVS'],
   XLU:  ['NEE', 'SO', 'DUK', 'CEG', 'AEP', 'D', 'SRE', 'PCG', 'EXC', 'XEL', 'ED', 'PEG'],
   XLRE: ['PLD', 'AMT', 'EQIX', 'WELL', 'SPG', 'O', 'PSA', 'CCI', 'DLR', 'EXR', 'AVB', 'VICI'],
+  XLC:  ['META', 'GOOGL', 'GOOG', 'NFLX', 'TMUS', 'DIS', 'T', 'VZ', 'CMCSA', 'CHTR', 'EA', 'TTWO'],   // z344: names only - no weights we can stand behind
+  XLB:  ['LIN', 'SHW', 'ECL', 'APD', 'NEM', 'FCX', 'CTVA', 'DD', 'NUE', 'VMC', 'MLM', 'PPG'],
   TLT:  [], // bond ETF, no underlying stocks to value
   GLD:  [], // commodity ETF
 };
@@ -10017,13 +10024,15 @@ function sectorNameToETF(sectorName) {
   if (s.includes('consumer def') || s.includes('staple') || s.includes('beverage') ||
       s.includes('food') || s.includes('tobacco') || s.includes('household')) return 'XLP';
   if (s.includes('semiconductor') || s.includes('software') || s.includes('tech') ||
-      s.includes('information technology')) return 'XLK';
+      s.includes('information technology') || s.includes('communication equipment')) return 'XLK';
+  // z344 (SR-199): communication services and materials have their own funds (they were XLK and XLI)
   if (s.includes('communication') || s.includes('media') || s.includes('telecom') ||
-      s.includes('entertainment') || s.includes('publishing')) return 'XLK';
+      s.includes('entertainment') || s.includes('publishing')) return 'XLC';
+  if (s.includes('mining') || s.includes('steel') || s.includes('chemical') || s.includes('material') ||
+      s.includes('metals') || s.includes('gold') || s.includes('paper') || s.includes('packaging')) return 'XLB';
   if (s.includes('industrial') || s.includes('aerospace') || s.includes('transport') ||
       s.includes('airline') || s.includes('railroad') || s.includes('logistics') ||
-      s.includes('mining') || s.includes('steel') || s.includes('chemical') ||
-      s.includes('material') || s.includes('manufactur')) return 'XLI';
+      s.includes('manufactur')) return 'XLI';
   return null;
 }
 
@@ -10715,11 +10724,16 @@ function buildProxiedFredUrl(seriesId, proxyIdx) {
 //   2. Otherwise fall back to the public CORS-proxy chain over the CSV endpoint.
 async function fetchFredSeries(seriesId) {
   // ---- Path 1: official keyed API (CORS-enabled, reliable) ----
+  // z344: with no key on this device the call goes to the key proxy (TRAPP2-PROXY), which adds FRED_KEY from Vercel's
+  // environment - the same route as every vendor in _VENDOR_KEY_PARAM. Before, FRED went straight to the public CORS
+  // proxies and the error asked the user for a key, which the app never does.
   const fredKey = (typeof getFredKey === 'function') ? getFredKey() : '';
-  if (fredKey) {
+  const viaKeyProxy = !fredKey && typeof _keyProxyBase === 'string' && !!_keyProxyBase;
+  const useKey = fredKey || (viaKeyProxy ? KEY_VIA_PROXY : '');
+  if (useKey) {
     try {
       const url = `https://api.stlouisfed.org/fred/series/observations` +
-        `?series_id=${encodeURIComponent(seriesId)}&api_key=${encodeURIComponent(fredKey)}` +
+        `?series_id=${encodeURIComponent(seriesId)}&api_key=${encodeURIComponent(useKey)}` +
         `&file_type=json&sort_order=asc`;
       const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
       if (r.ok) {
@@ -10729,7 +10743,7 @@ async function fetchFredSeries(seriesId) {
           .map(o => ({ date: o.date, value: parseFloat(o.value) }))
           .filter(d => d.date && isFinite(d.value));  // FRED uses "." for missing
         if (rows.length) {
-          console.log(`✓ FRED ${seriesId} loaded via official API key (${rows.length} obs)`);
+          console.log(`✓ FRED ${seriesId} loaded via ${fredKey ? 'official API key' : 'the key proxy'} (${rows.length} obs)`);
           return rows;
         }
       } else {
@@ -10778,7 +10792,7 @@ async function fetchFredSeries(seriesId) {
     }
   }
   console.error(`FRED ${seriesId} failed:`, errors.join(' · '));
-  const keyHint = fredKey ? '' : ' — add a free FRED API key in Data Sources for a reliable connection';
+  const keyHint = viaKeyProxy ? ' (the key proxy failed too) — try Refresh in a minute' : ' — try Refresh in a minute';
   throw new Error('FRED unreachable: ' + errors.slice(0, 3).join(' · ') + keyHint);
 }
 
@@ -12925,10 +12939,10 @@ function switchTab(tabName) {
     loadGlobalTradeTab();
   }
 
-  // Auto-load on first visit
+  // Auto-load on first visit - z344 (SR-198, Duet's 12-29 audit): it waited for 'Refresh' when nothing was cached, and
+  // the header said the quad hadn't loaded. loadMacroTab(false) uses the 24 h cache when there is one, else fetches.
   if (tabName === 'macro' && !state.macro) {
-    const cached = loadMacroCache();
-    if (cached) loadMacroTab(false);
+    loadMacroTab(false);
   }
   if (tabName === 'stockbook' && state.stockbook.rows.length === 0) {
     loadStockBook(false);
@@ -13028,9 +13042,9 @@ document.getElementById('macro-verify-btn')?.addEventListener('click', async () 
       summary = `<span style="color:var(--neg)">${v.mismatches} mismatch(es) — backend may be stale; re-run the macro pipeline</span>`;
     } else if (failed === v.checked && v.checked > 0) {
       // ALL series failed to fetch from FRED — nothing was actually verified.
-      summary = `<span style="color:var(--neg)">✗ Could not verify — every FRED fetch failed (the public proxies are throttling). Add a free FRED API key in Data Sources for a reliable connection.</span>`;
+      summary = `<span style="color:var(--neg)">✗ Could not verify — every FRED fetch failed (the key proxy and the public proxies). Try again in a minute.</span>`;
     } else if (failed > 0 || noData > 0) {
-      summary = `<span style="color:var(--amber)">⚠ Verified ${matched}/${v.checked} series${failed ? ` · ${failed} FRED fetch${failed > 1 ? 'es' : ''} failed` : ''}${noData ? ` · ${noData} missing data` : ''}. ${failed ? 'Add a FRED API key for the series that failed.' : ''}</span>`;
+      summary = `<span style="color:var(--amber)">⚠ Verified ${matched}/${v.checked} series${failed ? ` · ${failed} FRED fetch${failed > 1 ? 'es' : ''} failed` : ''}${noData ? ` · ${noData} missing data` : ''}. ${failed ? 'The series that failed were not checked - try again in a minute.' : ''}</span>`;
     } else if (matched === v.checked && v.checked > 0) {
       summary = `<span style="color:var(--pos)">✓ Backend matches FRED across all ${v.checked} series</span>`;
     } else {
@@ -32417,9 +32431,18 @@ function renderNewsFeed() {
 
     // Today's % change — prefer cached history (more reliable than stockbook field)
     let dayChange = _getTodayPctChange(article.ticker);
+    let dayLabel = 'Today';
     if (dayChange == null && sbRow?.changesPercentage != null) {
       // Stockbook field is stored as already-percent (e.g. 1.23 = 1.23%), divide by 100
       dayChange = sbRow.changesPercentage / 100;
+    }
+    // z344 (SR-195, Duet's 12-29 audit: 'Today' read '—' on every card while the tape showed LIVE): the same quote the
+    // ticker tape shows - live in the session, else the last close, with its date as the label
+    if (dayChange == null && typeof _tapeQuote === 'function') {
+      try {
+        const q = _tapeQuote(article.ticker, sbRow, Date.now());
+        if (q && q.pct != null && isFinite(q.pct)) { dayChange = q.pct; if (q.closeLabel) dayLabel = q.closeLabel; }
+      } catch (e) {}
     }
     const dayChangeClass = dayChange == null ? '' : dayChange > 0 ? 'news-item-sentiment-positive' : dayChange < 0 ? 'news-item-sentiment-negative' : '';
     const dayChangeStr = dayChange != null ? (dayChange >= 0 ? '+' : '') + (dayChange * 100).toFixed(2) + '%' : '—';
@@ -32578,7 +32601,7 @@ function renderNewsFeed() {
             <span class="news-item-stat-value">${priceStr}</span>
           </div>
           <div class="news-item-stat">
-            <span class="news-item-stat-label">Today</span>
+            <span class="news-item-stat-label">${escapeHtml(dayLabel)}</span>
             <span class="news-item-stat-value ${dayChangeClass}">${dayChangeStr}</span>
           </div>
           ${sincePublishedStr ? `
