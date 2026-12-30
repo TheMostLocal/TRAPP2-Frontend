@@ -8596,7 +8596,7 @@
 window.fetch=function(u,o){var s=String((u&&u.url)||u);if(s.indexOf('data/review/open.json')>=0&&!/real/.test(location.search))return ok(FEED);if(s.indexOf('data/sec/SMPL.json')>=0)return ok(DOC);if(s.indexOf('holders/decisions.json')>=0)return ok(DEC);if(s.indexOf('api.github.com')>=0)return Promise.reject(new Error('off in the sample'));return F.apply(this,arguments);};
 window.addEventListener('load',function(){setTimeout(function(){window.isOwnerDevice=function(){return !/visitor/.test(location.search);};localStorage.removeItem('valuatio.reviewQueue.v1');localStorage.removeItem('valuatio.reviewResolved.v1');localStorage.removeItem('valuatio.reviewHistory.v1');
 DataReview.sync(true).then(function(){if(/lead/.test(location.search)){fnCEO('SMPL');}else{var b=document.querySelector('.tab-btn[data-tab="review"]');if(b)b.click();}});},2500);});})();</script>
-<script src="reviewlog.js?v=20260615z369"></script>
+<script src="reviewlog.js?v=20260615z370"></script>
 <!-- z220: what the Financials page shows - SEC as filed, Yahoo in the gaps, your Review fixes (the pipeline audit's rules) -->
 <script src="finmerge.js?v=20260615z221"></script>
 <!-- z314: the cash flow the DCF runs on - from the statements, dated and named, with the reason when there is none -->

@@ -5716,6 +5716,7 @@ test('Z369 the Answered view: the owner\'s device only, newest first, accepted a
   const say = (id, more) => { d.localStorage.setItem('valuatio.reviewQueue.v1', JSON.stringify([Object.assign({}, Z.holder, { id })])); d.ReviewLog.say(id, { v: 'yes', a: 'yes', w: 'Management', more }); d.saveReviewQueue([]); return d.log().find(r => r.id === id); };
   assert.deepStrictEqual(JSON.parse(JSON.stringify(say('holder:TV:a', { role: ' Chairman ', status: 'current', from: 1997, source: 'https://www.forbes.com/profile/x/?a=1', note: '', other: 1 }).more)), { role: 'Chairman', status: 'current', from: '1997', source: 'https://www.forbes.com/profile/x/?a=1' });
   assert.ok(/Role: Chairman \(current\), since 1997 · source <a href="https:\/\/www\.forbes\.com\/profile\/x\/\?a=1"[^>]*>forbes\.com</.test(html()));
+  say('holder:TV:c', { role: 'Chairman', status: 'former', from: '1997' }); assert.ok(/Role: Chairman \(former\), from 1997</.test(html()), 'z370: "since" would say it still holds');
   assert.strictEqual(say('holder:TV:b', { source: 'javascript:alert(1)', status: 'maybe' }).more, undefined, 'a link only as https, current or former only');
   // signed out on the Answered view: the next draw is the plain hub
   d.owner = false; assert.ok(!/rvl/.test(html()) && /Nothing pending review/.test(html()));
@@ -5740,7 +5741,7 @@ test('Z369 the history stays small on a device: the oldest lose their details, n
 
 test('Z369 wiring - the file loads before app.js, the builds match, and the history rides only in XTRAPP', () => {
   const ix = src('index.html'), app = src('app.js');
-  assert.ok(ix.indexOf('<script src="reviewlog.js?v=20260615z369"></script>') > 0 && ix.indexOf('src="reviewlog.js') < ix.indexOf('src="app.js?v='));
+  assert.ok(ix.indexOf('<script src="reviewlog.js?v=20260615z370"></script>') > 0 && ix.indexOf('src="reviewlog.js') < ix.indexOf('src="app.js?v='));
   assert.ok(/datareview\.js\?v=20260615z(369|3[7-9]\d)/.test(ix) && !src('datareview.js').includes('reviewDismiss(id);'));
   assert.ok(!app.includes('reviewDismiss(\'${q.id}\')">✓ OK'), 'OK and Skip are two answers');
   assert.strictEqual((app.match(/reviewHistory:/g) || []).length, 1, 'one payload carries it'); assert.ok(app.includes('window.ReviewLog.mergeIn(j.reviewHistory)'));
