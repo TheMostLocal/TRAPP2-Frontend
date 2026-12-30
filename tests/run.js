@@ -2427,6 +2427,11 @@ test('z360 the floor\'s other traders: what each book is worth, why the others a
   assert.ok(m.includes('PNC: bought $5,000 &lt;b&gt;') && !m.includes('scanned') && !m.includes('<img>'));
   assert.ok(!sb.BotMirror.minutesHtml('2026-12-30', rows.slice(0, 1), '').includes('data-minutes-who="VINCE"'));
   assert.ok(+((src('index.html').match(/botmirror\.js\?v=20260615z(\d+)/) || [])[1] || 0) >= 360);
+  // z382: most of the floor trading - a name and what its book is worth; the rest is on its page
+  FLOOR = Object.assign({}, FLOOR, { members: [FLOOR.members[0]].concat(['VANCE', 'VITO', 'VAN', 'VEX', 'VIO'].map(id => M(id, 'trading', { role: `${id}'s role`, score: { trades: 3, open: 3, winRate: null, realizedPnl: 0 }, money: { value: 101234.5, returnPct: 1.23 } }))) });
+  await sb.BotMirror.sync('test'); sb.BotMirror.badge();
+  const most = el.innerHTML.slice(el.innerHTML.indexOf("data-floor"));
+  assert.ok(/<strong>VAL<\/strong> <span[^>]*>x<\/span> 160 trades/.test(most) && /<strong>VITO<\/strong> \$101,23[45](?:\.\d+)? <span style="color:var\(--pos\)">\(\+1\.2%\)<\/span> · <strong>VAN<\/strong>/.test(most) && !most.includes('VITO&#39;s role') && !most.includes("VITO's role"), most.slice(0, 900));
 });
 
 test('z295 the decision log on the trade receipt: the desk\'s record as first written, its review against the market', async () => {
@@ -6327,6 +6332,114 @@ test('Z384 wiring - after what it wraps, the versions raised, nothing sent by th
   for (const f of ['loadReviewResolved', '_xtKeepHistory', 'renderReviewHub', 'loadArticleFixes', 'loadLeadershipOverrides', '_thesesLive', 'setOverride']) assert.ok(new RegExp(`\\n(async )?function ${f}\\(`).test(src('app.js')) && s.includes(f), f);
   for (const f of ['revertLeadershipEdit', 'revertNewsFix', 'newsReportRemove', 'restoreNewsArticle']) assert.ok(src('app.js').includes(`window.${f} = function`) && s.includes(f + ':'), f);
   assert.ok(!/fetch\(|supabase|XMLHttp/i.test(s.replace(/^\s*\/\/.*$/gm, '')));
+});
+
+// ------------------------------------------------------------------------------------------------ z382 ---
+// The Floor: a third view on Bets - every trader with what it may trade, its rules and its own book (floordesk.js).
+function floorDesk(files, els) {
+  const vm = require('vm'), asked = [], went = [];
+  const el = { id: 'floor-desk', innerHTML: '', on: {}, addEventListener(k, f) { this.on[k] = f; } };
+  const sb = { console, Date, JSON, Math, String, Number, Array, Object, Promise, isFinite, Set, Map, Intl, document: { getElementById: id => (id === 'floor-desk' ? el : null) },
+    BotMirror: { colors: { VAL: 'gold', VITO: 'coral' } }, executeCommand: t => went.push(t),
+    fetch: async (u, o) => { asked.push([u.replace(/\?.*/, ''), o]); const k = u.split('/TRAPP2-BOT/main/')[1].split('?')[0]; return files[k] ? { ok: true, json: async () => JSON.parse(JSON.stringify(files[k])) } : { ok: false, json: async () => null }; } };
+  sb.window = sb; vm.createContext(sb); vm.runInContext(src('floordesk.js'), sb);
+  return { D: sb.FloorDesk, el, asked, went, paths: () => asked.map(a => a[0].split('/main/')[1]) };
+}
+const F382 = { may: ['buy shares'], kinds: ['stock'], country: 'United States' }, R382 = (value, what, x) => Object.assign({ value, what, from: 'rule' }, x || {});
+const RULES382 = { shared: { startingMoney: R382(100000, 'paper money each trader starts with', { unit: '$' }), books: R382('all', 'which books'), minSessionsOfHistory: R382(20, 'a new listing waits', { from: 'val' }) }, traders: {
+  VITO: { field: R382({ may: ['buy shares', 'buy calls', 'buy puts'], kinds: ['stock', 'leveraged fund'], country: 'United States', leverage: [2, 3] }), minDollarVolume: R382(50000000, 'least traded in a day', { unit: '$' }), pauseHolds: R382(true, 'the pause holds'), highFrom: R382(null, 'a date'), stopPct: R382(6, 'out this far against the entry', { unit: '%' }) },
+  VAN: { field: R382({ may: ['buy shares'], kinds: ['fund'], fundsFrom: ['coreFund', 'bondFunds'] }), coreFund: R382('SPY', 'core'), bondFunds: R382(['IEF', 'LQD'], 'bonds') },
+  VON: { field: R382({ may: ['short shares', 'buy puts'], kinds: ['stock'], country: 'United States' }) },
+  VIK: { field: R382({ may: ['buy spreads', 'sell spreads'], spreadsOn: 'any full chain' }) },
+  VINCE: { field: R382({ may: ['buy shares'], kinds: ['stock'], country: 'United States', ofFrom: { bankIndustry: 'industry', techSector: 'sector' } }), bankIndustry: R382('Banks - Regional', 'b'), techSector: R382('Technology', 't') },
+  VIRGIL: { field: R382({ may: ['buy shares', 'buy spreads'], kinds: ['fund'], fundsFrom: ['coreFund', 'countryFunds'] }), coreFund: R382('SPY', 'c'), countryFunds: R382({ EWZ: 'Brazil', EWJ: 'Japan', EWG: 'Germany', EWU: 'UK', INDA: 'India', EWY: 'Korea' }, 'countries') } } };
+const MEM382 = (id, x) => Object.assign({ id, role: 'Role', desk: 'Equities', mandate: `${id}'s mandate`, trading: false, status: 'switched off - built, waits for Collin', score: null }, x || {});
+const FLOOR382 = m => ({ asOf: '2026-12-30T20:36:00Z', floor: { trades: 160, open: 40, winRate: 0.41, realizedPnl: 2400 }, members: [MEM382('VAL', { trading: true, status: 'trading' })].concat(m) });
+
+test('Z382 the Floor: what a trader may trade and how, from the rules the bot itself checks', () => {
+  const { D } = floorDesk({});
+  const w = id => D.fieldWords(RULES382.traders[id]);
+  assert.strictEqual(w('VITO'), 'US stocks and 2x and 3x funds on the stock market. How: buys shares, calls and puts.');
+  assert.strictEqual(w('VAN'), '3 funds (SPY, IEF, LQD). How: buys shares.');
+  assert.strictEqual(w('VON'), 'US stocks. How: buys puts and sells short.');
+  assert.strictEqual(w('VIK'), 'any stock or fund with a full option chain. How: buys and sells option spreads.');
+  assert.strictEqual(w('VINCE'), 'US regional banks and technology companies. How: buys shares.');
+  assert.strictEqual(w('VIRGIL'), '7 funds (SPY, EWZ, EWJ, EWG, EWU, INDA …). How: buys shares and option spreads.');
+  assert.deepStrictEqual([D.fieldWords(null), D.fieldWords({}), D.fieldWords({ field: { value: 'x' } })], ['', '', '']);
+  const v = (value, unit) => D.ruleValue({ value, unit });
+  assert.deepStrictEqual([v(50000000, '$'), v(2e9, '$'), v(10000, '$'), v(6, '%'), v(1.35, 'x'), v(10, 'sessions'), v(18), v(true), v(false), v(null), v(['A', 'B']), v({ EWZ: 'Brazil' }), v('SPY'), v(0.5, '%')],
+    ['$50M', '$2B', '$10,000', '6%', '1.35x', '10 sessions', '18', 'yes', 'no', 'not set', 'A, B', 'EWZ', 'SPY', '0.5%']);
+  const P = t => D.positionWords(t);
+  assert.deepStrictEqual([P({ instrument: 'shares', direction: 'long' }), P({ instrument: 'shares', direction: 'short' }),
+    P({ instrument: 'option', optionStructure: 'long_put', optionContracts: 1, optionStrike: 90, optionExpiry: '2027-01-29' }),
+    P({ instrument: 'option', optionStructure: 'bull_put_credit', optionContracts: 2, optionExpiry: '2027-01-29', optionLegs: [{ strike: 95 }, { strike: 90 }] })],
+    ['long', 'short', '1 put $90 Jan 29', '2 sold put spreads 90/95 Jan 29']);
+  assert.deepStrictEqual([D.factWords(['in a month', '+61.8 %']), D.factWords(['debt', 'debt $1.21B, up from $668.8M a year ago, while profit covers it']), D.factWords('15 %')], ['in a month +61.8 %', 'debt $1.21B, up from $668.8M a year ago, while profit covers it', '15 %']);
+});
+
+test('Z382 the Floor with everyone off: status, field and rules; no book is asked for, and nothing but public files is read', async () => {
+  const { D, el, asked, paths } = floorDesk({ 'data/floor/floor.json': FLOOR382([MEM382('VITO'), MEM382('VAN')]), 'config/floor/mandates.json': RULES382 });
+  assert.ok(D.html().includes('Reading the floor…') && D.html().includes('id="floor-desk"'));
+  D.mount(); await new Promise(r => setTimeout(r, 20));
+  assert.ok(el.innerHTML.includes('3 traders, 1 trading.') && el.innerHTML.includes('160 trades, 40 open, 41% won') && el.innerHTML.includes('Her book is the bot’s own journal'));
+  D._state.sel = 'VITO'; await D.refresh();
+  const h = el.innerHTML;
+  assert.ok(h.includes('switched off - built, waits for Collin') && h.includes('No book yet.') && h.includes('<strong>May trade:</strong> US stocks and 2x and 3x funds'), h.slice(0, 1500));
+  assert.ok(h.includes('4 rules, as the bot reads them') && h.includes('$50M') && h.includes('least traded in a day') && h.includes('approved') && h.includes('VAL&#39;s guard'));
+  assert.ok(!h.includes('not set') && !h.includes('which books'));                         // an empty date and the field itself aren't rows
+  assert.ok(h.includes('color:coral'));                                                     // botmirror.js has the colours
+  assert.deepStrictEqual([...new Set(paths())].sort(), ['config/floor/mandates.json', 'data/floor/floor.json']);
+  assert.ok(asked.every(a => a[0].startsWith('https://raw.githubusercontent.com/TheMostLocal/TRAPP2-BOT/main/') && !(a[1].headers) && !a[1].method));
+  assert.ok(!/getGitHubToken|Authorization|localStorage|method:|supabase/i.test(src('floordesk.js')), 'reads public files only, writes nowhere');
+});
+
+test('Z382 the Floor with a book: what it holds and why, what it closed, what is held still; every word of the file is text, never markup', async () => {
+  const bad = '<img src=x onerror=alert(1)>', T = (id, x) => Object.assign({ id, ticker: 'AAA', name: 'Aaa Inc.', status: 'open', direction: 'long', instrument: 'shares', notional: 1000, pnl: 50, returnPct: 5, entryPrice: 10, lastPrice: 10.5, stopPrice: 9.4, entryDate: '2026-12-29', case: { see: ['up 60 % in a month'], wrongIf: ['the price at $9.40'] } }, x);
+  const book = { trader: 'VITO', asOf: '2026-12-30T20:36:00Z', startingMoney: 100000, value: 101000, cash: 88000, returnPct: 1, counts: { open: 3, closed: 1, wins: 1, losses: 0 }, risk: { drawdownPct: 0.5, opensNothing: `the book is -3.1 % today ${bad}` },
+    equityCurve: [{ date: '2026-12-29', value: 100000 }, { date: '2026-12-30', value: 101000 }],
+    trades: [T('a'), T('b', { ticker: bad, name: bad, notional: 5000, case: { see: [bad], wrongIf: [bad] }, companyEvent: { why: `Bbb was bought ${bad}`, frozen: true } }), T('c', { ticker: 'CCC', pendingDeal: { by: 'Buyer Inc.' } }),
+      T('d', { ticker: 'DDD', status: 'closed', exitPrice: 12, exitDate: '2026-12-30', exitReason: 'trail', exitNote: `5 % off ${bad}`, realizedPL: 200, returnPct: 20, dividendIncome: 3 })],
+    look: { date: '2026-12-30', names: Array.from({ length: 11 }, (_, i) => ({ t: `N${i}`, setup: i ? 'breakout' : bad, state: i ? 'right, not opened today' : 'opened', facts: [['in a month', i ? '+20 %' : bad]] })) },
+    refused: [{ at: '2026-12-30T20:36:00Z', ticker: 'ADR', what: 'buy shares', why: `not a United States company ${bad}` }], reviews: [{ date: '2026-12-30', text: [bad] }] };
+  const files = { 'data/floor/floor.json': FLOOR382([MEM382('VITO', { trading: true, status: 'trading', mandate: bad, money: { file: 'data/floor/books/VITO.json', asOf: book.asOf } })]), 'config/floor/mandates.json': RULES382, 'data/floor/books/VITO.json': book };
+  const { D, el, went, paths } = floorDesk(files);
+  D.mount();                                                                                // the first read is under way when he is opened
+  el.on.click({ target: { closest: s => (s === '[data-fd-id]' ? { getAttribute: () => 'VITO' } : null) } });
+  await new Promise(r => setTimeout(r, 30));
+  const h = el.innerHTML;
+  assert.ok(paths().includes('data/floor/books/VITO.json'), 'the book of the trader opened meanwhile is read');
+  assert.ok(!h.includes('<img') && h.split('&lt;img src=x onerror=alert(1)&gt;').length > 9, 'escaped everywhere');
+  assert.ok(/\$101,000 <span style="color:var\(--pos\)">\+1\.0%<\/span>/.test(h) && h.includes('$88,000') && h.includes('100% won') && h.includes('Adds nothing now: the book is -3.1 % today'));
+  assert.ok(h.includes('Open positions · 3') && h.includes('Closed · 1') && h.indexOf('data-fd-fold="b"') < h.indexOf('data-fd-fold="a"'), 'the largest first');
+  assert.ok(h.includes('held still') && h.includes('Bbb was bought') && h.includes('A deal is announced: Buyer Inc. is buying it') && h.includes('What would prove it wrong:</strong> the price at $9.40') && h.includes('out at $9.40'));
+  assert.ok(h.includes('+$203.00') && h.includes('Why it was closed:</strong> 5 % off'));                 // a closed trade: its realized money and its dividends
+  assert.ok(h.includes('3 more') && h.includes('N10') && h.includes('in a month +20 %') && h.includes('Refused: not its field') && h.includes('Reviews for Collin'));
+  assert.ok(/<polyline[^>]+points="0\.0,[\d.]+ 600\.0,[\d.]+"/.test(h));
+  // a ticker opens; a fold stays open over a new paint
+  el.on.click({ preventDefault() {}, stopPropagation() {}, target: { closest: s => (s === '[data-fd-tk]' ? { getAttribute: () => 'AAA' } : null) } });
+  assert.deepStrictEqual(went, ['AAA']);
+  el.on.toggle({ target: { getAttribute: () => 'a', open: true } });
+  await D.refresh(); assert.ok(el.innerHTML.includes('<details data-fd-fold="a" open') && el.innerHTML.includes('<details data-fd-fold="c" style'));
+  // the files go away: the last copy stays on screen and says so; another trader's odd path is never followed
+  delete files['data/floor/floor.json']; await D.refresh(true);
+  assert.ok(el.innerHTML.includes('can’t be read right now. This is the last copy, Dec 30, 3:36 PM ET') && el.innerHTML.includes('Open positions · 3'));
+  for (const file of ['../../secret.json', 'data/floor/books/../x.json', 'data/bot_training_data.json', null]) {
+    const o = floorDesk({ 'data/floor/floor.json': FLOOR382([MEM382('VITO', { trading: true, money: { file } })]), 'config/floor/mandates.json': RULES382 });
+    o.D._state.sel = 'VITO'; o.D.mount(); await new Promise(r => setTimeout(r, 5));
+    assert.ok(o.paths().every(x => x === 'data/floor/floor.json' || x === 'config/floor/mandates.json'), String(file));
+    assert.ok(o.el.innerHTML.includes('Its book can’t be read right now.'));
+  }
+  const none = floorDesk({}); none.D.mount(); await new Promise(r => setTimeout(r, 5)); assert.ok(none.el.innerHTML.includes('The floor file can’t be read right now.'));
+});
+
+test('Z382 the Floor is a third button on Bets; without its file the tab is as it was', () => {
+  const a = src('app.js'), h = src('index.html');
+  assert.ok(a.includes("const view = _betsView === 'ledger' ? 'ledger' : _betsView === 'floor' && window.FloorDesk ? 'floor' : 'portfolio';"));
+  assert.ok(/\$\{window\.FloorDesk \? `<button class="bets-view-btn" data-view="floor" aria-pressed="\$\{view==='floor'\}"[^`]+◈ The Floor<\/button>` : ''\}/.test(a));
+  assert.ok(/if \(view === 'floor'\) \{[^\n]*\n    body\.innerHTML = toggle \+ window\.FloorDesk\.html\(\);\n    window\.FloorDesk\.mount\(\);\n  \} else if \(view === 'ledger'\) \{/.test(a));
+  assert.ok(h.indexOf('src="floordesk.js?v=20260615z') > h.indexOf('src="botmirror.js?v=20260615z') && h.indexOf('src="botmirror.js?v=') > 0);
+  assert.ok(/colors: WHO_COL \};/.test(src('botmirror.js')));
+  for (const id of ['VAL', 'VANCE', 'VITO', 'VAN', 'VEX', 'VIO', 'VON', 'VIK', 'VERA', 'VINCE', 'VIRGIL']) assert.ok(new RegExp(`\\b${id}: '(#[0-9a-f]{6}|var\\(--amber\\))'`).test(src('botmirror.js')), id);
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

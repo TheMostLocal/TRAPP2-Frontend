@@ -190,7 +190,8 @@
     } catch (e) { return null; }
   }
   // z360: the floor's other traders speak for themselves once they are switched on (VINCE, VIRGIL) - a chip each that day
-  const WHO_COL = { VAL: 'var(--amber)', VERA: '#e06c75', floor: '#7faaca', VINCE: '#98c379', VIRGIL: '#c49ae0' };
+  const WHO_COL = { VAL: 'var(--amber)', VERA: '#e06c75', floor: '#7faaca', VINCE: '#98c379', VIRGIL: '#c49ae0',
+                    VANCE: '#5fa8e8', VITO: '#e08a50', VAN: '#4fb3a9', VEX: '#a3a84e', VIO: '#d9a5b3', VON: '#d468a8', VIK: '#8b93ee' };   // z382: floordesk.js uses them too
   const WHO_OK = w => /^(?:floor|[A-Z][A-Z0-9]{1,11})$/.test(String(w || ''));
   function minutesHtml(day, rows, who) {
     const t = s => { const d = new Date(s); return isFinite(d) && s ? d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) : ''; };
@@ -429,7 +430,8 @@
         const own = m => !(m.money && m.money.value != null) ? '' : ` ${$(m.money.value)} <span style="color:${(+m.money.returnPct || 0) >= 0 ? 'var(--pos)' : 'var(--neg)'}">(${(+m.money.returnPct || 0) >= 0 ? '+' : '−'}${Math.abs(+m.money.returnPct || 0).toFixed(1)}%)</span>`
           + (m.money.opensNothing ? ` <span style="color:var(--neg)" title="${esc(m.money.opensNothing)}">adds nothing now</span>` : '');
         floorLn = `<span style="flex-basis:100%;color:var(--ink-dim)" data-floor="1"><span style="color:var(--amber);font-weight:700">TRADING FLOOR</span> `
-          + on.map(m => `<strong>${esc(m.id)}</strong> <span style="color:var(--ink-faint)">${esc(m.role)}</span>${own(m)} ${own(m) ? '· ' : ''}${book(m.score)}`).join(' · ')
+          + on.map(m => (on.length > 4 && own(m) ? `<strong>${esc(m.id)}</strong>${own(m)}`                  // z382: with most of the floor trading, ◈ The Floor below has the rest
+            : `<strong>${esc(m.id)}</strong> <span style="color:var(--ink-faint)">${esc(m.role)}</span>${own(m)} ${own(m) ? '· ' : ''}${book(m.score)}`)).join(' · ')
           + Object.keys(off).map(why => ` · <span style="color:var(--ink-faint)" title="${esc(off[why].map(m => `${m.id} (${m.role})`).join(', '))}">${off[why].map(m => esc(m.id) + own(m)).join(' · ')}: ${esc(why)}</span>`).join('')
           + (F.floor ? ` · <strong>THE FLOOR</strong> <span style="color:var(--ink-faint)">(every book added up)</span> ${book(F.floor)}` : '')
           + '</span>';
@@ -496,5 +498,5 @@
   setInterval(() => { if (ON() && betsVisible()) sync('timer'); }, 120000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && ON() && betsVisible()) sync('resume'); });
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('.tab-btn[data-tab="bets"]')) setTimeout(() => sync('tab'), 300); }, true);
-  window.BotMirror = { sync, session, mirrorFrom, holidays, earlyCloses, strip, on: ON, fetchFloor, fetchDecisions, decision, fetchMinutes, minutesHtml, showMinutes };
+  window.BotMirror = { sync, session, mirrorFrom, holidays, earlyCloses, strip, on: ON, fetchFloor, fetchDecisions, decision, fetchMinutes, minutesHtml, showMinutes, colors: WHO_COL };
 })();

@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z377';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z382';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -40792,7 +40792,7 @@ function renderPositionChart(pos) {
 }
 let _betsLiveQuotesPrimed = false;          // fires a one-time live-quote refresh on bets tab open
 let _betsRepoSynced = false;                // fires a one-time TRAPP2-BOT repo import on bets tab open
-let _betsView = 'portfolio';                // 'portfolio' | 'ledger' — the bets-tab sub-view toggle
+let _betsView = 'portfolio';                // 'portfolio' | 'ledger' | 'floor' (z382, floordesk.js) — the bets-tab sub-view toggle
 const BOT_MAX_BETS_PER_DAY = 6;
 const BOT_MIN_BETS_PER_DAY = 0;   // can sit out entirely — no daily quota
 const BOT_CONVICTION_THRESHOLD = 0.42;  // below this absolute conviction → no bet
@@ -44678,11 +44678,12 @@ function renderBetsTab() {
 
   // ---- Portfolio ⇄ Ledger toggle. Portfolio = the flashy live dashboard;
   // Ledger = the full transaction history with tap-for-receipt rows. ----
-  const view = _betsView === 'ledger' ? 'ledger' : 'portfolio';   // z171: the quant book has its own tab (Quant), never Bets
+  const view = _betsView === 'ledger' ? 'ledger' : _betsView === 'floor' && window.FloorDesk ? 'floor' : 'portfolio';   // z171: the quant book has its own tab (Quant), never Bets
   const toggle = `
     <div style="display:flex;gap:0;margin:0 0 18px;border:1px solid var(--rule);border-radius:8px;overflow:hidden;width:fit-content">
       <button class="bets-view-btn" data-view="portfolio" aria-pressed="${view==='portfolio'}" style="font-family:var(--mono);font-size:11px;padding:8px 18px;border:none;cursor:pointer;background:${view==='portfolio'?'var(--amber)':'transparent'};color:${view==='portfolio'?'#000':'var(--ink-dim)'};font-weight:${view==='portfolio'?'700':'400'}">◆ Portfolio</button>
       <button class="bets-view-btn" data-view="ledger" aria-pressed="${view==='ledger'}" style="font-family:var(--mono);font-size:11px;padding:8px 18px;border:none;cursor:pointer;background:${view==='ledger'?'var(--amber)':'transparent'};color:${view==='ledger'?'#000':'var(--ink-dim)'};font-weight:${view==='ledger'?'700':'400'}">▤ Ledger (${perf.bets.length})</button>
+      ${window.FloorDesk ? `<button class="bets-view-btn" data-view="floor" aria-pressed="${view==='floor'}" style="font-family:var(--mono);font-size:11px;padding:8px 18px;border:none;cursor:pointer;background:${view==='floor'?'var(--amber)':'transparent'};color:${view==='floor'?'#000':'var(--ink-dim)'};font-weight:${view==='floor'?'700':'400'}">◈ The Floor</button>` : ''}
     </div>`;
 
   // ---- Action toolbar (sits BELOW the live summary cards, grouped by purpose)
@@ -44712,7 +44713,10 @@ function renderBetsTab() {
       </div>
     </div>`;
 
-  if (view === 'ledger') {
+  if (view === 'floor') {                                    // z382: the traders of the floor, each with its own book
+    body.innerHTML = toggle + window.FloorDesk.html();
+    window.FloorDesk.mount();
+  } else if (view === 'ledger') {
     body.innerHTML = toggle + ledger + note;
   } else {
     // z129: the equity chart is the same chart as the account value / GoodGlobe (header that follows
