@@ -47652,6 +47652,7 @@ function renderBackendCoverageGaps() {
     if (!grid || !grid.parentNode) return;
     host = document.createElement('div');
     host.id = 'home-backend-gaps';
+    host.className = 'owner-only';   // z404 (owner 12-30: a visitor sees no repair notes): which tickers to add to a book is the owner's list
     host.style.cssText = 'margin-top:18px';
     grid.parentNode.insertBefore(host, grid.nextSibling);
   }

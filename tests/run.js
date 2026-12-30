@@ -7239,6 +7239,21 @@ test('Z390 a history TRAPP2-1 does not list is not asked for there; no list yet,
   const primed = /PRIMED_REFERENCE_TICKERS = \[[\s\S]*?\];/.exec(src('app.js'))[0]; assert.ok(primed.includes("'000001.SS'") && !primed.includes("'^SSEC'"));
 });
 
+// ------------------------------------------------------------------------------------------------ Z404 ---
+test('Z404 Home: the list of tickers a book lacks is the owner\'s, for every way it can read', () => {
+  const vm = require('vm'), made = [];
+  const grid = { nextSibling: null, parentNode: { insertBefore: el => made.push(el) } };
+  const run = (backend, rows) => {
+    made.length = 0;
+    const sb = { state: { stockbook: { rows } }, _backendResearch: backend, escapeHtml: x => String(x), loadPortfolio: () => [], window: {}, document: { getElementById: id => id === 'home-stats-grid' ? grid : null, createElement: () => ({ style: {} }) } };
+    vm.createContext(sb); vm.runInContext(extract('renderBackendCoverageGaps') + '\nrenderBackendCoverageGaps();', sb);
+    return made[0];
+  };
+  const all = [run({ byTicker: { AAPL: 1 } }, [{ ticker: 'AAPL' }, { ticker: 'USDSAR=X' }]), run({ byTicker: { AAPL: 1 } }, [{ ticker: 'AAPL' }]), run(null, [])];
+  assert.ok(/Needing Backend Addition \(1\)/.test(all[0].innerHTML) && /USDSAR=X/.test(all[0].innerHTML));
+  assert.deepStrictEqual(all.map(h => [h.id, h.className]), Array(3).fill(['home-backend-gaps', 'owner-only']));
+});
+
 (async () => {                                // z243: a test may return a promise - it is awaited
   for (const [name, fn] of TESTS) {
     if (only && !name.includes(only)) continue;
