@@ -46,9 +46,10 @@
       } catch (e) {}
       return (_daily[t] = []);
     }
-    for (const b of BOOKS) {
+    // z374: then the books' archives - an index member or a holding whose ticker ended keeps its past (z373)
+    for (const [b, dir] of [...BOOKS.map(b => [b, 'history']), ...BOOKS.filter(b => b !== 'TRAPP2-1').map(b => [b, 'archive/history'])]) {
       try {
-        const rows = await getJSON(`${raw()}/${b}/main/data/history/${encodeURIComponent(t)}.json`);
+        const rows = await getJSON(`${raw()}/${b}/main/data/${dir}/${encodeURIComponent(t)}.json`);
         if (Array.isArray(rows) && rows.length) {
           const out = [];
           for (const x of rows) {

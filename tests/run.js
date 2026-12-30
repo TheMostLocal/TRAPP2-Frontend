@@ -1562,7 +1562,7 @@ test('Z268 dead symbols - the symbol registry: a book\'s tickers.txt lines in Re
   vm.createContext(sb);
   vm.runInContext(src('symbols.js'), sb);
   const S = sb.window.Symbols;
-  assert.strictEqual(S.VER, 'z268');
+  assert.ok(S.VER >= 'z268', S.VER);                                            // z374: any later build
   S._set(reg);
   assert.strictEqual(S.key(' brk.b '), 'BRK-B');
   assert.strictEqual(JSON.stringify(S.lines('PARA').map(x => x.date)), JSON.stringify(['2026-10-27', '2026-08-07', '2025-08-07']), 'newest first');
@@ -1606,7 +1606,124 @@ test('Z268 dead symbols - the symbol registry: a book\'s tickers.txt lines in Re
   const des = extract('fnDES');
   assert.ok(des.includes('symNote = await window.Symbols.note(merged.ticker || ticker)') && des.includes('setFnOverlayBody(`${symNote}'), 'DES shows the history on top');
   const ix = src('index.html');
-  assert.ok(/<script src="datareview\.js\?v=20260615z\d+"><\/script>\n<script src="symbols\.js\?v=20260615z268"><\/script>/.test(ix));   // z276: datareview's ?v= moves on
+  assert.ok(/<script src="datareview\.js\?v=20260615z\d+"><\/script>\n<script src="symbols\.js\?v=20260615z\d+"><\/script>/.test(ix));   // z276: datareview's ?v= moves on
+});
+
+// ------------------------------------------------------------------------------------------------ z374 ---
+// The registry's own records (TRAPP2-ANALYTICS data/symbols/registry.json as pipeline/symbols.py writes it since z372)
+const Z374 = () => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'symbols_registry_z374.json'), 'utf8'));
+// symbols.js on a small page: just the elements it touches
+function z374Page(reg, { rows = [], tic = '' } = {}) {
+  const vm = require('vm');
+  const el = id => ({ id, innerHTML: '', textContent: '', style: {}, dataset: {}, parentNode: { insertBefore(n) { els[n.id] = n; } },
+    querySelector(q) { return q === '[data-sym-banner]' && /data-sym-banner/.test(this.innerHTML) ? this : null; },
+    insertAdjacentHTML(w, h) { this.innerHTML = w === 'afterbegin' ? h + this.innerHTML : this.innerHTML + h; } });
+  const els = { summary: el('summary'), 'fn-overlay-body': el('fn-overlay-body'), 'fn-overlay-tic': Object.assign(el('fn-overlay-tic'), { textContent: tic }) };
+  const clicks = [], opened = [], closed = [];
+  const sb = { console, Date, JSON, Math, String, Number, Array, Object, Promise, setTimeout: () => 0, fetch: async () => ({ ok: true, json: async () => reg }),
+    state: { stock: null, stockbook: { rows } },
+    document: { getElementById: id => els[id] || null, createElement: () => el(''), querySelector: () => null, querySelectorAll: () => [], addEventListener: (n, f) => { if (n === 'click') clicks.push(f); } },
+    renderSummary: () => 'drawn', setFnOverlayBody: h => { els['fn-overlay-body'].innerHTML = h; }, closeFnOverlay: () => closed.push(1), openTickerInValuation: t => opened.push(t) };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(src('symbols.js'), sb);
+  return { S: sb.Symbols, sb, els, clicks, opened, closed };
+}
+test('Z374 an old ticker says EXPIRED in big letters, what happened, when, what each share became and where it went (KVUE, EA, DISH)', () => {
+  const { S } = z374Page(Z374());
+  S._set(Z374());
+  const k = S.banner('kvue');
+  assert.ok(/data-sym-big[^>]*font-size:clamp\(30px[^>]*>EXPIRED</.test(k), k);
+  assert.ok(k.includes('KVUE · Kenvue Inc.') && k.includes('BOUGHT · Nov 2, 2026'));
+  assert.ok(k.includes('It was bought by Kimberly-Clark Corporation. Each share became 0.14625 KMB shares and $3.50 in cash.'));
+  assert.ok(k.includes('data-sym-open="KMB"') && k.includes('KMB · Kimberly-Clark Corporation →'), 'a link to the successor');
+  assert.ok(k.includes('href="https://www.sec.gov/Archives/edgar/data/1944048/'), 'the filing');
+  const ea = S.banner('EA');
+  assert.ok(ea.includes('WENT PRIVATE · Aug 4, 2026') && ea.includes('$210.00 in cash') && !ea.includes('data-sym-open'), 'no ticker to go on to');
+  const dish = S.banner('DISH');
+  assert.ok(dish.includes('data-sym-open="ECHO"') && dish.includes('EchoStar Corporation trades as ECHO since 2026-06-24'), 'the link goes to what the successor trades as today');
+  assert.ok(S.banner('IMST').includes('Last traded Jul 31, 2026.'));
+  assert.strictEqual(S.banner('AAPL'), '');
+  // DES has it once: the banner, then the history under it
+  const des = S.html('KVUE');
+  assert.strictEqual(des.split('data-sym-banner').length, 2);
+  assert.ok(des.indexOf('EXPIRED') < des.indexOf('Symbol history · KVUE') && !des.includes('no longer prices the company it named'));
+});
+test('Z374 a ticker that changed hands shows both companies (GOLD, LAZR, PARA); a renamed company that kept it shows none (BEP)', () => {
+  const { S } = z374Page(Z374());
+  S._set(Z374());
+  const g = S.banner('GOLD');
+  assert.ok(g.includes('GOLD has been two companies') && g.includes('GOLD · Gold.com, Inc.') && g.includes('SINCE Dec 2, 2025'), g);
+  assert.ok(g.includes('Barrick Gold Corporation') && g.includes('data-sym-open="B"') && g.includes('NEW TICKER · May 9, 2025'));
+  const p = S.banner('PARA');
+  assert.ok(p.includes('PARA · Parabolic Technologies, Inc.') && p.includes('Paramount Global') && p.includes('data-sym-open="SKYD"'), 'the name it has now, and where the old one went');
+  assert.ok(S.banner('LAZR').includes('Tema Photonics &amp; Optical ETF') && S.banner('LAZR').includes('Luminar Technologies, Inc.'));
+  assert.strictEqual(S.banner('BEP'), '');
+  assert.ok(S.chartNote('GOLD', '2004-01-02').includes("another company's ticker since Dec 2, 2025") && S.chartNote('GOLD', '2025-12-02') === '');
+});
+test('Z374 a bankruptcy while it still trades, an announced deal, a change not confirmed: said as what they are, never EXPIRED', () => {
+  const reg = Z374();
+  reg.pending = [{ symbol: 'ADT', name: 'ADT Inc.', by: 'Abode Parent, LLC', cash: 10, announced: '2026-12-01', source: 'https://www.sec.gov/x' },
+    { symbol: 'SHLS', name: 'Shoals', by: 'Array Technologies', byTicker: 'ARRY', ratio: 1.6931, unclear: true }];
+  reg.symbols.XYZ = { events: [], gone: true, expired: { on: '2026-12-01', word: "LEFT THE SEC'S LIST", name: 'X <b>Y</b>', headline: "The SEC's list no longer has it.", sure: false, source: 'javascript:alert(1)' } };
+  const { S } = z374Page(reg);
+  S._set(reg);
+  const o = S.banner('OPTU');
+  assert.ok(o.includes('BANKRUPTCY FILED') && o.includes('its plan cancels the existing shares') && !o.includes('EXPIRED'));
+  const a = S.banner('ADT');
+  assert.ok(a.includes('DEAL ANNOUNCED') && a.includes('ADT Inc. agreed to be bought by Abode Parent, LLC on Dec 1, 2026, for $10.00 in cash a share. It hasn\'t closed, so ADT still trades.') && !a.includes('EXPIRED'), a);
+  assert.ok(!S.banner('SHLS').includes('1.6931'), 'terms that were not clear are not shown as terms');
+  const x = S.banner('XYZ');
+  assert.ok(x.includes('LOOKS EXPIRED') && x.includes('not confirmed by a filing yet') && x.includes('X &lt;b&gt;Y&lt;/b&gt;') && !x.includes('javascript:'));
+  assert.ok(S.badge('XYZ').includes('EXPIRED?') && S.badge('OPTU') === '' && S.badge('GOLD') === '');
+});
+test('Z374 search finds an old ticker by its ticker or its name after its line has left the books, tagged EXPIRED', () => {
+  const { S, sb } = z374Page(Z374());
+  S._set(Z374());
+  const by = q => Array.from(S.search(q), x => x.key);
+  assert.strictEqual(by('KVUE').join(), 'KVUE');
+  assert.ok(by('kenv').includes('KVUE') && by('KV').includes('KVUE'));
+  assert.ok(S.search('KVUE')[0].desc.startsWith('EXPIRED · bought Nov 2, 2026 · now KMB'), S.search('KVUE')[0].desc);
+  assert.deepStrictEqual([by('').length, by('OPTU').length, by('GOLD').length], [0, 0, 0], 'only stopped tickers');
+  sb.state.stockbook.rows = [{ ticker: 'KVUE' }];
+  assert.deepStrictEqual(by('KVUE').length, 0, 'one still in the books is in the ticker matches, not listed twice');
+  assert.ok(S.tag('KVUE').includes('EXPIRED') && S.tag('GOLD').startsWith('was Barrick Gold Corporation'));
+  const f = extract('updateSuggestions');
+  assert.ok(f.includes('_sy.search(lastToken)') && f.includes('_sy.tag(r.ticker)'));
+});
+test('Z374 the banner stands on the Valuation page and on every function page, once; its link opens the successor', async () => {
+  const pg = z374Page(Z374(), { tic: 'KVUE' });
+  assert.strictEqual(pg.sb.renderSummary({ ticker: 'KVUE' }), 'drawn');
+  await pg.S.load(); await new Promise(r => setImmediate(r));
+  pg.sb.state.stock = { ticker: 'KVUE' };
+  pg.sb.renderSummary({ ticker: 'KVUE' });
+  assert.ok(pg.els['sym-banner'].innerHTML.includes('EXPIRED') && pg.els['sym-banner'].style.display === '');
+  pg.sb.renderSummary({ ticker: 'AAPL' });
+  assert.ok(pg.els['sym-banner'].innerHTML === '' && pg.els['sym-banner'].style.display === 'none', "the next ticker doesn't keep it");
+  pg.sb.setFnOverlayBody('<p>the statements</p>');
+  const b = pg.els['fn-overlay-body'].innerHTML;
+  assert.ok(b.indexOf('EXPIRED') < b.indexOf('the statements') && b.split('data-sym-banner').length === 2);
+  pg.sb.setFnOverlayBody(pg.S.html('KVUE') + '<p>DES</p>');
+  assert.strictEqual(pg.els['fn-overlay-body'].innerHTML.split('data-sym-banner').length, 2, 'DES brings its own');
+  let stopped = 0;
+  pg.clicks[0]({ target: { closest: q => (q === '[data-sym-open]' ? { getAttribute: () => 'KMB' } : null) }, preventDefault: () => { stopped++; } });
+  assert.deepStrictEqual([pg.opened[0], stopped, pg.closed.length], ['KMB', 1, 1]);
+});
+test('Z374 old prices and statements come from the archive: asked last, never remembered as the ticker\'s book', async () => {
+  const { _histBases } = load(['_histBases'], { pre: "const GH_RAW = 'R'; const FX_OFFICIAL_HIST = 'R/TRAPP2-ANALYTICS/main/data/fx/history/'; const _histBookGet = () => null; const window = {};" });
+  const b = _histBases('KVUE');
+  assert.deepStrictEqual(b.slice(7), ['TRAPP2', 'TRAPP2-2', 'TRAPP2-3', 'TRAPP2-4', 'TRAPP2-5', 'TRAPP2-6'].map(r => `R/${r}/main/data/archive/history/`));
+  assert.ok(b.slice(0, 7).every(x => !x.includes('archive')) && !_histBases('ES=F').some(x => x.includes('archive')));
+  assert.ok(extract('fetchGitHubHistory').includes("if (!/\\/archive\\//.test(b)) _histBookSet("));
+  const seen = [];
+  const mk = has => new Function('GH_RAW', 'fetch', `${extract('_fetchBooksFinancials')}\nreturn _fetchBooksFinancials;`)('R',
+    async u => { seen.push(u); return has && u.includes(has) ? { ok: true, status: 200, json: async () => ({ income: [1] }) } : { ok: false, status: 404 }; });
+  const old = await mk('TRAPP2-2/main/data/archive/financials/KVUE.json')('KVUE');
+  assert.ok(old.archived && old.doc.income.length === 1 && seen.findIndex(u => u.includes('/archive/')) === 7, 'after the live files');
+  assert.deepStrictEqual(await mk(null)('NOPE'), { doc: null, absent: true });
+  assert.ok(src('charts.js').includes("'archive/history'") && src('tachart.js').includes("'archive/history'") && src('tachart.js').includes("if (dir === 'history') TA.book.set(t, b);"));
+  assert.ok(src('app.js').includes('window.Symbols.chartNote(tk, daily[0].d)') && src('tachart.js').includes('window.Symbols.chartNote(T, P.dates[i0])'), 'both charts say it');
+  assert.ok(src('app.js').includes('window.Symbols.badge(r.ticker)') && src('pages/portfolio.js').includes('window.Symbols.badge(e.ticker)'), 'and the tables');
 });
 
 // ------------------------------------------------------------------------------------------------ z276 ---
@@ -5979,9 +6096,11 @@ test('Z377 seven books: every list of the data repos names TRAPP2-5 and TRAPP2-6
   let seen = 0;
   for (const f of ['app.js', 'charts.js', 'tachart.js']) {
     const lists = src(f).match(/\[(?:\s*'TRAPP2(?:-\d)?',?)+\s*\]/g) || [];
-    for (const l of lists.filter(l => l.includes("'TRAPP2-4'"))) { seen++; assert.deepStrictEqual(l.match(/TRAPP2(?:-\d)?/g).sort(), BOOKS, `${f}: ${l}`); }
+    for (const l of lists.filter(l => l.includes("'TRAPP2-4'"))) {   // z374's two archive lists leave TRAPP2-1 out (its files are on the laptop)
+      seen++; assert.deepStrictEqual([...new Set(['TRAPP2-1', ...l.match(/TRAPP2(?:-\d)?/g)])].sort(), BOOKS, `${f}: ${l}`);
+    }
   }
-  assert.strictEqual(seen, 8, 'the lists this test knows of: signals, sources, movers, history x2, tape, charts, tachart');
+  assert.strictEqual(seen, 10, 'the lists this test knows of: signals, sources, movers, history x2, tape, archive x2, charts, tachart');
   const fin = extract('_fetchBooksFinancials');
   for (const b of BOOKS) assert.ok(fin.includes(`'/${b}/main/data/'`), 'financials: ' + b);
   // a browser that remembers the old book asks it first, then goes on to the new one
@@ -5991,7 +6110,8 @@ test('Z377 seven books: every list of the data repos names TRAPP2-5 and TRAPP2-6
   const order = _histBases('GVA', `${raw}/TRAPP2-1/main/data/history/`);
   assert.strictEqual(order[0], old);
   assert.ok(order.includes(`${raw}/TRAPP2-5/main/data/history/`) && order.includes(`${raw}/TRAPP2-6/main/data/history/`));
-  assert.strictEqual(new Set(order).size, 7, 'each book once');
+  assert.strictEqual(new Set(order).size, order.length, 'each once');
+  assert.strictEqual(order.filter(b => !b.includes('/archive/')).length, 7);
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited
