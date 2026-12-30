@@ -1502,7 +1502,7 @@ test('Z265 one person or two - the SEC leadership asks in Review (12-22: DGX lis
   vm.createContext(sb);
   vm.runInContext(src('datareview.js'), sb);
   const D = sb.window.DataReview;
-  assert.ok(/^z2[6-9]\d$/.test(D.VER) && D.VER >= 'z265', D.VER);              // z276: any later build
+  assert.ok(/^z\d{3}$/.test(D.VER) && D.VER >= 'z265', D.VER);              // z276: any later build
   const q = JSON.parse(store['valuatio.reviewQueue.v1'])[0];
   const html = D.card(q);
   assert.ok(html.includes("DataReview.person('person:DGX:davis+davis-james','same')") && html.includes('>Same person<') && html.includes('>Different people<'), 'two answers');
@@ -1534,7 +1534,7 @@ test('Z266 a value you entered vs the SEC filing - Review: keep mine, or use the
   vm.createContext(sb);
   vm.runInContext(src('datareview.js'), sb);
   const D = sb.window.DataReview;
-  assert.ok(/^z2[6-9]\d$/.test(D.VER) && D.VER >= 'z266', D.VER);              // z276: any later build
+  assert.ok(/^z\d{3}$/.test(D.VER) && D.VER >= 'z266', D.VER);              // z276: any later build
   const html = D.card(q);
   assert.ok(html.includes('yours 112.49B · SEC 110.00B') && html.includes('>Keep mine<') && html.includes(">Use the SEC's<"), html);
   assert.ok(html.includes("DataReview.done('fin:AVGO:manual:abc123def456')") && !html.includes('✓ Reviewed'));
@@ -1747,7 +1747,7 @@ test('Z276 Review asks whether a 13D/13G individual is management - Yes / No, an
   vm.createContext(sb2);
   vm.runInContext(src('datareview.js'), sb2);
   const D = sb2.window.DataReview;
-  assert.strictEqual(D.VER, 'z276');
+  assert.ok(/^z\d{3}$/.test(D.VER) && D.VER >= 'z276', D.VER);
   const html = D.card(q);
   assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','yes')") && html.includes('>Yes - management<'), html);
   assert.ok(html.includes("DataReview.holder('holder:TSLA:elon-musk','no')") && html.includes('>No - outside holder<'));
@@ -5643,7 +5643,7 @@ function reviewDevice({ gh = {}, queue = [], owner = true, resolved = {}, inputs
   sb.window = sb;
   vm.createContext(sb);
   const app = src('app.js');
-  const fns = ['_reviewSay', 'saveReviewQueue', 'loadReviewQueue', '_reviewQueueRaw', 'loadReviewResolved', 'saveReviewResolved', 'renderReviewHub', 'reviewConfirm', 'reviewResolveTicker', 'reviewDismiss', 'reviewFieldEditApprove', 'reviewFieldEditReject', '_reviewApproveOne',
+  const fns = ['_reviewSay', 'saveReviewQueue', 'loadReviewQueue', '_reviewQueueRaw', '_reviewQueueStore', 'loadReviewResolved', 'saveReviewResolved', 'renderReviewHub', 'reviewConfirm', 'reviewResolveTicker', 'reviewDismiss', 'reviewFieldEditApprove', 'reviewFieldEditReject', '_reviewApproveOne',
     'reviewApproveSelected', 'reviewAutoApproveAll', '_findQueuedArticle', 'reviewNewsConfirm', 'reviewNewsFix', 'reviewNewsBad', '_findThesisForReview', '_dequeue', '_afterThesisFix', 'reviewThesisConfirm', 'reviewThesisFixTicker', 'reviewThesisFlip', 'reviewThesisDelete',
     'reviewGenericOption', 'recordFieldEdit', '_buildXtrappPayload', '_xtKeepHistory', 'pushXtrappToGitHub', '_ghCommit'].map(n => extract(n)).join('\n');
   vm.runInContext("const REVIEW_QUEUE_KEY = 'valuatio.reviewQueue.v1', REVIEW_RESOLVED_KEY = 'valuatio.reviewResolved.v1'; const _lsJson = () => null; let _newsMemCache = null; const loadEditLog = () => ({}), saveEditLog = () => {};\n" + fns, sb);
@@ -5883,10 +5883,10 @@ function holderHub({ owner = true, feed = null, queue = [], withLog = true } = {
   vm.createContext(sb);
   if (withLog) vm.runInContext(src('reviewlog.js'), sb);
   vm.runInContext(src('datareview.js'), sb);
-  sb.loadReviewQueue = () => JSON.parse(store['valuatio.reviewQueue.v1']).filter(x => !resolved[x.id]);
+  sb.loadReviewQueue = () => [...sb.DataReview.withFeed(JSON.parse(store['valuatio.reviewQueue.v1']))].filter(x => !resolved[x.id]);
   sb.reviewDismiss = id => {                     // the app's own path: what left the queue goes to the history
     const at = new Date().toISOString(), gone = sb.loadReviewQueue().filter(x => x.id === id);
-    store['valuatio.reviewQueue.v1'] = JSON.stringify(sb.loadReviewQueue().filter(x => x.id !== id));
+    sb.DataReview.store(sb.loadReviewQueue().filter(x => x.id !== id));
     gone.forEach(x => { resolved[x.id] = at; });
     if (sb.ReviewLog) sb.ReviewLog.took(gone, at);
   };
@@ -6040,7 +6040,7 @@ test('Z376 a new ticker\'s card: the company, its size, how many stories, their 
   assert.strictEqual(N.card(Object.assign({}, Z.adsk, { ticker: "A');alert(1)//" })), '');
   const v = reviewDevice({ queue: [Z.adsk, Z.ctas], owner: false }); v.DataReview.filter('news'); v.NewTickers.answer(Z.adsk.id, 'yes');
   h = v.DataReview.section([Z.adsk, Z.ctas]);
-  assert.ok(h.includes('<b>ADSK</b>') && !h.includes('Accept') && !h.includes('Decline') && v.loadReviewQueue().length === 2, 'a visitor reads the cards and decides nothing');
+  assert.ok(h.includes('<b>ADSK</b>') && !h.includes('Accept') && !h.includes('Decline') && v.loadReviewQueue().length === 0, 'z393: a visitor\'s browser keeps no card, and one drawn has no button');
   // the hub: its own chip, beside the other questions, never a bare 'reviewed'
   const D = d.DataReview, all = [Z.adsk, Z.ctas, Z.ivvx, Z369.person];
   h = D.section(all);
@@ -6054,7 +6054,7 @@ test('Z376 a new ticker\'s card: the company, its size, how many stories, their 
   assert.deepStrictEqual(log.map(x => [x.id, x.k, x.t, x.v, x.a, x.w]), [['newticker:ADSK', 'newticker', 'ADSK', 'yes', 'yes', 'Accepted, goes in TRAPP2-3'], ['newticker:CTAS', 'newticker', 'CTAS', 'no', 'no', 'Not for the app']]);
   assert.ok(log[0].q === Z.adsk.label && log[0].x.startsWith('Nasdaq stock, $64.2B'), 'what was asked and what the card showed');
   assert.strictEqual(d.ReviewLog.absorb(), 0, 'the #yes / #no beside the decision makes no second row');
-  assert.deepStrictEqual(d.loadReviewQueue().map(x => x.id), [Z.ivvx.id, Z369.person.id]);
+  assert.deepStrictEqual([...d.loadReviewQueue()].map(x => x.id), [Z.ivvx.id, Z369.person.id]);
 });
 
 test('Z376 accept or decline all: one press, one record that lists them; the other questions stay', async () => {
@@ -6063,7 +6063,7 @@ test('Z376 accept or decline all: one press, one record that lists them; the oth
   assert.strictEqual(d.loadReviewQueue().length, 4, 'not confirmed: nothing answered');
   d.appConfirm = async t => { d.asked = t; return true; }; await d.NewTickers.answerAll('yes');
   assert.ok(/Accept all 3 new tickers\?/.test(d.asked) && /nothing is added until you do/.test(d.asked), d.asked);
-  assert.deepStrictEqual(d.loadReviewQueue().map(x => x.id), [Z369.person.id]);
+  assert.deepStrictEqual([...d.loadReviewQueue()].map(x => x.id), [Z369.person.id]);
   const l = d.log(), r = d.loadReviewResolved();
   assert.ok(l.length === 1 && l[0].how === 'bulk' && l[0].w === 'Accepted, goes in TRAPP2-3' && l[0].items.map(x => x.t).join() === 'ADSK,CTAS,IVVX', JSON.stringify(l));
   assert.ok(['ADSK', 'CTAS', 'IVVX'].every(t => r[`newticker:${t}`] && r[`newticker:${t}#yes`]) && d.ReviewLog.absorb() === 0);
@@ -6091,7 +6091,7 @@ test('Z376 accepted tickers wait on a card with the lines to paste, until the fi
   const f = reviewDevice({ resolved: { 'newticker:ADSK': at, 'newticker:ADSK#yes': at, 'newticker:CTAS': at, 'newticker:CTAS#no': at } }); f.ReviewLog.absorb();
   assert.deepStrictEqual(f.log().map(x => [x.t, x.k, x.v, x.w]).sort(), [['ADSK', 'newticker', 'yes', 'Accepted'], ['CTAS', 'newticker', 'no', 'Not for the app']]);
   const ix = src('index.html');
-  assert.ok(ix.indexOf('src="newtickers.js?v=20260615z376"') > ix.indexOf('src="datareview.js?v=20260615z376"') && /src="reviewlog\.js\?v=20260615z(376|3[89]\d)"/.test(ix));
+  assert.ok(ix.indexOf('src="newtickers.js?v=20260615z376"') > ix.search(/src="datareview\.js\?v=20260615z(376|39\d)"/) && /src="reviewlog\.js\?v=20260615z(376|3[89]\d)"/.test(ix));
 });
 
 test('Z377 seven books: every list of the data repos names TRAPP2-5 and TRAPP2-6, and a stock that moved is found in its new book', () => {
@@ -6134,7 +6134,7 @@ function undoDevice(o = {}) {
   d.pushes = []; d._xtrappSoon = w => d.pushes.push(w); 
   vm.runInContext(src('reviewundo.js'), d);
   d.html = () => { d.bodyEl.innerHTML = ''; d.renderReviewHub(); return d.bodyEl.innerHTML; };
-  d.q = () => d.loadReviewQueue().map(x => x.id);
+  d.q = () => [...d.loadReviewQueue()].map(x => x.id);
   d.at = id => d.ReviewLog.rows().find(r => r.id === id || (r.items || []).some(x => x.id === id)).at;
   d.shown = () => JSON.parse(JSON.stringify(d.ReviewLog.rows().map(r => [r.id, r.a || '', r.g || ''])));
   d.press = (word, id) => { const h = d.html(), m = [...h.matchAll(/<button[^>]* onclick="ReviewUndo\.(\w+)\(([^"]*)\)"[^>]*>([^<]*)</g)].find(x => x[3].startsWith(word) && x[2].includes(id)); if (!m) throw new Error(`no button "${word}" for ${id}`);
@@ -6327,6 +6327,76 @@ test('Z384 wiring - after what it wraps, the versions raised, nothing sent by th
   for (const f of ['loadReviewResolved', '_xtKeepHistory', 'renderReviewHub', 'loadArticleFixes', 'loadLeadershipOverrides', '_thesesLive', 'setOverride']) assert.ok(new RegExp(`\\n(async )?function ${f}\\(`).test(src('app.js')) && s.includes(f), f);
   for (const f of ['revertLeadershipEdit', 'revertNewsFix', 'newsReportRemove', 'restoreNewsArticle']) assert.ok(src('app.js').includes(`window.${f} = function`) && s.includes(f + ':'), f);
   assert.ok(!/fetch\(|supabase|XMLHttp/i.test(s.replace(/^\s*\/\/.*$/gm, '')));
+});
+
+// ------------------------------------------------------------------------------------------------ Z393 ---
+// The whole Review list: TRAPP2-ANALYTICS writes two files since z392 (open.json, errors first, and rest.json, every other card).
+const feedCard = (i, o) => Object.assign({ id: `fin:T${i}:missing:1`, source: 'Financials audit', area: 'Financials', kind: 'missing', sev: 'watch', ticker: `T${i}`, label: `T${i}: 1 financial field missing`, detail: 'x'.repeat(600), fields: [{ stmt: 'income', period: '2025-12-31', field: 'revenue', label: 'Revenue' }] }, o);
+function feedDevice(files, o) {                 // a device whose raw.githubusercontent holds these files
+  const d = undoDevice(o), other = d.fetch;
+  d.asked = [];
+  d.fetch = async (u, x) => {
+    const m = /data\/review\/(\w+)\.json/.exec(u);
+    if (!m) return other(u, x);
+    d.asked.push(m[1]);
+    const f = files[m[1]];
+    return f ? { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(f)) } : { ok: false, status: 404 };
+  };
+  d.stored = () => JSON.parse(d.store['valuatio.reviewQueue.v1'] || '[]');
+  return d;
+}
+const feedFile = (items, o) => Object.assign({ _schema: 'valuatio-review-feed/v1', build: 'z392', generatedAt: '2026-12-30T18:00:00Z', items, counts: { open: items.length } }, o);
+
+test('Z393 Review reads both files: every card, none twice, and this browser stores none of them', async () => {
+  const first = Array.from({ length: 500 }, (_, i) => feedCard(i, i < 47 ? { sev: 'error' } : null)), rest = [feedCard(499)].concat(Array.from({ length: 434 }, (_, i) => feedCard(1000 + i)));
+  const files = { open: feedFile(first, { counts: { open: 500, rest: 434 } }), rest: feedFile(rest, { held: { fin: [{ t: 'ZZ', n: 1, why: 'x' }] } }) };
+  const d = feedDevice(files, { queue: [Z369.edit, feedCard(7, { feed: true }), feedCard(5000, { feed: true })] }), R = d.DataReview;      // an item of your own, and two cards an older version stored
+  await R.sync(true);
+  assert.deepStrictEqual(d.asked.sort(), ['open', 'rest']);
+  assert.strictEqual(d.q().length, 935); assert.strictEqual(new Set(d.q()).size, 935);
+  assert.ok(!d.q().includes('fin:T5000:missing:1'), 'cleared at the source: gone, and not marked as decided'); assert.deepStrictEqual(Object.keys(d.loadReviewResolved()), []);
+  assert.deepStrictEqual(d.stored().map(x => x.id), [Z369.edit.id], 'only your own item is stored');
+  assert.strictEqual(R.state.feed.held.fin[0].t, 'ZZ');
+  // an answer on a card of the second file: decided, recorded whole, and nothing else moves
+  d.tick(); R.done('fin:T1200:missing:1');
+  assert.strictEqual(d.q().length, 934); assert.deepStrictEqual(Object.keys(d.loadReviewResolved()), ['fin:T1200:missing:1']);
+  assert.ok(d.log()[0].q.startsWith('T1200') && d.stored().length === 1);
+  await R.sync(true); assert.strictEqual(d.q().length, 934, 'the next read leaves it answered');
+  // put back: it's in Review again, stored until the pipelines ask it themselves
+  d.ReviewLog.go('answered'); d.press('Put back in Review', 'fin:T1200:missing:1');
+  assert.ok(d.q()[0] === 'fin:T1200:missing:1' && d.q().length === 935 && d.stored().length === 2);
+  await R.sync(true); d.html(); assert.ok(d.q().length === 935 && new Set(d.q()).size === 935 && d.stored().length === 2);
+  files.rest.items = files.rest.items.filter(x => x.ticker !== 'T1200'); d.tick(3 * 864e5); await R.sync(true); d.html();
+  assert.ok(!d.q().includes('fin:T1200:missing:1') && d.stored().length === 1, 'days later the source has cleared it: gone here too');
+});
+
+test('Z393 a value you entered leaves its card at once and stays away until the audit has read it; another device\'s items join without storing the feed', async () => {
+  const two = feedCard(1, { fields: [{ stmt: 'income', period: '2025-12-31', field: 'revenue', label: 'Revenue' }, { stmt: 'income', period: '2025-12-31', field: 'grossProfit', label: 'Gross profit' }] });
+  const d = feedDevice({ open: feedFile([two, feedCard(2)]) }, { inputs: { 'drv-fin_T1_missing_1-0': '32.2B' }, gh: { text: JSON.stringify({ reviewQueue: [Z369.edit] }), n: 1 } }), R = d.DataReview;
+  await R.sync(true); assert.strictEqual(R.state.short, null, 'no second file yet, and none was promised: nothing to say');
+  const left = () => { const c = [...d.loadReviewQueue()].find(x => x.ticker === 'T1'); return c && [...c.fields].map(f => f.field); };
+  R.save(two.id); assert.deepStrictEqual(left(), ['grossProfit']);
+  await R.sync(true); assert.deepStrictEqual(left(), ['grossProfit'], 'the feed still lists it: not asked again');
+  d.load(); assert.deepStrictEqual(d.q().sort(), [Z369.edit.id, 'fin:T1:missing:1', 'fin:T2:missing:1'].sort()); assert.deepStrictEqual(d.stored().map(x => x.id), [Z369.edit.id]);
+  d.tick(4 * 864e5); await R.sync(true); assert.deepStrictEqual(left(), ['revenue', 'grossProfit'], 'the audit still misses it days later: it shows again');
+});
+
+test('Z393 an edit made while more than 500 cards are open leaves every one of them open (a cut at 500 marked the rest as decided)', async () => {
+  const d = feedDevice({ open: feedFile(Array.from({ length: 700 }, (_, i) => feedCard(i))) });
+  await d.DataReview.sync(true);
+  d.recordFieldEdit('GE', 'sector', 'Industrials', { queueReview: true, source: 'editor' });
+  assert.deepStrictEqual(Object.keys(d.loadReviewResolved()), []);
+  assert.strictEqual(d.q().filter(x => x.startsWith('fin:')).length, 700);
+});
+
+test('Z393 the second file is missing though the first one promises more: Review says so; a visitor\'s browser reads and keeps nothing', async () => {
+  const d = feedDevice({ open: feedFile([feedCard(1)], { counts: { open: 1, rest: 247 } }) });
+  await d.DataReview.sync(true);
+  assert.ok(d.html().includes("247 more cards are in a second file that didn't load (404), so press Re-read"), d.html().slice(0, 1500));
+  const v = feedDevice({ open: feedFile([feedCard(1)]) }, { owner: false, queue: [feedCard(3, { feed: true }), Z369.post] });
+  assert.deepStrictEqual(v.stored().map(x => x.id), ['post-1'], 'what older versions stored is cleared');
+  await v.DataReview.sync(true); v.html();
+  assert.deepStrictEqual(v.asked, []); assert.deepStrictEqual(v.q(), ['post-1']);
 });
 
 (async () => {                                // z243: a test may return a promise - it is awaited

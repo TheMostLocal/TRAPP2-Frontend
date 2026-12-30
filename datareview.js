@@ -31,12 +31,15 @@
 //  a public link, never the note -> the company's SEC leadership (secfilings.js), marked as entered. The rules below are
 //  people_review.py's (ROLES, public_role, public_day, public_link), so the card's preview is what gets published.
 //  The stake is the filing's own % where its share count doesn't fit ours, and a % over 100 is never shown.
+//  z393 - THE WHOLE LIST (owner 12-30: "lets list all the companies that need fixed ... 100% transparent"). The Market Wrap writes two files since
+//  TRAPP2-ANALYTICS z392: open.json (400 cards, every error first, and the new tickers) and rest.json (every other card, and what is held back).
+//  Both are read, on the owner's device only, and kept in memory: this browser stores no feed card, so 900 cards cost no storage.
 // ============================================================
 (function () {
   'use strict';
   if (typeof window === 'undefined' || window.DataReview) return;
 
-  const VER = 'z276';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person'); z266: a manual value vs the SEC's (kind 'manual'); z268: a book's tickers.txt lines to change (kind 'symbols'); z276: 'is this 5 %+ holder management?' (kind 'holder')
+  const VER = 'z393';                           // z265: the SEC leadership's 'one person or two?' cards (kind 'person'); z266: a manual value vs the SEC's (kind 'manual'); z268: a book's tickers.txt lines to change (kind 'symbols'); z276: 'is this 5 %+ holder management?' (kind 'holder')
   const RAW = () => (typeof GH_RAW !== 'undefined' ? GH_RAW : 'https://raw.githubusercontent.com/TheMostLocal');
   const SCHEMA = 'valuatio-review-feed/v1';
   const QKEY = () => (typeof REVIEW_QUEUE_KEY !== 'undefined' ? REVIEW_QUEUE_KEY : 'valuatio.reviewQueue.v1');
@@ -75,8 +78,30 @@
   }
 
   // ---------------------------------------------------------------- the queue (the hub's storage) ----
-  const rawQ = () => { try { const q = JSON.parse(localStorage.getItem(QKEY()) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; } };
-  const writeQ = q => { try { localStorage.setItem(QKEY(), JSON.stringify(q)); } catch (e) {} };      // no tombstones: not a decision
+  // z393: the feed's cards stay in memory (900 and more, about 0.8 MB) and are read again on every visit. This browser stores only what no
+  // file can bring back: your own items, and a card that was put back in Review (reviewundo.js reads and writes the stored list itself).
+  let mem = new Map();
+  const storedQ = () => { try { const q = JSON.parse(localStorage.getItem(QKEY()) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; } };
+  const sameField = (a, b) => a.stmt === b.stmt && a.field === b.field && a.period === b.period;
+  function withFeed(stored) {                   // the stored items in their order, then the feed's; one in both is the feed's card
+    if (!mem.size) return stored;
+    const out = [], seen = new Set();
+    for (const s of stored) {
+      const x = s && mem.get(s.id);
+      if (!x) { if (s) out.push(s); continue; }
+      seen.add(x.id);
+      if (s.feed) { out.push(x); continue; }
+      const f = Array.isArray(x.fields) && Array.isArray(s.fields) ? { fields: s.fields.concat(x.fields.filter(g => !s.fields.some(h => sameField(h, g)))) } : null;   // put back while the rest of it was still open
+      out.push(Object.assign({}, x, s.back ? { back: s.back } : null, f));
+    }
+    for (const x of mem.values()) if (!seen.has(x.id)) out.push(x);
+    return out;
+  }
+  const rawQ = () => withFeed(storedQ());
+  function writeQ(q) {                          // no tombstones: not a decision
+    mem = new Map(q.filter(x => x && x.feed).map(x => [x.id, x]));
+    try { localStorage.setItem(QKEY(), JSON.stringify(q.filter(x => x && (!x.feed || x.back)))); } catch (e) {}
+  }
   const resolved = () => (typeof loadReviewResolved === 'function' ? loadReviewResolved() : {});
   function refreshHub() {
     try { if (typeof updateReviewBadge === 'function') updateReviewBadge(); } catch (e) {}
@@ -86,33 +111,44 @@
     } catch (e) {}
   }
 
+  const getFeed = async (file, force) => {
+    const r = await fetch(`${RAW()}/TRAPP2-ANALYTICS/main/data/review/${file}?_=${Math.floor(Date.now() / (force ? 1000 : 300000))}`, { cache: 'no-cache' });
+    if (!r.ok) return { status: r.status };
+    const f = await r.json();
+    return f && f._schema === SCHEMA && Array.isArray(f.items) ? f : { status: 'unreadable' };
+  };
   async function sync(force) {
+    if (!owner()) return null;                  // z393: a visitor's browser neither reads nor keeps the cards
     if (st.busy) return st.feed;
     if (!force && st.feed && Date.now() - st.at < 5 * 60000) return st.feed;
     st.busy = true;
     try {
-      const r = await fetch(`${RAW()}/TRAPP2-ANALYTICS/main/data/review/open.json?_=${Math.floor(Date.now() / (force ? 1000 : 300000))}`, { cache: 'no-cache' });
-      if (!r.ok) { st.err = r.status === 404 ? 'no feed yet (TRAPP2-ANALYTICS data/review/open.json - written by the Market Wrap once z220 runs)' : `feed HTTP ${r.status}`; return st.feed; }
-      const f = await r.json();
-      if (!f || f._schema !== SCHEMA || !Array.isArray(f.items)) { st.err = 'feed unreadable'; return st.feed; }
-      st.feed = f; st.at = Date.now(); st.err = '';
-      apply(f);
+      // z393: two files since TRAPP2-ANALYTICS z392 - the first cards, errors on top, and every other one (rest.json; none yet = the first is all there is)
+      const [f, r] = await Promise.all([getFeed('open.json', force), getFeed('rest.json', force).catch(e => ({ status: e.message }))]);
+      if (!f.items) { st.err = f.status === 404 ? 'no feed yet (TRAPP2-ANALYTICS data/review/open.json - written by the Market Wrap once z220 runs)' : f.status === 'unreadable' ? 'feed unreadable' : `feed HTTP ${f.status}`; return st.feed; }
+      const have = new Set(f.items.map(x => x && x.id)), rest = (r.items || []).filter(x => x && !have.has(x.id));
+      st.short = !r.items && f.counts && f.counts.rest ? { n: f.counts.rest, why: r.status } : null;      // the first file says there are more, and they didn't come
+      st.feed = Object.assign({}, f, { items: f.items.concat(rest), held: r.held || null }); st.at = Date.now(); st.err = '';
+      apply(st.feed);
     } catch (e) { st.err = 'feed not reachable: ' + e.message; }
     finally { st.busy = false; }
     return st.feed;
   }
+  // The fields still open on a card: one you filled stays away for three days, until the audit has read it. Still missing then = it shows again.
+  function openFields(it, fixes) {
+    const fx = it.ticker && fixes[String(it.ticker).toUpperCase()], from = Date.now() - 3 * 864e5;
+    return fx ? it.fields.filter(f => { const x = fx[`${f.stmt}|${f.period}|${f.field}`]; return !x || x.del || !(Date.parse(x.setAt) > from); }) : it.fields;
+  }
   function apply(f) {
-    const res = resolved(), q = rawQ(), byId = new Map(q.map(x => [x && x.id, x]));
-    const live = new Set();
+    const res = resolved(), stored = storedQ(), byId = new Map(rawQ().map(x => [x && x.id, x])), next = new Map(), fixes = (window.FinMerge && window.FinMerge.loadFixes()) || {};
     for (const it of f.items) {
       if (!it || !it.id || res[it.id]) continue;
-      live.add(it.id);
-      const cur = byId.get(it.id);
-      const item = Object.assign({}, it, it.kind === 'holder' ? holderItem(it) : null, { type: 'dataCheck', feed: true, queuedAt: (cur && cur.queuedAt) || new Date().toISOString(), feedAt: f.generatedAt });
-      if (cur) Object.assign(cur, item); else q.push(item);
+      const cur = byId.get(it.id), fields = it.kind === 'missing' && Array.isArray(it.fields) && it.fields.length ? openFields(it, fixes) : null;
+      if (fields && !fields.length) continue;
+      next.set(it.id, Object.assign({}, it, it.kind === 'holder' ? holderItem(it) : null, fields ? { fields } : null, cur && cur.back ? { back: cur.back } : null, { type: 'dataCheck', feed: true, queuedAt: (cur && cur.queuedAt) || new Date().toISOString(), feedAt: f.generatedAt }));
     }
-    const out = q.filter(x => x && !(x.feed && !live.has(x.id)) && !res[x.id]);   // cleared at the source: gone, not "decided"
-    writeQ(out);
+    const own = stored.filter(x => x && !res[x.id] && (next.has(x.id) || !x.feed)).map(x => next.get(x.id) || x), has = new Set(own.map(x => x.id));
+    writeQ(own.concat([...next.values()].filter(x => !has.has(x.id))));      // cleared at the source: gone, not "decided"
     refreshHub();
   }
 
@@ -359,7 +395,8 @@
     const nDone = shown.filter(q => !ASKED.has(q.kind)).length;           // z265 / z276: a question needs its answer, not 'reviewed'
     const chip = (k, label) => `<button class="seg-btn ${st.filter === k ? 'active' : ''}" style="font-size:9.5px" onclick="DataReview.filter('${k}')">${label} · ${n[k]}</button>`;
     const f = st.feed;
-    const meta = f ? `feed built ${esc(new Date(f.generatedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))} ET · ${f.counts && f.counts.reviewed ? f.counts.reviewed + ' already reviewed' : ''}` : esc(st.err || 'reading the feed…');
+    if (!f && !st.err && !st.busy && owner()) sync(false);                  // z393: opened before the first read, so read now; it draws again when done
+    const meta = f ? `feed built ${esc(new Date(f.generatedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))} ET · ${f.counts && f.counts.reviewed ? f.counts.reviewed + ' already reviewed' : ''}${st.short ? ` · <span style="color:var(--neg)">${st.short.n} more cards are in a second file that didn't load (${esc(st.short.why)}), so press Re-read</span>` : ''}` : esc(st.err || 'reading the feed…');
     return `<div style="margin-bottom:20px" id="drv-section">
       <div class="regime-section-title" style="padding-left:0;padding-right:0;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <span>DATA CHECKS · ${list.length}${sev.error ? ` · <span style="color:var(--red, var(--neg))">${sev.error} error</span>` : ''}${sev.stale ? ` · <span style="color:var(--amber)">${sev.stale} stale</span>` : ''}</span>
@@ -372,7 +409,7 @@
         </span>
       </div>
       <div class="gt-section-sub">What the Market Wrap and the financial statements audit found that a person should look at - missing figures, statements behind the latest 10-Q / 10-K, sources that disagree, inputs past their schedule. Enter a value from the filing or mark it not applicable: it rides in XTRAPP and every page and pipeline uses it. ${meta}</div>
-      ${list.length ? `<div class="seg-control" style="margin:0 0 10px;flex-wrap:wrap">${chip('all', 'All')}${chip('fin', 'Financials')}${chip('wrap', 'Market Wrap')}${n.sec ? chip('sec', 'People') : ''}${n.bot ? chip('bot', 'Bot ledger') : ''}${n.sym ? chip('sym', 'Lists') : ''}${n.news ? chip('news', 'New tickers') : ''}${n.local ? chip('local', 'This browser') : ''}</div>` : `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">No open data checks${f ? '' : ' yet'}.</div></div>`}
+      ${list.length ? `<div class="seg-control" style="margin:0 0 10px;flex-wrap:wrap">${chip('all', 'All')}${chip('fin', 'Financials')}${chip('wrap', 'Market Wrap')}${n.sec ? chip('sec', 'People') : ''}${n.bot ? chip('bot', 'Bot ledger') : ''}${n.sym ? chip('sym', 'Lists') : ''}${n.news ? chip('news', 'New tickers') : ''}${n.local ? chip('local', 'This browser') : ''}</div>` : `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">${f ? 'No open data checks.' : st.err ? 'The cards could not be read.' : 'Reading the cards…'}</div></div>`}
       ${window.NewTickers ? window.NewTickers.toAdd() : ''}
       ${page.map(card).join('')}
       ${shown.length > page.length ? `<div style="text-align:center">${btn(`Show ${Math.min(20, shown.length - page.length)} more of ${shown.length - page.length}`, 'DataReview.more()', 'ghost')}</div>` : ''}
@@ -608,10 +645,11 @@
 
   // ---------------------------------------------------------------- boot ----
   function init() {
+    if (!owner()) { const q = storedQ(); if (q.some(x => x && x.feed)) writeQ(q.filter(x => x && !x.feed)); }   // z393: a visitor's browser kept them until now
     setTimeout(() => sync(false), 6000);                       // after the app's own first loads
     setInterval(() => { if (!document.hidden) sync(false); }, 15 * 60000);
   }
-  window.DataReview = { VER, sync, apply, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, holder, openRole, role, saveRole, _role: { ROLES, publicDay, publicLink, publicTitle, publicLine, counted, effect, roleError }, useSec, copyList, listText,
+  window.DataReview = { VER, sync, apply, withFeed, store: writeQ, section, card, crossCheck, parseVal, save, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, holder, openRole, role, saveRole, _role: { ROLES, publicDay, publicLink, publicTitle, publicLine, counted, effect, roleError }, useSec, copyList, listText,
     filter: k => { st.filter = k; st.limit = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
     more: () => { st.limit += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); }, state: st };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
