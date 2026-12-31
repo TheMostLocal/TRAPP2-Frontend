@@ -5,7 +5,7 @@
    ============================================================ */
 // z192: this file's build - index.html checks it right after loading this script and says so on screen when it isn't the
 // build the page was shipped with (11-16 20:43 ET an older app.js, z177-era, was committed over z191 and ran unnoticed).
-var APP_JS_BUILD = '20260615z390';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
+var APP_JS_BUILD = '20260615z411';   // z223: bump with index.html's app.js ?v= and the guard's want on EVERY app.js change (it sat at z197 through z222); z227: UNITS master switch
 if (typeof window !== 'undefined') window.APP_JS_BUILD = APP_JS_BUILD;
 
 // ============================================================
@@ -5037,6 +5037,7 @@ async function _hydrateBigStores() {
 // ---- In-memory mirrors (the synchronous read surface) ----
 let _sheetMemCache = null;        // { t, data } | null
 let _newsMemCache = null;         // { fetchedAt, items } | null
+const _newsHeld = new Map();      // z411: key -> a story without a ticker. It waits in Review, never in the feed; the edit box reads its summary here
 let _idbHydrated = false;
 
 // Synchronous accessor replacing every JSON.parse(localStorage[SHEET_CACHE_KEY])
@@ -29534,10 +29535,18 @@ function clearArticleState(article) {
 // ============================================================
 const ARTICLE_FIXES_KEY = 'valuatio.articleFixes.v1';   // NOT under valuatio.news.* on purpose
 
+// z411: read once per turn. Every story of the feed asks for its fix, and each question read the whole store again: with 1,000 fixes the
+// feed took 2 s to draw, with 5,000 it would have taken 10.
 function loadArticleFixes() {
-  try { return JSON.parse(localStorage.getItem(ARTICLE_FIXES_KEY) || '{}'); } catch { return {}; }
+  const me = loadArticleFixes;
+  if (!me.turn) {
+    try { me.turn = JSON.parse(localStorage.getItem(ARTICLE_FIXES_KEY) || '{}') || {}; } catch { me.turn = {}; }
+    Promise.resolve().then(() => { me.turn = null; });
+  }
+  return me.turn;
 }
 function saveArticleFixes(fixes) {
+  loadArticleFixes.turn = null;
   try {
     const entries = Object.entries(fixes);
     if (entries.length > 5000) {
@@ -29556,7 +29565,7 @@ function setArticleFix(article, verdict, tickers, opts = {}) {
   fixes[key] = {
     verdict,
     tickers: tickers || (article.ticker ? [article.ticker] : []),
-    originalTicker: article.ticker || null,
+    originalTicker: (article._pulled ? article._pulled.ticker : article.ticker) || null,   // z411: as the feed had it, also when an earlier fix is on the article
     headline: article.headline?.slice(0, 200),
     ts: Date.now(),
     note: opts.note || null,
@@ -29568,6 +29577,7 @@ function setArticleFix(article, verdict, tickers, opts = {}) {
     impact: opts.impact || null,            // high | medium | low
     stats: opts.stats || null,              // human-entered statistics/figures string
     editedAt: opts.editedAt || new Date().toISOString(),  // when this fix was made
+    ...(opts.main ? { main: opts.main } : {}),            // z411: 'confirmed' says which of the tickers is the main one
   };
   saveArticleFixes(fixes);
 }
@@ -29577,22 +29587,29 @@ function getArticleFix(article) {
 
 // Apply any stored fix to a freshly-fetched article IN PLACE. Called after news
 // load so corrections re-attach after a refresh. Returns true if a fix applied.
+// z411: 'confirmed' = "all correct" on what the card said, so the main ticker is the one the article had, and none stays none. Until now the
+// first of the OTHER tickers became the main one, so "All correct" on a general story ("Matched to: —, the feed names IBM, MSFT") made it an
+// IBM story. Fixes made before today are read this way too. fetch_news.py fix_tickers() (TRAPP2-ANALYTICS) is the same rule.
+function articleFixTickers(fix) {
+  const all = (Array.isArray(fix && fix.tickers) ? fix.tickers : []).filter(Boolean);
+  if (!fix || fix.verdict === 'bad') return { main: '', tickers: [] };
+  const main = fix.verdict === 'noticker' ? '' : fix.main || (fix.verdict === 'confirmed' && 'originalTicker' in fix ? fix.originalTicker || '' : all[0] || '');
+  return { main, tickers: main ? [main].concat(all.filter(t => t !== main)) : all };
+}
 function applyArticleFix(article) {
   const fix = getArticleFix(article);
   if (!fix) return false;
+  // z411: how the feed had it, kept once, so a fix that is taken back leaves nothing behind (unapplyArticleFix)
+  if (!article._pulled) article._pulled = { ticker: article.ticker || '', tickers: (article.tickers || []).slice(), headline: article.headline, summary: article.summary, expandedSummary: article.expandedSummary, sentiment: article.sentiment, impact: article.impact, _needsTickerReview: article._needsTickerReview };
   if (fix.verdict === 'bad') { article._suppressed = true; return true; }
-  if (fix.verdict === 'noticker') {
-    // Human said: general news, no company (z88). Stays untagged on every refresh.
-    article.ticker = '';
-    article.tickers = [];
-    article._noTicker = true;
-    article._needsTickerReview = false;
-  }
-  if ((fix.verdict === 'fixed' || fix.verdict === 'confirmed') && Array.isArray(fix.tickers)) {
-    article.ticker = fix.tickers[0] || article.ticker;   // main ticker
-    article.tickers = fix.tickers.slice();               // + additional tickers
+  if (['fixed', 'confirmed', 'noticker'].includes(fix.verdict)) {
+    const t = articleFixTickers(fix), none = !t.main && (fix.verdict === 'noticker' || fix.verdict === 'confirmed');
+    if (t.main || none) article.ticker = t.main;         // main ticker; none = general news, no one company (z88)
+    article.tickers = t.tickers;                         // + the other tickers in it, with or without a main one (z411)
+    article._noTicker = none;
     article._tickerCorrected = fix.verdict === 'fixed';
     article._tickerConfirmed = fix.verdict === 'confirmed';
+    article._needsTickerReview = false;
   }
   // Rich overrides: XTRAPP's human-fixed data SHIPS OVER the pulled article.
   if (fix.fixHeadline) { article.headline = fix.fixHeadline; article._humanEdited = true; }
@@ -29602,6 +29619,12 @@ function applyArticleFix(article) {
   if (fix.stats) { article._statsOverride = fix.stats; article._humanEdited = true; }
   if (fix.editedAt) { article._editedAt = fix.editedAt; }
   return true;
+}
+function unapplyArticleFix(article) {                    // z411: a fix taken back - the article as the feed had it
+  if (!article || !article._pulled) return;
+  Object.assign(article, article._pulled, { tickers: article._pulled.tickers.slice() });
+  for (const k of Object.keys(article)) if (article[k] === undefined) delete article[k];
+  for (const k of ['_pulled', '_suppressed', '_noTicker', '_tickerCorrected', '_tickerConfirmed', '_humanEdited', '_statsOverride', '_editedAt']) delete article[k];
 }
 
 // Queue an article into the Review hub for ticker confirmation. Reuses the same
@@ -29915,143 +29938,7 @@ function openProductsEditor(tic) {
 }
 if (typeof window !== 'undefined') { window.openContactEditor = openContactEditor; window.openLeadershipEditor = openLeadershipEditor; window.openProductsEditor = openProductsEditor; }
 
-function openArticleEditor(key) {
-  const article = (state.news?.items || []).find(a => articleKey(a) === key)
-    || (() => {
-      const q = (typeof loadReviewQueue === 'function' ? loadReviewQueue() : []).find(x => x.articleKey === key);
-      return q ? { url: q.url, ticker: q.matchedTicker || '', tickers: q.allTickers || [], headline: q.headline, summary: '' } : null;
-    })();
-  if (!article) { if (typeof flashStatus === 'function') flashStatus('Article not found in current feed', 'error'); return; }
-  const fix = getArticleFix(article) || {};
-  const main = (fix.tickers?.[0]) || article.ticker || (fix.verdict === 'bad' ? '' : article._proposedTicker) || '';
-  const extra = (fix.tickers || article.tickers || []).slice(1).join(', ');
-  document.getElementById('article-editor-modal')?.remove();
-  const wrap = document.createElement('div');
-  wrap.id = 'article-editor-modal';
-  wrap.style.cssText = 'position:fixed;inset:0;z-index:99998;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;padding:16px';
-  const inputCss = 'width:100%;background:var(--bg-card);border:1px solid var(--rule);color:var(--ink);font-family:var(--mono);font-size:11px;padding:6px;border-radius:4px;box-sizing:border-box';
-  const lbl = 'font-family:var(--mono);font-size:9px;color:var(--ink-faint);text-transform:uppercase;letter-spacing:0.05em;margin:8px 0 3px;display:block';
-  wrap.innerHTML = `
-    <div style="background:var(--bg-panel,#16181d);border:1px solid var(--rule);border-radius:8px;max-width:560px;width:100%;max-height:88vh;overflow-y:auto;padding:16px">
-      <div style="font-family:var(--mono);font-size:10px;color:#7faaca;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px">✎ Edit article${article._humanEdited ? ' · previously human-edited' : ''}</div>
-      <label style="${lbl}">Headline</label>
-      <input id="ae-headline" style="${inputCss}" value="${escapeHtml(article.headline || '')}">
-      <label style="${lbl}">Main ticker</label>
-      <input id="ae-main" style="${inputCss};text-transform:uppercase;width:140px" value="${escapeHtml(main)}">
-      <label style="${lbl}">Additional tickers involved (comma-separated)</label>
-      <input id="ae-extra" style="${inputCss};text-transform:uppercase" value="${escapeHtml(extra)}" placeholder="e.g. MSFT, NVDA">
-      <label style="${lbl}">Statistics / key figures mentioned</label>
-      <input id="ae-stats" style="${inputCss}" value="${escapeHtml(fix.stats || '')}" placeholder="e.g. revenue +18% YoY · $2.4B buyback · EPS $1.92">
-      <label style="${lbl}">Description / summary</label>
-      <textarea id="ae-summary" style="${inputCss};min-height:90px;resize:vertical">${escapeHtml(article.summary || article.expandedSummary || '')}</textarea>
-      <label style="${lbl}">Sentiment</label>
-      <div style="display:flex;gap:6px">
-        ${['bullish','neutral','bearish'].map(s => `<button class="btn btn-ghost ae-sent" data-s="${s}" style="font-size:10px;${(fix.sentiment||article.sentiment)===s?'outline:1px solid var(--amber)':''}">${s==='bullish'?'▲':s==='bearish'?'▼':'·'} ${s}</button>`).join('')}
-      </div>
-      <label style="${lbl}">Impact</label>
-      <div style="display:flex;gap:6px">
-        ${['high','medium','low'].map(s => `<button class="btn btn-ghost ae-imp" data-s="${s}" style="font-size:10px;${(fix.impact||article.impact)===s?'outline:1px solid var(--amber)':''}">${s}</button>`).join('')}
-      </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:14px">
-        <button class="btn" id="ae-save" style="font-size:11px;background:var(--pos)">Save fix (durable)</button>
-        <button class="btn btn-ghost" id="ae-noticker" style="font-size:11px" title="General news — not about any one company. Stays untagged; filter with 'No ticker'">∅ No ticker</button>
-        <button class="btn" id="ae-bad" style="font-size:11px;background:var(--neg)">✕ Bad article (hide)</button>
-        <button class="btn btn-ghost" id="ae-cancel" style="font-size:11px">Cancel</button>
-      </div>
-      <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);margin-top:8px">Saved fixes override every future pull of this article, and ride along in the XTRAPP export.</div>
-    </div>`;
-  document.body.appendChild(wrap);
-  let chosenSent = fix.sentiment || article.sentiment || null;
-  let chosenImp = fix.impact || article.impact || null;
-  wrap.querySelectorAll('.ae-sent').forEach(b => b.addEventListener('click', () => {
-    chosenSent = b.dataset.s;
-    wrap.querySelectorAll('.ae-sent').forEach(x => x.style.outline = x === b ? '1px solid var(--amber)' : 'none');
-  }));
-  wrap.querySelectorAll('.ae-imp').forEach(b => b.addEventListener('click', () => {
-    chosenImp = b.dataset.s;
-    wrap.querySelectorAll('.ae-imp').forEach(x => x.style.outline = x === b ? '1px solid var(--amber)' : 'none');
-  }));
-  const close = () => wrap.remove();
-  wrap.addEventListener('click', e => { if (e.target === wrap) close(); });
-  wrap.querySelector('#ae-cancel').addEventListener('click', close);
-  wrap.querySelector('#ae-bad').addEventListener('click', () => {
-    setArticleFix(article, 'bad', []);
-    applyArticleFix(article);
-    close();
-    if (typeof renderNewsFeed === 'function') { try { renderNewsFeed(); } catch {} }
-    if (typeof flashStatus === 'function') flashStatus('Article hidden — durable', 'success');
-  });
-  const _saveNoTicker = () => {
-    setArticleFix(article, 'noticker', [], {
-      headline: (wrap.querySelector('#ae-headline').value || '').trim() || null,
-      summary: (wrap.querySelector('#ae-summary').value || '').trim() || null,
-      sentiment: chosenSent, impact: chosenImp,
-      stats: (wrap.querySelector('#ae-stats')?.value || '').trim() || null,
-      editedAt: new Date().toISOString(),
-    });
-    applyArticleFix(article);
-    wrap.remove();
-    if (typeof flashStatus === 'function') flashStatus('Saved as general news (no ticker)', 'success');
-    try { renderNewsFeed(); } catch {}
-  };
-  wrap.querySelector('#ae-noticker')?.addEventListener('click', _saveNoTicker);
-  wrap.querySelector('#ae-save').addEventListener('click', () => {
-    const mainT = (wrap.querySelector('#ae-main').value || '').trim().toUpperCase();
-    const extrasRaw = (wrap.querySelector('#ae-extra').value || '').trim();
-    if (!mainT && !extrasRaw) { _saveNoTicker(); return; }      // emptied = general news
-    if (!mainT) { if (typeof flashStatus === 'function') flashStatus('Main ticker required (or ∅ No ticker for general news)', 'error'); return; }
-    const extras = (wrap.querySelector('#ae-extra').value || '').toUpperCase().split(/[,\s]+/).filter(Boolean).filter(t => t !== mainT);
-    const tickers = [mainT, ...extras];
-    const headline = (wrap.querySelector('#ae-headline').value || '').trim();
-    const summary = (wrap.querySelector('#ae-summary').value || '').trim();
-    const stats = (wrap.querySelector('#ae-stats')?.value || '').trim();
-    setArticleFix(article, 'fixed', tickers, {
-      headline: headline && headline !== (article.headline || '') ? headline : (getArticleFix(article)?.fixHeadline || null) || (headline || null),
-      summary: summary || null,
-      sentiment: chosenSent,
-      impact: chosenImp,
-      stats: stats || null,
-      editedAt: new Date().toISOString(),
-    });
-    applyArticleFix(article);
-    // LEARN FROM THE SELECTION: when the user tags this article bullish or
-    // bearish, retrain the lexicon on its headline + summary so the model picks
-    // up the words/phrases that characterize that direction. This is the
-    // "selecting more bullish articles teaches more bullish words" loop.
-    try {
-      if (chosenSent && (chosenSent === 'bullish' || chosenSent === 'bearish') && typeof retrainLexicon === 'function') {
-        const trainText = [headline || article.headline || '', summary || article.summary || ''].join('. ').trim();
-        if (trainText.length > 3) {
-          const learned = retrainLexicon(trainText, chosenSent);
-          if (learned && typeof flashStatus === 'function') flashStatus(`Lexicon learned ${learned} ${chosenSent} cue(s) from this article`, 'success');
-        }
-      }
-    } catch {}
-    // Log this fix into the Review hub for APPROVAL rather than silently clearing
-    // it. The fix applies immediately (stats update live), but it now shows up in
-    // Review as a pending human-applied change the user can confirm or revert —
-    // which is also what feeds the learnable layer (XTRAPP).
-    try {
-      if (typeof flagForReview === 'function') {
-        flagForReview('newsFix', {
-          key: articleKey(article),
-          label: `News ticker fix: ${tickers.join(', ')}`,
-          detail: `"${(headline || article.headline || '').slice(0, 80)}" → ${tickers.join(', ')}`,
-          ticker: mainT,
-          options: [
-            { label: 'Approve fix', action: 'approveNewsFix' },
-            { label: 'Revert', action: 'revertNewsFix' },
-          ],
-        });
-      }
-    } catch {}
-    close();
-    if (typeof renderNewsFeed === 'function') { try { renderNewsFeed(); } catch {} }
-    if (typeof renderReviewHub === 'function') { try { renderReviewHub(); } catch {} }
-    if (typeof flashStatus === 'function') flashStatus(`Fixed: ${tickers.join(', ')} — applied + sent to Review for approval`, 'success');
-  });
-}
-if (typeof window !== 'undefined') window.openArticleEditor = openArticleEditor;
+// z411: the edit box of a news article (openArticleEditor) is in newsfix.js, with the double check on its card in Review
 
 // Remove a news article from a company's feed and SEND IT TO REVIEW. Used by the
 // X button on company-tab news rows — for articles that didn't pull right (wrong
@@ -30092,28 +29979,36 @@ if (typeof window !== 'undefined') window.removeCompanyNewsArticle = removeCompa
 function _reviewNewId(kind, q) { let t = Date.now(); while (q.some(x => x && x.id === `rev-${kind}-${t}`)) t++; return `rev-${kind}-${t}`; }
 // z403: an article you skipped stays away (reviewlog.js skipped()): every news load made a new card for it, because the skip was kept under the
 // old card's id. by = 'you': sent here by hand, so it's asked again.
-function queueArticleForReview(article, by) {
-  if (typeof loadReviewQueue !== 'function') return;
-  // Once a human has fixed this article (via Review → XTRAPP), never re-queue it.
-  if (typeof getArticleFix === 'function' && getArticleFix(article)) return;
-  const key = articleKey(article);
-  if (by !== 'you' && window.ReviewLog && window.ReviewLog.skipped && window.ReviewLog.skipped(key)) return;
-  const q = loadReviewQueue();
-  if (q.some(x => x.articleKey === key)) return;  // already queued
-  q.unshift({
-    id: _reviewNewId('news', q),
-    type: 'news',
-    articleKey: key,
-    url: article.url || null,
-    headline: article.headline || article.title || '(no headline)',
-    matchedTicker: article.ticker || article._reassignedFrom || null,
-    suggestedTicker: article._proposedTicker || null,   // matcher's best guess, if any
-    allTickers: article.tickers || (article.ticker ? [article.ticker] : []),
-    source: article.source || article.site || null,
-    queuedAt: new Date().toISOString(),
-    ...(by === 'you' ? { asked: 1 } : null),
-  });
-  saveReviewQueue(q);
+// z411: a news load hands over all its stories without a ticker at once: one read of the queue and one write, not one of each per story.
+function queueArticleForReview(article, by) { queueArticlesForReview([article], by); }
+function queueArticlesForReview(list, by) {
+  if (typeof loadReviewQueue !== 'function' || !list.length) return;
+  if (by !== 'you' && typeof isOwnerDevice === 'function' && !isOwnerDevice()) return;   // z411: a visitor has no Review page; 600 cards were kept in his browser for nobody
+  const q = loadReviewQueue(), have = new Set(q.map(x => x && x.articleKey)), ids = new Set(q.map(x => x && x.id));
+  let t = Date.now(), n = 0;
+  for (const article of list) {
+    // Once a human has fixed this article (via Review → XTRAPP), never re-queue it.
+    if (typeof getArticleFix === 'function' && getArticleFix(article)) continue;
+    const key = articleKey(article);
+    if (have.has(key)) continue;                                                  // already queued
+    if (by !== 'you' && window.ReviewLog && window.ReviewLog.skipped && window.ReviewLog.skipped(key)) continue;
+    while (ids.has(`rev-news-${t}`)) t++;                                         // z388: one id per card
+    ids.add(`rev-news-${t}`); have.add(key); n++;
+    q.unshift({
+      id: `rev-news-${t}`,
+      type: 'news',
+      articleKey: key,
+      url: article.url || null,
+      headline: article.headline || article.title || '(no headline)',
+      matchedTicker: article.ticker || article._reassignedFrom || null,
+      suggestedTicker: article._proposedTicker || null,   // matcher's best guess, if any
+      allTickers: article.tickers || (article.ticker ? [article.ticker] : []),
+      source: article.source || article.site || null,
+      queuedAt: new Date().toISOString(),
+      ...(by === 'you' ? { asked: 1 } : null),
+    });
+  }
+  if (n) saveReviewQueue(q);
 }
 
 // ============================================================
@@ -30218,35 +30113,9 @@ function queueThesisForReview(thesis, parsed) {
 //   Event keywords are grouped — earnings beats/misses, bankruptcies, M&A,
 //   leadership shakeups, major regulatory actions, large pre-/post-market moves.
 // ============================================================
-const BREAKING_KEYWORDS = {
-  bankruptcy: ['bankruptcy', 'chapter 11', 'chapter 7', 'insolvency', 'liquidation', 'files for protection', 'delisted'],
-  earnings:   ['earnings beat', 'earnings miss', 'crushed estimates', 'tops estimates', 'falls short', 'guidance cut', 'lowers guidance', 'raises guidance', 'profit warning', 'preannounce'],
-  ma:         ['acquires', 'acquisition', 'merger', 'buyout', 'takeover', 'agrees to acquire', 'agreed to be acquired', 'all-cash deal'],
-  leadership: ['ceo steps down', 'ceo resigns', 'ceo fired', 'ceo terminated', 'cfo resigns', 'chairman resigns', 'replaces ceo', 'names new ceo'],
-  regulatory: ['sec charges', 'doj charges', 'fraud', 'investigation', 'settlement', 'restatement', 'going concern', 'auditor resigns'],
-  marketShock:['halted', 'circuit breaker', 'plunges', 'soars', 'crashes', 'surges', 'tumbles', 'limit down', 'limit up'],
-};
-
-function detectBreaking(article) {
-  if (!article) return null;
-  const headline = (article.headline || '').toLowerCase();
-  const summary  = (article.summary || '').toLowerCase();
-  const text = headline + ' ' + summary;
-  // Must be a real ticker with market cap
-  if (!article.marketCap || article.marketCap < 10e9) return null;
-  // Must be recent (< 6h)
-  const hoursAgo = (Date.now() - article.datetime) / 3600000;
-  if (hoursAgo > 6) return null;
-  // Must match one of the keyword categories
-  for (const [category, kws] of Object.entries(BREAKING_KEYWORDS)) {
-    for (const kw of kws) {
-      if (text.includes(kw)) {
-        return { category, matchedKeyword: kw, severity: article.marketCap >= 200e9 ? 'critical' : 'high' };
-      }
-    }
-  }
-  return null;
-}
+// What is breaking news is decided in newsevents.js (z399), which puts its own reader in this one's place. The old list of words is gone (z411):
+// without that file nothing is marked, where it would have called Carvana bankrupt again.
+function detectBreaking() { return null; }
 
 function pickBreakingForBanner(items) {
   // Score: market cap × recency × severity, return single highest-scoring article
@@ -30424,7 +30293,8 @@ function _aliasHit(alias, text) {
 if (typeof window !== 'undefined') window._aliasHit = _aliasHit;
 
 function _buildCompanyAliasMap() {
-  const aliases = {};
+  if (_buildCompanyAliasMap.turn) return _buildCompanyAliasMap.turn;   // z411: once per turn - it was built again for every story
+  const aliases = _buildCompanyAliasMap.turn = {}; Promise.resolve().then(() => { _buildCompanyAliasMap.turn = null; });
   for (const row of (state.stockbook?.rows || [])) {
     if (!row.ticker) continue;
     // Strip "Inc.", "Corp.", etc. from name for fuzzy match
@@ -31167,7 +31037,8 @@ async function fetchFmpStockNews(ticker, limit = 10) {
 //
 //   This relies on the stockbook alias map built by _buildCompanyAliasMap.
 // ============================================================
-function validateAndFixTicker(article) {
+function validateAndFixTicker(article, unsure) {
+  const ask = a => { if (unsure) unsure.push(a); else if (typeof queueArticleForReview === 'function') queueArticleForReview(a); };
   if (!article || !article.headline) return article;
 
   // 0. Human override trumps everything — if a durable fix exists for this URL,
@@ -31180,6 +31051,18 @@ function validateAndFixTicker(article) {
 
   const aliases = _buildCompanyAliasMap();  // { 'apple': 'AAPL', ... }
   if (Object.keys(aliases).length === 0) return article;  // no stockbook = no validation
+
+  // Blank ticker (pipeline couldn't confidently attribute it) → straight to
+  // review with the fetch-origin offered as a suggestion, never auto-applied.
+  // z411: asked first. Every company name was looked for in these stories (616 of 2,503) and the answer never used: the page stood still for
+  // 10 seconds at each load of the news.
+  if (!(article.ticker && String(article.ticker).trim())) {
+    article._proposedTicker = null;
+    article._suggestedTicker = article._suggestedTicker || article._reassignedFrom || null;
+    article._needsTickerReview = true;
+    ask(article);
+    return article;
+  }
 
   const headline = article.headline.toLowerCase();
   const summaryPreview = (article.summary || '').slice(0, 200).toLowerCase();
@@ -31215,19 +31098,8 @@ function validateAndFixTicker(article) {
   // pipeline judged the tag confident (symbol/name/related-ticker match). The
   // pipeline now blanks non-confident tags, so a blank ticker is an explicit
   // "needs review" signal and must never be treated as trusted.
-  const hasTicker = !!(article.ticker && String(article.ticker).trim());
   const pipelineConfident = article._tickerConfident !== false;  // undefined = legacy = assume ok
-  const trusted = hasTicker && article._fetchedByTicker === true && pipelineConfident;
-
-  // Blank ticker (pipeline couldn't confidently attribute it) → straight to
-  // review with the fetch-origin offered as a suggestion, never auto-applied.
-  if (!hasTicker) {
-    article._proposedTicker = null;
-    article._suggestedTicker = article._suggestedTicker || article._reassignedFrom || null;
-    article._needsTickerReview = true;
-    if (typeof queueArticleForReview === 'function') queueArticleForReview(article);
-    return article;
-  }
+  const trusted = article._fetchedByTicker === true && pipelineConfident;
 
   // ---- CONFIDENCE GATE ----
   // The output is one of: keep (trusted/matched), confident retag, or
@@ -31246,7 +31118,7 @@ function validateAndFixTicker(article) {
     article._needsTickerReview = true;
     article._reassignedFrom = article.ticker || null;
     article.ticker = '';
-    if (typeof queueArticleForReview === 'function') queueArticleForReview(article);
+    ask(article);
     return article;
   }
 
@@ -31282,7 +31154,7 @@ function validateAndFixTicker(article) {
   article._needsTickerReview = true;
   article._reassignedFrom = article.ticker || null;
   article.ticker = '';
-  if (typeof queueArticleForReview === 'function') queueArticleForReview(article);
+  ask(article);
   return article;
 }
 
@@ -31578,8 +31450,13 @@ async function loadPortfolioNews(forceRefresh = false) {
   // ambiguous ones are BLANKED and queued to Review instead of guessed at.
   // z336: ~5 ms an article (every book name tried against each one) - 10 s for 2,000 in a browser. A story the store
   // already ties to its ticker on evidence (the feed's own link, $X / (NYSE: X), the name in the text) keeps it; the
-  // rest (blank or unsure - ~3 %) still go through the gate.
-  deduped = deduped.map(a => (a._fromStore && a._tickerConfident && a.ticker) ? a : validateAndFixTicker(a));
+  // rest (blank or unsure) still go through the gate.
+  // z411: the same for the pipeline's own file (news/latest.json, when the store can't be read): the gate moved 123 of its 1,887 stories to
+  // the wrong company ("Exxon and Chevron ..." to CVX alone, "Drops Its $400 Target" to TGT, "the Dow" to DOW).
+  const unsure = [];
+  deduped = deduped.map(a => (a._tickerConfident === true && a.ticker) ? a : validateAndFixTicker(a, unsure));
+  queueArticlesForReview(unsure);
+  for (const a of unsure) _newsHeld.set(articleKey(a), a);
 
   // After re-tagging, dedupe again — two articles tagged AAPL might now both
   // be tagged MSFT after correction; only keep the first. Blanked-for-review
@@ -31592,7 +31469,9 @@ async function loadPortfolioNews(forceRefresh = false) {
     seen2.add(k);
     // Also drop articles whose new ticker isn't in the stockbook (orphans)
     const inBook = _bookSet.has(a.ticker);
-    return inBook;
+    // z411: a story you settled in Review stays: general news has no ticker, and a sector fund may be in no book. Both were dropped here,
+    // so an approved general story never came back to the feed.
+    return inBook || a._noTicker || a._tickerCorrected || a._tickerConfirmed;
   });
 
   // Recompute marketCap/priority for any re-tagged articles
@@ -31830,13 +31709,13 @@ function renderNewsFeed() {
   if (state.news.myNewsActive) {
     const selected = loadMyNewsTickers();
     if (selected.size > 0) {
-      items = items.filter(a => selected.has(a.ticker));
+      items = items.filter(a => selected.has(a.ticker) || (!a.ticker && (a.tickers || []).some(t => selected.has(t))));   // z411: general news by the tickers in it
     } else {
       // Auto-derive from portfolio positions
       try {
         const portfolio = (typeof loadPortfolio === 'function' ? loadPortfolio() : []) || [];
         const portfolioTickers = new Set(portfolio.map(p => p.ticker));
-        items = items.filter(a => portfolioTickers.has(a.ticker));
+        items = items.filter(a => portfolioTickers.has(a.ticker) || (!a.ticker && (a.tickers || []).some(t => portfolioTickers.has(t))));
       } catch {}
     }
   }
@@ -31845,7 +31724,7 @@ function renderNewsFeed() {
   const q = (state.news.searchQuery || '').trim().toLowerCase();
   if (q) {
     items = items.filter(a => {
-      const haystack = (a.ticker + ' ' + (a.headline || '') + ' ' + (a.summary || '') + ' ' + (a.expandedSummary || '')).toLowerCase();
+      const haystack = ((a.ticker || '') + ' ' + (a.ticker ? '' : (a.tickers || []).join(' ')) + ' ' + (a.headline || '') + ' ' + (a.summary || '') + ' ' + (a.expandedSummary || '')).toLowerCase();
       return haystack.includes(q);
     });
   }
@@ -32014,7 +31893,7 @@ function renderNewsFeed() {
       const _fx = (typeof getArticleFix === 'function') ? getArticleFix(article) : null;
       const _human = _fx && ['fixed', 'confirmed', 'noticker'].includes(_fx.verdict);
       // z336: the store's list is evidence-only (the feed's own links, $X / (NYSE: X), an award's winner, a target's company)
-      const otherTickers = _human ? (_fx.tickers || []).slice(1, 9)
+      const otherTickers = _human ? articleFixTickers(_fx).tickers.filter(t => t !== article.ticker).slice(0, 8)
                                   : Array.isArray(article.tickers) && article._fromStore ? article.tickers.filter(t => t !== article.ticker).slice(0, 6)
                                   : entities.tickers.filter(t => t !== article.ticker).slice(0, 5);
       if (otherTickers.length > 0 || _human) {
@@ -32069,7 +31948,7 @@ function renderNewsFeed() {
 
     return `
       <article class="news-item${isMyNews ? ' is-mynews' : ''}${view === 'all' && getArticleState(article)?.status === 'read' ? ' is-read' : ''}" data-article-key="${articleId}">
-        <div class="news-item-priority ${article.priority}"></div>
+        <div class="news-item-priority ${article.priority || 'low'}"></div>
         <div class="news-item-header">
           <span class="news-item-ticker">${article.ticker ? escapeHtml(article.ticker) : `<span style="color:var(--ink-faint)" title="${article._noTicker ? 'General news (no ticker) — set by you' : 'No ticker yet — tap ✎ fix to assign one or mark it general news'}">${article._noTicker ? 'GENERAL' : 'NO TICKER'}</span>`}</span>
           <span class="news-item-mcap" title="Market cap: ${article.marketCap > 0 ? fmt$(article.marketCap) : 'none on file'}">${(() => { const tk = String(article.ticker || ''); const kind = /^\^/.test(tk) ? 'Index' : /=F$/.test(tk) ? 'Futures' : /=X$/.test(tk) ? 'Currency' : /-USD$/.test(tk) ? 'Crypto' : null;   // z343 (SR-195)
@@ -32087,7 +31966,7 @@ function renderNewsFeed() {
         <h3 class="news-item-title">
           <a href="${article.url}" target="_blank" rel="noopener" onclick="markArticleStateAndRender('${articleId}', 'read')">${escapeHtml(article.headline)}</a>
         </h3>
-        <div class="news-item-summary">${escapeHtml(article.expandedSummary)}</div>
+        <div class="news-item-summary">${escapeHtml(article.expandedSummary || article.summary || '')}</div>
         ${_newsTargetsHtml(article)}
         ${entitiesRow}
         <div class="news-item-stats">
@@ -32113,7 +31992,7 @@ function renderNewsFeed() {
           ${sbRow?.beta ? `<div class="news-item-stat"><span class="news-item-stat-label">Beta</span><span class="news-item-stat-value">${sbRow.beta.toFixed(2)}</span></div>` : ''}
           <div class="news-item-stat" style="margin-left:auto;display:flex;gap:4px;flex-wrap:wrap">
             <a class="news-item-cta" href="${article.url}" target="_blank" rel="noopener" onclick="markArticleStateAndRender('${articleId}', 'read')">Read full →</a>
-            <button class="news-item-cta" onclick="executeCommand('${article.ticker}')" style="background:transparent;cursor:pointer">Value ${article.ticker} →</button>
+            ${article.ticker ? `<button class="news-item-cta" onclick="executeCommand('${article.ticker}')" style="background:transparent;cursor:pointer">Value ${article.ticker} →</button>` : ''}
             ${(() => {
               // Toggle: if already read, show "Mark unread"; otherwise "Mark read"
               const st = getArticleState(article);
@@ -35925,26 +35804,50 @@ function _newsStoreLine() {
 }
 if (typeof window !== 'undefined') { window._newsFromStore = _newsFromStore; window._newsFromRow = _newsFromRow; }
 
+// z411: stories that come from a file (the repo's news/latest.json, XTRAPP's last 500) go through the same door as the store's: your fixes, no
+// "bad" article, the book, and the fields a card is drawn from. They were pushed into the feed as they were: every card said "undefined" where the
+// summary belongs, and the stories held back for Review stood in the feed. Two seconds of that on a fast computer; on a slow one the whole visit,
+// because the list also called itself fresh and the news store was not read for 30 minutes.
+function _newsReady(list) {
+  const book = new Set((state.stockbook?.rows || []).map(r => r.ticker)), states = loadArticleStates(), prio = new Map(), out = [];
+  for (const raw of list || []) {
+    if (!raw || !raw.url) continue;
+    const a = _newsNormalize({ ...raw });
+    try { applyArticleFix(a); } catch {}
+    if (a._suppressed || states[articleKey(a)]?.status === 'reported') continue;
+    if (!(a._noTicker || a._tickerCorrected || a._tickerConfirmed) && (!a.ticker || (book.size && !book.has(a.ticker)))) {
+      if (!a.ticker) _newsHeld.set(articleKey(a), a);                     // no ticker yet = Review's, by way of loadPortfolioNews
+      continue;
+    }
+    if (!prio.has(a.ticker)) { let v = null; try { v = resolveTickerPriority(a.ticker); } catch {} prio.set(a.ticker, v || { tier: 'low', label: '—', color: '', marketCap: 0 }); }
+    const p = prio.get(a.ticker);
+    let ex = a.summary || ''; if (!a._humanEdited) { try { ex = expandSummary(a, p, p.marketCap); } catch {} }
+    out.push({ ...a, priority: p.tier, priorityLabel: p.label, priorityColor: p.color, marketCap: p.marketCap, expandedSummary: ex });
+  }
+  return out;
+}
+// Adds what is missing to the news memory and to the feed. fetchedAt 0 = not read from the store yet, so the News tab still reads it.
+function _newsAdd(list) {
+  const cache = _newsMemCache || { fetchedAt: 0, items: [] }, have = new Set(cache.items.map(a => a.url)), live = new Set((state.news?.items || []).map(a => a.url));
+  const news = _newsReady((list || []).filter(a => a && a.url && (!have.has(a.url) || !live.has(a.url))));
+  let added = 0;
+  for (const a of news) {
+    if (!have.has(a.url)) { cache.items.push(a); have.add(a.url); added++; }
+    if (state.news?.items && state.news.items !== cache.items && !live.has(a.url)) { state.news.items.push(a); live.add(a.url); }
+  }
+  if (added) { _newsMemCache = cache; idbSetDebounced('newsCache', () => _newsMemCache); }
+  return added;
+}
+
 // Repo news corpus: backend-pulled articles merge in by URL (trusted per-ticker
 // pulls). Live API calls become the supplement, not the workhorse.
 async function loadRepoNews() {
   try {
     const j = await fetchJsonMaybeGz(ANALYTICS_BASE + 'news/latest.json');
     if (!Array.isArray(j?.items) || !j.items.length) return 0;
-    const cache = _newsMemCache || { fetchedAt: Date.now(), items: [] };
-    const have = new Set(cache.items.map(a => a.url));
-    let added = 0;
-    for (const a of j.items) {
-      if (a?.url && !have.has(a.url)) { cache.items.push(_newsNormalize(a)); have.add(a.url); added++; }   // z336: ms times
-    }
+    const added = _newsAdd(j.items);
     if (added) {
-      _newsMemCache = cache;
-      idbSetDebounced('newsCache', () => _newsMemCache);
-      if (typeof state !== 'undefined' && state.news?.items) {
-        const liveHave = new Set(state.news.items.map(x => x.url));
-        for (const a of j.items) if (a?.url && !liveHave.has(a.url)) state.news.items.push(a);
-        if (typeof renderNewsFeed === 'function' && document.getElementById('news-feed')) { try { renderNewsFeed(); } catch {} }
-      }
+      if (typeof renderNewsFeed === 'function' && document.getElementById('news-feed')) { try { renderNewsFeed(); } catch {} }
       console.log(`[analytics] merged ${added} backend articles (corpus ${j.count}, generated ${j.generatedAt})`);
     }
     return added;
@@ -36747,6 +36650,7 @@ function saveReviewQueue(q) {
 /* z160: removed - queueForReview (unreachable) */
 
 function renderReviewHub() {
+  if (window.NewsFix && window.NewsFix.quiet()) return;           // z411: one press over many items draws the page once, at its end
   if (typeof updateReviewBadge === 'function') { try { updateReviewBadge(); } catch {} }
   const body = document.getElementById('review-body');
   if (!body) return;
@@ -36766,12 +36670,13 @@ function renderReviewHub() {
   const dataItems = queue.filter(q => q.type === 'dataCheck');
   const genericItems = queue.filter(q => !knownTypes.has(q.type));
 
+  const NF = window.NewsFix, pick = q => (NF ? NF.pick(q) : '');           // z411: the tick is kept in newsfix.js, not in the page
   // Field-edit card — shows every changed field as BEFORE → AFTER for a ticker,
   // from the Editor / Research editor / Contact editor. Approving marks the
   // override VERIFIED; rejecting reverts it to the pre-edit (fresh) value.
   const fieldEditCard = (q) => `
     <div class="company-card" style="border-left:3px solid var(--pos);margin:0 0 10px;position:relative" data-rev="${q.id}">
-      <label style="position:absolute;top:8px;right:8px;display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" class="review-select" data-rev="${q.id}" style="cursor:pointer"><span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint)">select</span></label>
+      ${pick(q)}
       <div style="font-family:var(--mono);font-size:9px;color:var(--pos);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:6px">✎ Edit · ${escapeHtml(q.source || 'editor')} · ${escapeHtml(q.ticker || '')}</div>
       <div style="margin-bottom:8px">
         ${(q.changes || []).map(c => `
@@ -36794,7 +36699,7 @@ function renderReviewHub() {
   // detail, and any options the flagging code supplied; otherwise a confirm/skip.
   const genericCard = (q) => `
     <div class="company-card" style="border-left:3px solid var(--data-amber);margin:0 0 10px;position:relative" data-rev="${q.id}">
-      <label style="position:absolute;top:8px;right:8px;display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" class="review-select" data-rev="${q.id}" style="cursor:pointer"><span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint)">select</span></label>
+      ${pick(q)}
       <div style="font-family:var(--mono);font-size:9px;color:var(--data-amber);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:4px">⚑ ${escapeHtml(q.type)} ${q.confidence!=null?'· conf '+q.confidence:''}</div>
       <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:4px">${escapeHtml(q.label || 'Value in doubt')}</div>
       ${q.detail?`<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);margin-bottom:8px">${escapeHtml(q.detail)}${q.ticker?' · '+escapeHtml(q.ticker):''}${q.value!=null?' · '+escapeHtml(String(q.value)):''}</div>`:''}
@@ -36809,7 +36714,7 @@ function renderReviewHub() {
   // imported probability thesis. Corrections write back to the real thesis.
   const thesisCard = (q) => `
     <div class="company-card" style="border-left:3px solid #9a7aa0;margin:0 0 10px;position:relative" data-rev="${q.id}">
-      <label style="position:absolute;top:8px;right:8px;display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" class="review-select" data-rev="${q.id}" style="cursor:pointer"><span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint)">select</span></label>
+      ${pick(q)}
       <div style="font-family:var(--mono);font-size:9px;color:#9a7aa0;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:4px">🎯 Thesis check${q.confidence!=null?' · brain conf '+q.confidence:''}</div>
       ${q.sourceText?`<div style="font-family:var(--mono);font-size:11px;color:var(--ink);margin-bottom:6px">"${escapeHtml(q.sourceText)}"</div>`:''}
       <div style="font-family:var(--mono);font-size:11px;color:var(--ink-dim);margin-bottom:8px">
@@ -36827,29 +36732,12 @@ function renderReviewHub() {
       </div>
     </div>`;
 
-  // News review card: confirm the matched ticker, fix it, or mark the article bad.
-  const newsCard = (q) => `
-    <div class="company-card" style="border-left:3px solid #7faaca;margin:0 0 10px;position:relative" data-rev="${q.id}">
-      <label style="position:absolute;top:8px;right:8px;display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" class="review-select" data-rev="${q.id}" style="cursor:pointer"><span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint)">select</span></label>
-      <div style="font-family:var(--mono);font-size:9px;color:#7faaca;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:4px">📰 News ticker check${q.source?' · '+escapeHtml(q.source):''}</div>
-      <div style="font-family:var(--serif);font-size:13px;color:var(--ink);margin-bottom:6px">${escapeHtml(q.headline)}</div>
-      <div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);margin-bottom:8px">
-        Matched to: <strong style="color:var(--ink)">${escapeHtml(q.matchedTicker || '—')}</strong>${q.suggestedTicker ? ' · matcher suggests <strong style="color:var(--amber)">' + escapeHtml(q.suggestedTicker) + '</strong>' : ''}${q.allTickers && q.allTickers.length>1?' (+ '+q.allTickers.slice(1).map(escapeHtml).join(', ')+')':''}
-        ${q.url?` · <a href="${escapeHtml(q.url)}" target="_blank" rel="noopener" style="color:var(--amber)">read ↗</a>`:''}
-      </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-        <button class="btn" style="font-size:10px;background:var(--pos)" onclick="reviewNewsConfirm('${q.id}')">✓ All correct</button>
-        <button class="btn" style="font-size:10px;background:#7faaca;color:#000" onclick="openArticleEditor('${escapeHtml(q.articleKey)}')" title="Edit ticker, headline, description, sentiment, AND impact — fix anything wrong about this article">✎ Fix article (any field)</button>
-        <input id="newsfix-${q.id}" placeholder="quick ticker fix" style="background:var(--bg-card);border:1px solid var(--rule);color:var(--ink);font-family:var(--mono);font-size:10px;padding:4px 6px;border-radius:3px;width:130px;text-transform:uppercase">
-        <button class="btn btn-ghost" style="font-size:10px" onclick="reviewNewsFix('${q.id}')">↳ ticker only</button>
-        <button class="btn" style="font-size:10px;background:var(--neg)" onclick="reviewNewsBad('${q.id}')">✕ Bad article</button>
-        <button class="btn btn-ghost" style="font-size:10px" onclick="reviewDismiss('${q.id}')" title="Keeps this article out of Review. You can put it back from Answered.">Skip</button>
-      </div>
-    </div>`;
+  // News review card: confirm the matched ticker, fix it, or mark the article bad - in two steps (z411, newsfix.js)
+  const newsCard = (q) => NF ? NF.card(q) : '';
 
   const itemCard = (q) => `
     <div class="company-card" style="border-left:3px solid var(--data-amber);margin:0 0 10px;position:relative" data-rev="${q.id}">
-      <label style="position:absolute;top:8px;right:8px;display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" class="review-select" data-rev="${q.id}" style="cursor:pointer"><span style="font-family:var(--mono);font-size:8px;color:var(--ink-faint)">select</span></label>
+      ${pick(q)}
       <div style="font-family:var(--mono);font-size:12px;color:var(--ink);margin-bottom:6px">"${escapeHtml(q.text)}"</div>
       <div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint);margin-bottom:8px">
         ${escapeHtml(q.author)} · ${q.primaryTicker ? 'ticker ' + escapeHtml(q.primaryTicker) : 'no ticker'} ${q.priceTarget!=null?'· target $'+q.priceTarget:''}
@@ -36874,22 +36762,17 @@ function renderReviewHub() {
   const dataSection = DR && (whole || dataShown.length || !modelQueue.length) ? DR.section(dataShown) : '';
   const modelCards = [[sentimentItems, itemCard], [tickerItems, itemCard], [newsItems, newsCard], [fieldEditItems, fieldEditCard], [thesisItems, thesisCard], [genericItems, genericCard]]
     .flatMap(([xs, card]) => xs.filter(inCat).map(q => [q, card])), modelShown = modelCards.slice(0, DR ? DR.state.limitP : modelCards.length);   // 20 at a time: 900 cards at once held the page up
-  const pendingSection = modelQueue.length ? `
-    <div style="margin-bottom:20px">
+  const pendHead = modelQueue.length ? `
       <div class="regime-section-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <span>PENDING REVIEW · ${modelQueue.length.toLocaleString('en-US')}</span>
-        <span style="display:flex;gap:6px">
-          <button class="btn btn-ghost" style="font-size:9px;padding:3px 10px" onclick="reviewApproveSelected()" title="Approve only the items you've checked">✓ Approve selected</button>
-          <button class="btn" style="font-size:9px;background:var(--pos);padding:3px 10px" onclick="reviewAutoApproveAll()" title="Accept the system's current value for the ${modelQueue.length} pending items of this list at once (data checks are decided one by one, in DATA CHECKS)">✓✓ Auto-approve ${whole ? 'all' : 'these'} (${modelQueue.length.toLocaleString('en-US')})</button>
-        </span>
+        ${NF ? NF.toolbar(modelQueue.length, whole) : ''}
       </div>
-      <div class="gt-section-sub">The system is unsure about these. Your call retrains the model so it recognizes the phrasing next time. Check one or more and "Approve selected", or "Auto-approve" to accept the current value of every item it counts.</div>
-      ${modelShown.map(([q, card]) => card(q)).join('')}
-      ${modelCards.length > modelShown.length ? `<div style="text-align:center"><button class="btn btn-ghost" style="font-size:10px" onclick="DataReview.moreP()">Show ${Math.min(20, modelCards.length - modelShown.length)} more of ${(modelCards.length - modelShown.length).toLocaleString('en-US')}</button></div>` : ''}
-    </div>` : !whole ? '' : `
+      <div class="gt-section-sub">The system is unsure about these. Your call retrains the model so it recognizes the phrasing next time. Tick one or more and "Approve selected", or "Auto-approve" to accept the current value of every item it counts: each asks once, then does them all.</div>` : !whole ? '' : `
     <div class="company-card" style="margin-bottom:20px">
       <div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">Nothing pending review. Low-confidence imports from the Probability and Calls tabs, plus mis-tagged news articles, land here for your confirmation.</div>
     </div>`;
+  const pendEnd = modelQueue.length ? `<div style="margin-bottom:20px">${modelCards.length > modelShown.length ? `<div style="text-align:center;display:flex;gap:6px;justify-content:center;flex-wrap:wrap"><button class="btn btn-ghost" style="font-size:10px" onclick="DataReview.moreP()">Show ${Math.min(20, modelCards.length - modelShown.length)} more of ${(modelCards.length - modelShown.length).toLocaleString('en-US')}</button><button class="btn btn-ghost" style="font-size:10px" onclick="DataReview.allP()">Show all ${modelCards.length.toLocaleString('en-US')}</button></div>`
+        : modelShown.length > 20 ? `<div style="display:flex;gap:6px;justify-content:space-between;align-items:center;flex-wrap:wrap">${NF ? NF.toolbar(modelQueue.length, whole, 'end') : ''}<button class="btn btn-ghost" style="font-size:10px" onclick="DataReview.lessP()">Show the first 20</button></div>` : ''}</div>` : '';
 
   // --- Section 3: lexicon inspector (what the model learned) ---
   const sortW = (obj) => Object.entries(obj).sort((a, b) => b[1] - a[1]);
@@ -36931,7 +36814,9 @@ function renderReviewHub() {
       </div>
     </div>`;
 
-  body.innerHTML = (window.ReviewLog ? window.ReviewLog.tabs(queue.length) : '') + (DR && DR.chips ? DR.chips(queue) : '') + dataSection + pendingSection + lexSection + otherSection + `
+  // z411: in parts, so an answer takes its own card off the page and changes the counts; the rest of a long list, what you typed on other
+  // cards and your place on the page stay (newsfix.js draw())
+  const parts = { top: (window.ReviewLog ? window.ReviewLog.tabs(queue.length) : '') + (DR && DR.chips ? DR.chips(queue) : '') + dataSection, head: pendHead, cards: modelShown.map(([q, card]) => [q.id, card(q)]), end: pendEnd, rest: lexSection + otherSection + `
     <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--rule)">
       <div class="regime-section-title">XTRAPP BACKEND</div>
       <div class="gt-section-sub">The lexicon + tracked posts persist to the XTRAPP repo (data/xtrapp_data.json), wiring into the app like the other data feeds. Export to commit, and the app reads it back on load.</div>
@@ -36953,7 +36838,8 @@ function renderReviewHub() {
           <button class="btn btn-ghost" onclick="exportXtrappEdits()" style="font-size:9px;margin-left:6px;padding:2px 8px">⤓ Export edits JSON</button>
         </div>`;
       })()}
-    </div>`;
+    </div>` };
+  if (!NF || !NF.draw(body, parts)) body.innerHTML = parts.top + parts.head + parts.cards.map(c => c[1]).join('') + parts.end + parts.rest;
 }
 
 // Confirm a queued item's direction → retrain + (if it had a ticker) track it.
@@ -37064,20 +36950,23 @@ function _reviewApproveOne(q) {
   } catch (e) { console.warn('[review] approve failed for', q.id, e.message); return false; }
 }
 
-// Approve only the checked items (1 or more). The rest stay pending.
-function reviewApproveSelected() {
-  const checked = [...document.querySelectorAll('.review-select:checked')].map(c => c.dataset.rev);
-  if (!checked.length) { if (typeof flashStatus === 'function') flashStatus('Select at least one item to approve', 'error'); return; }
-  const queue = loadReviewQueue();
-  let approved = 0;
-  if (window.ReviewLog) window.ReviewLog.bulk(checked.length > 1);   // z369: one press, several items
-  for (const id of checked) {
-    const q = queue.find(x => x.id === id);
-    if (q && _reviewApproveOne(q)) approved++;
-  }
-  if (window.ReviewLog) window.ReviewLog.bulk(false);
+// Approve only the checked items (1 or more). The rest stay pending. z411: asks once, then all of them in one go.
+async function reviewApproveSelected() {
+  const ids = window.NewsFix ? new Set(window.NewsFix.chosen()) : new Set([...document.querySelectorAll('.review-select:checked')].map(c => c.dataset.rev));
+  const items = loadReviewQueue().filter(x => ids.has(x.id));
+  if (!items.length) { if (typeof flashStatus === 'function') flashStatus('Select at least one item to approve', 'error'); return; }
+  if (!await appConfirm(`Approve the ${items.length === 1 ? 'one item' : items.length.toLocaleString('en-US') + ' items'} you selected, as ${items.length === 1 ? 'it stands' : 'they stand'} now?`, { title: 'Are you sure?', okText: 'Yes, approve' })) return;
+  const approved = _reviewApproveMany(items);
   renderReviewHub();
   if (typeof flashStatus === 'function') flashStatus(`Approved ${approved} selected item(s) — verified + queued for XTRAPP`, 'success');
+}
+// z411: every approval of a list goes through here (newsfix.js writes the news items together)
+function _reviewApproveMany(items) {
+  let k = 0;
+  if (window.NewsFix) k = window.NewsFix.approveMany(items);
+  else for (const q of items) if (_reviewApproveOne(q)) k++;
+  if (typeof renderNewsFeed === 'function') { try { renderNewsFeed(); } catch {} }
+  return k;
 }
 if (typeof window !== 'undefined') window.reviewApproveSelected = reviewApproveSelected;
 
@@ -37088,13 +36977,10 @@ async function reviewAutoApproveAll() {
   const mine = q => q.type !== 'dataCheck' && (!window.DataReview || !window.DataReview.inFilter || window.DataReview.inFilter(q));
   const queue = loadReviewQueue().filter(mine);
   if (!queue.length) return;
-  if (typeof confirm === 'function' && !await appConfirm(`Auto-approve all ${queue.length} pending items, accepting the current value for each?`)) return;
-  let approved = 0;
-  if (window.ReviewLog) window.ReviewLog.bulk(true);                 // z369: one press, several items
-  for (const q of [...queue]) {
-    if (_reviewApproveOne(q)) approved++;
-  }
+  if (typeof confirm === 'function' && !await appConfirm(`Auto-approve all ${queue.length} pending items, accepting the current value for each?`, { title: 'Are you sure?', okText: 'Yes, approve all' })) return;
+  const approved = _reviewApproveMany(loadReviewQueue().filter(mine));   // read again: an answer may have come in while the box was open
   // Belt-and-suspenders: clear anything that didn't self-remove (the data checks stay).
+  if (window.ReviewLog) window.ReviewLog.bulk(true);                 // z369: one press, several items
   for (const q of loadReviewQueue()) if (mine(q)) _reviewSay(q.id, 'yes', 'ok', q.primaryTicker ? `Approved as read: ${q.primaryTicker}` : 'Approved as shown');
   saveReviewQueue(loadReviewQueue().filter(q => !mine(q)));
   if (window.ReviewLog) window.ReviewLog.bulk(false);
@@ -37114,20 +37000,27 @@ function _findQueuedArticle(id) {
 function reviewNewsConfirm(id) {
   const { item, article } = _findQueuedArticle(id);
   if (!item) return;
-  setArticleFix(article, 'confirmed', article.tickers || (article.ticker ? [article.ticker] : []));
-  _reviewSay(id, 'yes', 'correct', `All correct${article.ticker ? ': ' + article.ticker : ''}`);
+  // z411: a fix you saved on this article stands - this wrote an empty record over it. With none, what the card says is confirmed:
+  // its main ticker (or none: general news) and the other tickers behind it.
+  const fix = typeof loadArticleFixes === 'function' ? loadArticleFixes()[item.articleKey] || null : null;
+  const main = article.ticker || item.matchedTicker || '', others = (article.tickers || item.allTickers || []).filter(t => t && t !== main);
+  if (!fix) setArticleFix(article, main ? 'confirmed' : 'noticker', main ? [main].concat(others) : others, main ? { main } : {});
+  if (typeof applyArticleFix === 'function') applyArticleFix(article);
+  const s = window.NewsFix ? window.NewsFix.answerOf(Object.assign({}, item, { matchedTicker: main }), fix) : { v: 'yes', a: 'correct', w: `All correct${main ? ': ' + main : ''}` };
+  _reviewSay(id, s.v, s.a, s.w, s.ref);
   saveReviewQueue(loadReviewQueue().filter(x => x.id !== id));
   if (typeof renderNewsFeed === 'function') { try { renderNewsFeed(); } catch {} }
   renderReviewHub();
-  if (typeof flashStatus === 'function') flashStatus('Ticker confirmed - persists across refreshes', 'success');
+  if (typeof flashStatus === 'function') flashStatus(s.a === 'correct' ? 'Ticker confirmed - persists across refreshes' : s.w, 'success');
 }
-function reviewNewsFix(id) {
+function reviewNewsFix(id, given) {
   const { item, article } = _findQueuedArticle(id);
   if (!item) return;
-  const raw = (document.getElementById('newsfix-' + id)?.value || '').trim().toUpperCase();
+  const raw = given ? given.join(',') : (document.getElementById('newsfix-' + id)?.value || '').trim().toUpperCase();
   if (!raw) { if (typeof flashStatus === 'function') flashStatus('Enter the correct ticker first', 'error'); return; }
   const tickers = raw.split(/[,\s]+/).filter(Boolean);
   setArticleFix(article, 'fixed', tickers);
+  if (typeof applyArticleFix === 'function') applyArticleFix(article);
   _reviewSay(id, 'chg', 'ticker', `Ticker fixed to ${tickers.join(', ')}`);
   saveReviewQueue(loadReviewQueue().filter(x => x.id !== id));
   if (typeof renderNewsFeed === 'function') { try { renderNewsFeed(); } catch {} }
@@ -37138,6 +37031,7 @@ function reviewNewsBad(id) {
   const { item, article } = _findQueuedArticle(id);
   if (!item) return;
   setArticleFix(article, 'bad', []);
+  if (typeof applyArticleFix === 'function') applyArticleFix(article);
   _reviewSay(id, 'no', 'bad', 'Bad article, hidden from future pulls');
   saveReviewQueue(loadReviewQueue().filter(x => x.id !== id));
   if (typeof renderNewsFeed === 'function') { try { renderNewsFeed(); } catch {} }
@@ -38319,21 +38213,8 @@ async function _fetchXtrappDataInner() {
     // local edits always win; the repo backfills what this browser hasn't seen).
     if (Array.isArray(j.articles) && j.articles.length) {
       try {
-        const cache = _newsMemCache || { fetchedAt: Date.now(), items: [] };
-        const have = new Set(cache.items.map(a => a.url));
-        let added = 0;
-        for (const a of j.articles) {
-          if (a?.url && !have.has(a.url)) { cache.items.push(a); have.add(a.url); added++; }
-        }
-        if (added) {
-          _newsMemCache = cache;
-          idbSetDebounced('newsCache', () => _newsMemCache);
-          if (typeof state !== 'undefined' && state.news?.items) {
-            const liveHave = new Set(state.news.items.map(a => a.url));
-            for (const a of j.articles) if (a?.url && !liveHave.has(a.url)) state.news.items.push(a);
-          }
-          console.log(`[xtrapp] merged ${added} articles from repo corpus`);
-        }
+        const added = _newsAdd(j.articles);   // z411: through the same door as every other story
+        if (added) console.log(`[xtrapp] merged ${added} articles from repo corpus`);
       } catch (e) { console.warn('[xtrapp] article merge failed:', e.message); }
     }
     // ===== OVERRIDES & HUMAN CORRECTIONS: XTRAPP WINS ON LOAD =====

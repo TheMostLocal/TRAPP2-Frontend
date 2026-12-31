@@ -360,7 +360,7 @@
 
   // ---------------- on the page: the banner and the News card ask here ----------------
   // app.js calls detectBreaking(article) for both. Its own word list is replaced, not edited, so this file merges in any order with
-  // the open pull requests that raise app.js's build; the list can leave app.js with the next change there.
+  // the open pull requests that raise app.js's build; the list left app.js in z411.
   if (typeof document === 'undefined') return;
   const book = () => { try { return (state.stockbook && state.stockbook.rows) || []; } catch (e) { return []; } };   // eslint-disable-line no-undef
   let waiting = false;
