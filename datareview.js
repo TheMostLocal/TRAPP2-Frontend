@@ -511,7 +511,7 @@
       ${shown.length ? '' : `<div class="company-card"><div style="font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:10px">${f ? 'No open data checks.' : st.err ? 'The cards could not be read.' : 'Reading the cards…'}</div></div>`}
       ${window.NewTickers ? window.NewTickers.toAdd() : ''}
       ${page.map(card).join('')}
-      ${shown.length > page.length ? `<div style="text-align:center">${btn(`Show ${Math.min(20, shown.length - page.length)} more of ${some(shown.length - page.length)}`, 'DataReview.more()', 'ghost')}</div>` : ''}
+      ${shown.length > page.length ? `<div style="text-align:center;display:flex;gap:6px;justify-content:center;flex-wrap:wrap">${btn(`Show ${Math.min(20, shown.length - page.length)} more of ${some(shown.length - page.length)}`, 'DataReview.more()', 'ghost')}${btn(`Show all ${some(shown.length)}`, 'DataReview.allD()', 'ghost')}</div>` : page.length > 20 ? `<div style="text-align:center">${btn('Show the first 20', 'DataReview.lessD()', 'ghost')}</div>` : ''}
     </div>`;
   }
 
@@ -768,6 +768,8 @@
   window.DataReview = { VER, sync, apply, withFeed, store: writeQ, chips, catOf, inFilter, section, card, crossCheck, parseVal, save, saveParts, gapOf, suggested, suggestedAll, suggestedShown, na, useYahoo, useYahooShown, done, doneShown, open, wrap, person, name, waits, lastIn, nameCode, holder, openRole, role, saveRole, _role: { ROLES, publicDay, publicLink, publicTitle, publicLine, counted, effect, roleError }, useSec, copyList, listText,
     filter: k => { st.filter = k; st.limit = st.limitP = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
     moreP: () => { st.limitP += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
-    more: () => { st.limit += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); }, state: st };
+    allP: () => { st.limitP = 1e9; if (typeof renderReviewHub === 'function') renderReviewHub(); }, lessP: () => { st.limitP = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },      // z411: show all, and back
+    more: () => { st.limit += 20; if (typeof renderReviewHub === 'function') renderReviewHub(); },
+    allD: () => { st.limit = 1e9; if (typeof renderReviewHub === 'function') renderReviewHub(); }, lessD: () => { st.limit = 20; if (typeof renderReviewHub === 'function') renderReviewHub(); }, state: st };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

@@ -145,6 +145,7 @@
       if (slug && !s.people[slug]) { s.people[slug] = Object.assign({}, was.person, { updatedAt: new Date().toISOString() }); saveLeadershipOverrides(s); }
       return '';
     }
+    if (r.k === 'news' && a === 'fix') return '';          // z411: your fix stays on the article and the card asks again; 'Take it back' there removes it
     if (r.k === 'news' && ['correct', 'ticker', 'bad'].includes(a)) return fixBack(ref.article || (it && it.articleKey), was.fix, upTo);
     if (r.k === 'newsReport' && a === 'newsReportRemove') return fixBack(it && (it.articleKey || it.key || it.url), was.fix, upTo);
     if (r.k === 'newsFix' && a === 'revertNewsFix') return was.fix ? fixBack(it && it.key, was.fix, upTo) : 'The fix itself was not kept, so make it again.';

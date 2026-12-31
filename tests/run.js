@@ -5949,7 +5949,7 @@ function reviewDevice({ gh = {}, queue = [], owner = true, resolved = {}, inputs
     localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { if (sb.full && String(v).length > sb.full) throw new Error('QuotaExceededError'); store[k] = String(v); }, removeItem: k => { delete store[k]; } },
     document: { readyState: 'complete', hidden: false, querySelector: () => null, querySelectorAll: () => sb.checked || [], getElementById: id => (id === 'review-body' ? body : id in inputs ? { value: inputs[id], style: {} } : null) },
     navigator: {}, flashStatus: () => {}, escapeHtml: s => String(s == null ? '' : s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), confirm: () => true, appConfirm: async () => true, isOwnerDevice: () => sb.owner, owner, updateReviewBadge: () => {},
-    retrainLexicon: () => {}, acceptPost: () => {}, setOverride: () => {}, clearOverrideField: () => {}, setArticleFix: () => {}, articleKey: a => a.url, renderNewsFeed: () => {}, renderProbabilityTab: () => {}, saveTheses: () => {}, _thesisTombstone: () => {}, _thesisDeleted: () => false,
+    retrainLexicon: () => {}, acceptPost: () => {}, setOverride: () => {}, clearOverrideField: () => {}, setArticleFix: () => {}, loadArticleFixes: () => ({}), saveArticleFixes: () => {}, applyArticleFix: () => {}, articleKey: a => a.url, renderNewsFeed: () => {}, renderProbabilityTab: () => {}, saveTheses: () => {}, _thesisTombstone: () => {}, _thesisDeleted: () => false,
     _thesesLive: () => sb.state.probability.theses, approveNewsFix: () => {}, revertNewsFix: () => {}, newsReportFix: () => {}, state: { news: { items: [] }, probability: { theses: [] } }, XTRAPP_EDITS_QUEUE_KEY: 'q', _researchCache: null,
     _xtrappSoon: () => {}, _renderXtrappSyncBadge: () => {}, _xtSetDirty: () => {}, _xtSync: {}, XTRAPP_FILE_API: 'https://api.github.com/repos/o/XTRAPP/contents/data/xtrapp_data.json', XTRAPP_FILE_EDIT: '', GH_TOKEN_KEY: 'valuatio.github.token',
     getGitHubToken: () => store['valuatio.github.token'], _ghUrls: () => ({ api: 'https://api.github.com/repos/o/XTRAPP/contents/data/xtrapp_data.json', edit: '' }),
@@ -5965,10 +5965,10 @@ function reviewDevice({ gh = {}, queue = [], owner = true, resolved = {}, inputs
   vm.createContext(sb);
   const app = src('app.js');
   const fns = ['_reviewSay', 'saveReviewQueue', 'loadReviewQueue', '_reviewQueueRaw', '_reviewSkipped', '_reviewQueueStore', 'loadReviewResolved', 'saveReviewResolved', 'renderReviewHub', 'reviewConfirm', 'reviewResolveTicker', 'reviewDismiss', 'reviewFieldEditApprove', 'reviewFieldEditReject', '_reviewApproveOne',
-    'reviewApproveSelected', 'reviewAutoApproveAll', '_findQueuedArticle', 'reviewNewsConfirm', 'reviewNewsFix', 'reviewNewsBad', '_findThesisForReview', '_dequeue', '_afterThesisFix', 'reviewThesisConfirm', 'reviewThesisFixTicker', 'reviewThesisFlip', 'reviewThesisDelete',
+    'reviewApproveSelected', '_reviewApproveMany', 'reviewAutoApproveAll', '_findQueuedArticle', 'reviewNewsConfirm', 'reviewNewsFix', 'reviewNewsBad', '_findThesisForReview', '_dequeue', '_afterThesisFix', 'reviewThesisConfirm', 'reviewThesisFixTicker', 'reviewThesisFlip', 'reviewThesisDelete',
     'reviewGenericOption', 'recordFieldEdit', '_buildXtrappPayload', '_xtKeepHistory', 'pushXtrappToGitHub', '_ghCommit'].map(n => extract(n)).join('\n');
   vm.runInContext("const REVIEW_QUEUE_KEY = 'valuatio.reviewQueue.v1', REVIEW_RESOLVED_KEY = 'valuatio.reviewResolved.v1'; const _lsJson = () => null; let _newsMemCache = null; const loadEditLog = () => ({}), saveEditLog = () => {};\n" + fns, sb);
-  for (const f of ['reviewlog.js', 'finmerge.js', 'datareview.js', 'newtickers.js']) vm.runInContext(src(f), sb);
+  for (const f of ['reviewlog.js', 'finmerge.js', 'newsfix.js', 'datareview.js', 'newtickers.js']) vm.runInContext(src(f), sb);      // z411: newsfix.js draws the news cards
   // the lines of the real XTRAPP load that touch Review's decisions, in their order
   const a = app.indexOf('    // z137: decisions (tombstones) merge FIRST'), b = app.indexOf('    // z137: theses travel too', a);
   vm.runInContext('function _loadReview(j) {\n' + app.slice(a, b) + '\n}', sb);
@@ -6073,7 +6073,7 @@ test('Z369 one press for many items is marked in bulk, and an item that leaves w
   assert.ok(/<details open[\s\S]*1 item found of 300 in one press[\s\S]*Headline 271 of the day/.test(h) && /Accepted · 1</.test(h) && !/Headline 27 of/.test(h));
   assert.strictEqual(d.ReviewLog.absorb(), 0, 'the cards of a press have their record: no date-only rows beside it');
   assert.strictEqual(by(Z.which.id).w, 'Approved as read: META'); assert.strictEqual(by(Z.grade.id).w, 'Approved as shown');
-  d = reviewDevice({ queue: [Z.edit, Z.edit2] }); d.checked = [{ dataset: { rev: Z.edit.id } }]; d.reviewApproveSelected();
+  d = reviewDevice({ queue: [Z.edit, Z.edit2] }); d.NewsFix._st.sel.add(Z.edit.id); await d.reviewApproveSelected();      // z411: the ticks are kept in newsfix.js; it asks once
   assert.deepStrictEqual(d.log().map(r => [r.v, r.how]), [['yes', undefined]], 'one ticked item is one by one');
   // an edit made again before the first was answered, and an item pushed out by the queue's 500 limit
   d = reviewDevice({}); d.recordFieldEdit('GE', 'sector', 'Industrials', { oldValue: 'Energy' }); d.tick(); d.recordFieldEdit('GE', 'sector', 'Aerospace', { oldValue: 'Industrials' });
@@ -6923,7 +6923,7 @@ test('Z388 a card this device let go is fetched when you put it back; if it can\
 test('Z388 a waiting question can\'t leave Review unanswered: one manual edit with over 500 waiting, and two cards made in the same millisecond', () => {
   const lots = Array.from({ length: 928 }, (_, i) => ({ id: 'rev-news-' + (1798650000000 + i), type: 'news', headline: 'h' + i, articleKey: 'https://y/' + i })), d = findDevice({ queue: lots }); d.recordFieldEdit('GE', 'ceo', 'Larry Culp', { oldValue: 'X' });
   assert.strictEqual(d.loadReviewQueue().length, 929); assert.deepStrictEqual([Object.keys(d.loadReviewResolved()).length, d.log().length], [0, 0]);
-  const vm = require('vm'), e = findDevice({}); e.getArticleFix = () => null; vm.runInContext(['_reviewNewId', 'queueArticleForReview', 'flagForReview'].map(n => extract(n)).join('\n'), e);
+  const vm = require('vm'), e = findDevice({}); e.getArticleFix = () => null; vm.runInContext(['_reviewNewId', 'queueArticleForReview', 'queueArticlesForReview', 'flagForReview'].map(n => extract(n)).join('\n'), e);
   for (let i = 0; i < 3; i++) { e.queueArticleForReview({ url: 'https://z/' + i, headline: 'n' + i }); e.flagForReview('newsReport', { key: 'k' + i }); } const ids = e.loadReviewQueue().map(x => x.id); assert.ok(ids.length === 6 && new Set(ids).size === 6 && ids.every(i => /^rev-(news|newsReport)-\d{13}$/.test(i)));
   e.tick(); e.reviewNewsBad(ids.find(i => /news-/.test(i))); assert.strictEqual(e.loadReviewQueue().length, 5, 'one answer takes one card');
 });
@@ -7217,7 +7217,7 @@ test('Z402 the categories, Needs fixing and the holder card know them; a visitor
 // ------------------------------------------------------------------------------------------------ Z403 ---
 // 'Skip' keeps an article away (12-30: 941 news cards waited, and each news load asked the skipped ones again).
 function newsDevice(o = {}) {                    // a device with the app's own queueArticleForReview, and the owner's Skip button
-  const d = findDevice(o); require('vm').runInContext(['articleKey', 'getArticleFix', '_reviewNewId', 'queueArticleForReview'].map(n => extract(n)).join('\n'), d);
+  const d = findDevice(o); require('vm').runInContext(['articleKey', 'getArticleFix', '_reviewNewId', 'queueArticleForReview', 'queueArticlesForReview'].map(n => extract(n)).join('\n'), d);
   d.news = (...n) => { d.tick(); n.forEach(i => d.queueArticleForReview({ url: `https://news/${i}?utm=x`, headline: `Story ${i} about Acme`, source: 'Wire' })); return d.heads(); };
   d.heads = () => [...d.loadReviewQueue()].filter(x => x.type === 'news').map(x => x.headline.split(' ')[1]).sort().join();
   d.skip = i => { d.tick(); const c = d.loadReviewQueue().find(x => (x.headline || '').startsWith(`Story ${i} `)); d.reviewDismiss(c.id); return c.id; };
@@ -7288,6 +7288,158 @@ test('Z390 a history TRAPP2-1 does not list is not asked for there; no list yet,
   // the sample file is looked for in history/ first, and Shanghai's index goes by the books' name
   const f = extract('fetchAnyDataSource'); assert.ok(f.indexOf('fetchPerTickerHistory(historySubdir') > 0 && f.indexOf('fetchPerTickerHistory(historySubdir') < f.indexOf('fetchPerTickerHistory(manifestDir'));
   const primed = /PRIMED_REFERENCE_TICKERS = \[[\s\S]*?\];/.exec(src('app.js'))[0]; assert.ok(primed.includes("'000001.SS'") && !primed.includes("'^SSEC'"));
+});
+
+// ------------------------------------------------------------------------------------------------ Z411 ---
+// A news article put right (his FIX #1 of 12-30): newsfix.js over the real stores of app.js. The box itself is walked in a browser.
+function noteDevice(o = {}) {
+  const d = undoDevice(o), vm = require('vm');
+  vm.runInContext(['getArticleFix', 'articleFixTickers', 'applyArticleFix', 'unapplyArticleFix'].map(n => extract(n)).join('\n'), d);
+  d.asked = []; d.appConfirm = async (m, x) => { d.asked.push([m, x && x.title]); return d.sayNo !== true; };
+  d.card = id => { const m = new RegExp(`<div class="company-card"[^>]*data-rev="${id}">[\\s\\S]*?(?=\\n    </div>)`).exec(d.html()); return m ? m[0] : ''; };
+  return d;
+}
+const general = (i, x) => Object.assign({ id: `rev-news-${1798660000000 + i}`, type: 'news', headline: `Markets today ${i}`, matchedTicker: null, source: 'AP', articleKey: `https://g/${i}`, url: `https://g/${i}`, allTickers: ['IBM', 'MSFT'] }, x);
+
+test('Z411 the main ticker: "All correct" keeps the one the card shows, a general story stays general, and what he confirmed before reads right too', () => {
+  const d = noteDevice(), T = f => { const r = d.articleFixTickers(f); return [r.main, ...r.tickers].join(' '); };
+  // the same cases as TRAPP2-ANALYTICS tests/test_fix_tickers.py
+  assert.strictEqual(T({ verdict: 'confirmed', tickers: ['IBM', 'MSFT'], originalTicker: null }), ' IBM MSFT', 'a general story he confirmed before z411 is no IBM story');
+  assert.strictEqual(T({ verdict: 'confirmed', tickers: ['AAPL', 'META'], originalTicker: 'AAPL' }), 'AAPL AAPL META');
+  assert.strictEqual(T({ verdict: 'confirmed', tickers: ['META', 'ORCL'], originalTicker: 'ORCL' }), 'ORCL ORCL META');
+  assert.strictEqual(T({ verdict: 'confirmed', tickers: ['TSM', 'NVDA'], originalTicker: null, main: 'TSM' }), 'TSM TSM NVDA');
+  assert.strictEqual(T({ verdict: 'fixed', tickers: ['TSM', 'NVDA'], originalTicker: 'INTC' }), 'TSM TSM NVDA');
+  assert.strictEqual(T({ verdict: 'noticker', tickers: ['XLK', 'XLV', 'XLI'] }), ' XLK XLV XLI');
+  assert.strictEqual(T({ verdict: 'noticker', tickers: [] }), ''); assert.strictEqual(T({ verdict: 'confirmed', tickers: ['KO'] }), 'KO KO'); assert.strictEqual(T(null), '');
+  // on an article, and off again: as the feed had it
+  const a = { url: 'https://g/1', ticker: '', tickers: ['IBM', 'MSFT'], headline: 'Old', summary: 's', expandedSummary: 'x' }, was = JSON.stringify(a);
+  d.setArticleFix(a, 'noticker', ['XLK'], { headline: 'New', impact: 'low', sentiment: 'bullish' }); assert.ok(d.applyArticleFix(a));
+  assert.deepStrictEqual([a.ticker, [...a.tickers], a._noTicker, a.headline, a.impact, a.sentiment], ['', ['XLK'], true, 'New', 'low', 'bullish']);
+  d.setArticleFix(a, 'fixed', ['TSM']); assert.strictEqual(d.loadArticleFixes()['https://g/1'].originalTicker, null, 'as the feed had it, not as the first fix left it');
+  d.unapplyArticleFix(a); assert.strictEqual(JSON.stringify(a), was);
+});
+
+test('Z411 the box saves whatever is filled in: nothing, only other tickers, only a tone; a wrong symbol is named; the feed\'s own words are not kept as his', () => {
+  const N = noteDevice().NewsFix, was = { ticker: '', tickers: ['MSFT', 'OPAI.PVT', '^GSPC'], headline: 'H', summary: 'S' };
+  const now = o => Object.assign({ main: [], extra: [], headline: 'H', stats: '', summary: 'S', sent: null, imp: null }, o), B = (o, w) => JSON.parse(JSON.stringify(N.built(now(o), w || was)));
+  let x = B({}); assert.deepStrictEqual([x.verdict, x.tickers, x.opts.headline, x.opts.summary, x.opts.sentiment, x.opts.impact, x.opts.stats], ['noticker', [], null, null, null, null, null], 'nothing at all');
+  x = B({ extra: N.symbols('xlk, $xlv xli,xlk'), imp: 'low' }); assert.deepStrictEqual([x.verdict, x.tickers, x.opts.impact], ['noticker', ['XLK', 'XLV', 'XLI'], 'low'], 'his own example');
+  x = B({ main: ['TSM', 'NVDA'], extra: ['TSM', 'AMD'], headline: 'Better', sent: 'bearish' }); assert.deepStrictEqual([x.verdict, x.tickers, x.opts.headline, x.opts.sentiment, x.opts.main], ['fixed', ['TSM', 'NVDA', 'AMD'], 'Better', 'bearish', null]);
+  x = B({ main: ['AAPL'], extra: ['META'] }, { ticker: 'AAPL', tickers: ['AAPL', 'META'], headline: 'H', summary: 'S' }); assert.deepStrictEqual([x.verdict, x.opts.main], ['confirmed', 'AAPL'], 'saved unchanged = confirmed');
+  assert.deepStrictEqual(B({ main: ['TSM!'], extra: ["A'); alert(1)//", 'BRK-B', '^GSPC', 'HG=F', 'OPAI.PVT'].flatMap(s => [...N.symbols(s)]) }).wrong, ['TSM!', "A')", 'ALERT(1)//'], 'nothing that is not a symbol reaches the page');
+  assert.ok(!B({ main: ['BRK-B'], extra: ['^GSPC', 'HG=F', 'OPAI.PVT', '601012.SS'] }).wrong);
+  assert.strictEqual(N.words({ verdict: 'noticker', tickers: ['XLK', 'XLV', 'XLI'], impact: 'low' }), 'no main ticker (general news) · also XLK, XLV, XLI · low impact');
+  assert.strictEqual(N.words({ verdict: 'fixed', tickers: ['TSM', 'AMD'], sentiment: 'bullish', fixHeadline: 'H2', stats: 'EPS $1' }, { headline: 'H' }), 'TSM · also AMD · ▲ bullish · new headline · figures: EPS $1');
+});
+
+test('Z411 two steps on the card: the answer is shown and asked once more, a double tap is not a yes, a saved fix is never written over, and it can be taken back', async () => {
+  const Z = Z369, g = general(1), d = noteDevice({ queue: [g, Z.news, Z.news2, Z.news3], inputs: { [`newsfix-${Z.news2.id}`]: ' tsm nvda ' } }), N = d.NewsFix, F = () => d.loadArticleFixes(), says = (id, re) => assert.ok(re.test(d.card(id).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')), `${id}: ${d.card(id).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')}`);
+  d.tick(); says(g.id, /Matched to: — \(the feed names IBM, MSFT\).*✓ All correct.*Fix article.*ticker only.*Bad article.*Skip/);
+  N.ask(g.id, 'correct'); says(g.id, /All correct: general news with no main ticker, also IBM, MSFT\. Are you sure\? ✓ Yes No, go back/);
+  N.yes(g.id); assert.strictEqual(d.q().length, 4, 'the same tap twice'); N.no(g.id); says(g.id, /✓ All correct/); assert.ok(!F()[g.articleKey]);
+  N.ask(g.id, 'correct'); N.ask(Z.news.id, 'correct'); says(g.id, /✓ All correct/); says(Z.news.id, /All correct: AAPL\. Are you sure/);
+  d.tick(1000); N.yes(Z.news.id); await null; assert.deepStrictEqual([F()['https://x/1'].verdict, F()['https://x/1'].main, d.log().at(-1).w], ['confirmed', 'AAPL', 'All correct: AAPL']);
+  d.tick(); N.ask(g.id, 'correct'); d.tick(1000); N.yes(g.id); await null; assert.deepStrictEqual([F()[g.articleKey].verdict, [...F()[g.articleKey].tickers], d.articleFixTickers(F()[g.articleKey]).main], ['noticker', ['IBM', 'MSFT'], ''], 'general stays general');
+  d.tick(); N.ask(Z.news2.id, 'ticker'); says(Z.news2.id, /Main ticker: TSM, also NVDA\. Are you sure/); d.tick(1000); N.yes(Z.news2.id); await null; assert.strictEqual(d.log().at(-1).w, 'Ticker fixed to TSM, NVDA');
+  // a fix saved in the box: the card shows it and waits; "yes" keeps every word of it
+  d.tick(); d.setArticleFix({ url: 'https://x/3', ticker: 'X' }, 'fixed', ['TSM', 'AMD'], { headline: 'Better', impact: 'high', stats: 'EPS $1' });
+  says(Z.news3.id, /Your fix: TSM · also AMD · high impact · new headline · figures: EPS \$1 Are you sure\? ✓ Yes, approve ✎ Change it ↩ Take it back/);
+  N.takeBack(Z.news3.id); assert.ok(!F()['https://x/3'] && d.tombs.includes('fix:https://x/3') && d.q().includes(Z.news3.id)); says(Z.news3.id, /✓ All correct/);
+  d.tick(); d.setArticleFix({ url: 'https://x/3', ticker: 'X' }, 'fixed', ['TSM'], { headline: 'Better' }); N.yes(Z.news3.id); await null;
+  assert.deepStrictEqual([F()['https://x/3'].fixHeadline, F()['https://x/3'].verdict, d.q().length, d.log().at(-1).a, d.log().at(-1).w], ['Better', 'fixed', 0, 'fix', 'Fixed: TSM · new headline']);
+  // put back from Answered: the fix is still there and the card asks again
+  d.tick(); d.ReviewUndo.back(Z.news3.id, d.at(Z.news3.id)); assert.ok(d.q().includes(Z.news3.id) && F()['https://x/3'].fixHeadline === 'Better'); says(Z.news3.id, /Your fix: TSM/);
+});
+
+test('Z411 the whole list in one press: asked once, written once, a saved fix kept, one record; Select all takes single ticks off and stays inside its category', async () => {
+  const Z = Z369, many = Array.from({ length: 900 }, (_, i) => general(i)), d = noteDevice({ queue: [Z.edit, Z.post, ...many] }), N = d.NewsFix, R = d.DataReview;
+  d.setArticleFix({ url: many[5].url }, 'fixed', ['TSM'], { headline: 'Mine' }); d.tick();
+  let h = d.html(); assert.ok(/Show 20 more of 882/.test(h) && /Show all 902/.test(h) && /Select all 902/.test(h));
+  R.allP(); h = d.html(); assert.ok((h.match(/data-rev="rev-news-\d+">/g) || []).length === 900 && /Show the first 20/.test(h) && (h.match(/nfx-bar/g) || []).length === 2, 'all on one page, the buttons at its end too');
+  R.filter('art'); h = d.html(); assert.ok(/Show all 900/.test(h) && /Auto-approve these \(900\)/.test(h));
+  N.selectAll(); assert.strictEqual(N.chosen().size, 900, 'also those further down'); N._st.sel.delete(many[7].id); N._st.sel.delete(many[8].id);
+  R.filter('edit'); assert.strictEqual(N.chosen().size, 0, 'another category: its ticks only'); R.filter('art'); N.selectAll(); N._st.sel.delete(many[7].id); N._st.sel.delete(many[8].id);
+  assert.ok(/Clear ticks/.test(d.html()) && /Approve selected · 898/.test(d.html()));
+  d.sayNo = true; await d.reviewApproveSelected(); assert.deepStrictEqual([d.q().length, d.asked.length, d.asked[0].join(' | ')], [902, 1, 'Approve the 898 items you selected, as they stand now? | Are you sure?'], 'no = nothing');
+  let writes = 0; const set = d.localStorage.setItem; d.localStorage.setItem = (k, v) => { if (k === 'valuatio.articleFixes.v1') writes++; return set(k, v); };
+  d.sayNo = false; await d.reviewApproveSelected(); await null;
+  assert.deepStrictEqual([d.asked.length, writes, d.q().length, N.chosen().size], [2, 1, 4, 0], 'one question, one write');
+  const F = d.loadArticleFixes(); assert.deepStrictEqual([Object.keys(F).length, F[many[5].url].fixHeadline, F[many[6].url].verdict, [...F[many[6].url].tickers].join()], [898, 'Mine', 'noticker', 'IBM,MSFT']);
+  assert.deepStrictEqual(d.log().map(r => [r.k, r.v, r.a, (r.items || [r]).length, r.how].join(' ')).sort(), ['news chg fix 1 bulk', 'news yes correct 897 bulk']);
+  d.tick(); await d.reviewAutoApproveAll(); await null; assert.deepStrictEqual([d.asked.at(-1)[1], d.q().length], ['Are you sure?', 2], 'these: the two news items left, not the edit and the post');
+  R.filter('all'); d.tick(); await d.reviewApproveSelected(); assert.strictEqual(d.asked.length, 3, 'nothing ticked, nothing asked');
+});
+
+test('Z411 what the app reads itself: the sector funds the words name, the figures with their words, how the week leans; too few stories say nothing', () => {
+  const N = noteDevice().NewsFix, S = t => N.sectorFunds(t).map(x => x.t).join(' ');
+  assert.strictEqual(S('Biggest AI takeaways from 2026 and a 2027 look-ahead for pharma and industrial stocks'), 'XLK XLV XLI', 'his article, in its own order');
+  assert.strictEqual(S('Oil slides, banks rally as REITs lag'), 'XLE XLF XLRE'); assert.strictEqual(S('The plan was said to aid the chairman of a main street shop'), '', 'no fund for part of a word');
+  assert.deepStrictEqual([...N.figuresIn('Revenue rose 18% to $2.4 billion while EPS hit $1.92 in 2026. Revenue rose 18%.')], ['Revenue rose 18%', '$2.4 billion', 'EPS hit $1.92']);
+  const now = Date.parse('2026-12-31T12:00:00Z'), st = (t, s, n, o) => Array.from({ length: n }, () => Object.assign({ ticker: t, tickers: [t], datetime: now - 864e5, s }, o)), sec = t => ({ NVDA: 'Technology', PFE: 'Healthcare', GE: 'Industrials' }[t]);
+  const M = (t, a) => N.moodOf(t, a, sec, x => x.s, now), week = [...st('NVDA', 1, 6), ...st('NVDA', -1, 2), ...st('PFE', -1, 3), ...st('PFE', 1, 1), ...st('GE', 1, 9), ...st('GE', -1, 9, { datetime: now - 9 * 864e5 }), ...st('GE', -1, 5, { _suppressed: true })];
+  let m = M(['XLK', 'XLV', 'XLI'], week); assert.deepStrictEqual([m.rows.map(r => `${r.label} ${r.n} ${r.score}`).join('; '), +m.score.toFixed(3), m.label], ['technology 8 0.5; health care 4 -0.5; industrials 9 1', 0.333, 'bullish'], 'each sector weighs the same; old and hidden stories are out');
+  m = M(['PFE', 'GE'], week.filter(a => a.ticker === 'PFE')); assert.deepStrictEqual([m.label, m.rows[1].n], ['bearish', 0]); m = M(['PFE'], week.filter(a => a.ticker === 'PFE').slice(0, 2)); assert.strictEqual(m.label, null, 'two stories: left unmarked');
+});
+
+test('Z411 wiring: the module stands between app.js and the modules that wrap its buttons, the builds match, an approved general story stays in the feed', () => {
+  const h = src('index.html'), at = f => h.indexOf(`<script src="${f}?v=`), app = src('app.js');
+  assert.ok(at('app.js') < at('newsfix.js') && at('newsfix.js') < at('datareview.js') && at('newsfix.js') < at('reviewundo.js') && at('newsfix.js') > 0);
+  assert.ok(!/function openArticleEditor\(/.test(app) && /window\.openArticleEditor = open;/.test(src('newsfix.js')), 'one box');
+  assert.ok(/return inBook \|\| a\._noTicker \|\| a\._tickerCorrected \|\| a\._tickerConfirmed;/.test(app)); assert.ok(!/No ticker<\/button>/.test(src('newsfix.js')), 'no "No ticker" button');
+});
+
+test('Z411 a story from a file comes in by the same door as the store\'s: his fixes, no bad article, the book, every field a card is drawn from; it never calls itself fresh', () => {
+  const vm = require('vm'), store = {}, sb = { console, JSON, Date, Math, Object, Array, String, RegExp, Set, Map, Promise, Number, isFinite, state: { stockbook: { rows: [{ ticker: 'AAPL', name: 'Apple Inc.' }, { ticker: 'KO', name: 'Coca-Cola Co' }] }, news: { items: [] } }, idbSetDebounced() {}, NEWS_CACHE_TTL_MS: 18e5, ARTICLE_STATE_KEY: 'st', ARTICLE_FIX_KEY: 'fx',
+    localStorage: { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } }, resolveTickerPriority: t => ({ tier: t === 'AAPL' ? 'mega' : 'low', label: t, color: '#fff', marketCap: 5 }), expandSummary: a => 'Long: ' + a.summary };
+  vm.createContext(sb); vm.runInContext('let _newsMemCache = null; const _newsHeld = new Map(), mem = () => _newsMemCache, set = v => { _newsMemCache = v; };\n' + ['articleKey', 'loadArticleStates', '_newsMs', '_newsNormalize', 'getArticleFix', 'articleFixTickers', 'applyArticleFix', '_newsReady', '_newsAdd', 'loadNewsCache'].map(n => extract(n)).join('\n').replace(/loadArticleFixes\(\)/g, 'FIX') + '\nvar FIX = {}; this.api = { mem, set, held: _newsHeld, add: _newsAdd, cache: loadNewsCache, fix: f => { FIX = f; } };', sb);
+  const A = sb.api, S = (i, t, x) => Object.assign({ url: `https://n/${i}`, headline: 'H' + i, summary: 'S' + i, ticker: t, tickers: t ? [t] : [], datetime: '2026-12-31T03:00:00Z' }, x);
+  A.fix({ 'https://n/4': { verdict: 'bad' }, 'https://n/5': { verdict: 'noticker', tickers: ['XLK'] }, 'https://n/6': { verdict: 'fixed', tickers: ['XLV'], fixHeadline: 'Mine' } }); store.st = JSON.stringify({ 'https://n/7': { status: 'reported' } });
+  const list = [S(1, 'AAPL'), S(2, ''), S(3, 'ZZZZ'), S(4, 'AAPL'), S(5, 'KO'), S(6, 'KO'), S(7, 'KO'), S(8, 'KO')], raw = JSON.stringify(list); assert.strictEqual(A.add(list), 4);
+  const heads = () => sb.state.news.items.map(a => `${a.headline}|${a.ticker}|${a.tickers.join('/')}|${a.priority}|${a.expandedSummary}|${typeof a.datetime}`);
+  assert.deepStrictEqual(heads(), ['H1|AAPL|AAPL|mega|Long: S1|number', 'H5||XLK|low|Long: S5|number', 'Mine|XLV|XLV|low|S6|number', 'H8|KO|KO|low|Long: S8|number'], 'no ticker = Review\'s, outside the book, bad and reported: not in the feed'); assert.deepStrictEqual([...A.held.values()].map(a => a.summary), ['S2'], 'kept for the edit box');
+  assert.strictEqual(JSON.stringify(list), raw, 'the file\'s own rows stay as they came'); assert.deepStrictEqual([A.mem().items.length, A.mem().fetchedAt, A.cache()], [4, 0, null], 'the store is still read');
+  assert.strictEqual(A.add(list), 0); assert.strictEqual(sb.state.news.items.length, 4, 'nothing twice');
+  // after the store was read, the memory and the feed are one list: nothing comes back that the load had left out
+  const one = [S(1, 'AAPL', { priority: 'mega' })]; sb.state.news.items = one; A.set({ fetchedAt: Date.now(), items: one }); assert.strictEqual(A.add(list), 3); assert.strictEqual(one.length, 4); assert.ok(A.cache().items.length === 4);
+  const app = src('app.js'); assert.ok(/news-item-summary">\$\{escapeHtml\(article\.expandedSummary \|\| article\.summary \|\| ''\)\}/.test(app), 'never the word undefined'); assert.ok(/const added = _newsAdd\(j\.articles\)/.test(app) && /const added = _newsAdd\(j\.items\)/.test(app));
+});
+
+test('Z411 loading the news: a story without a ticker goes to Review before any company name is looked for, all of them in one write; what the pipeline is sure of stays', () => {
+  const d = newsDevice(), vm = require('vm'); let hits = 0, writes = 0;
+  d.applyArticleFix = () => {}; d.state = { stockbook: { rows: [{ ticker: 'AAPL', name: 'Apple Inc.' }, { ticker: 'CVX', name: 'Chevron Corporation' }] } }; d._aliasHit = (a, t) => { hits++; return t.toLowerCase().includes(a); };
+  vm.runInContext(['_buildCompanyAliasMap', 'validateAndFixTicker'].map(n => extract(n)).join('\n'), d);
+  const set = d.saveReviewQueue; d.saveReviewQueue = q => { writes++; return set(q); };
+  const many = Array.from({ length: 300 }, (_, i) => ({ url: `https://g/${i}`, headline: `Stocks today ${i}`, summary: 'Apple and Chevron', ticker: '', tickers: ['MSFT'] })), later = [];
+  d.tick(); many.forEach(a => d.validateAndFixTicker(a, later)); assert.deepStrictEqual([hits, later.length, writes], [0, 300, 0]);
+  d.queueArticlesForReview(later); const q = d.q(); assert.deepStrictEqual([writes, q.length, new Set(q).size], [1, 300, 300], 'one write, an id each');
+  d.queueArticlesForReview(later); assert.deepStrictEqual([writes, d.q().length], [1, 300], 'nothing new, nothing written');
+  const a = d.validateAndFixTicker({ url: 'https://g/x', headline: 'Chevron strikes oil', ticker: 'AAPL', _tickerConfident: false }); assert.deepStrictEqual([a.ticker, a._tickerConfidence], ['CVX', 'retagged']); assert.ok(hits > 0);
+  assert.ok(/deduped = deduped\.map\(a => \(a\._tickerConfident === true && a\.ticker\) \? a : validateAndFixTicker\(a, unsure\)\);\s*queueArticlesForReview\(unsure\);/.test(src('app.js')));
+});
+
+// ------------------------------------------------------------------------------------------------ Z412 ---
+test('Z412 the feedback tool names what he points at: the control, its card, the pop-up; the note carries its place, its item and his last buttons, never what he typed', async () => {
+  const store = {}, posts = [], hear = {}, q = [{ id: 'rev-news-1', type: 'news', headline: 'Biggest AI takeaways', url: 'https://n/1', articleKey: 'https://n/1' }];
+  const E = (tag, o = {}, kids = []) => { const e = Object.assign({ nodeType: 1, tagName: tag, id: '', className: '', attrs: {}, children: kids, style: {}, rect: [10, 10, 80, 30], isConnected: true, textContent: '' }, o); kids.forEach(k => { k.parentElement = e; }); if (!e.textContent) e.textContent = kids.map(k => k.textContent).join(' ');
+    e.getAttribute = k => (k === 'id' ? e.id || null : k in e.attrs ? e.attrs[k] : null); e.hasAttribute = k => e.getAttribute(k) != null; e.getBoundingClientRect = () => ({ left: e.rect[0], top: e.rect[1], width: e.rect[2], height: e.rect[3], right: e.rect[0] + e.rect[2], bottom: e.rect[1] + e.rect[3] });
+    const is = s => s.split(',').some(x => { const up = x.trim().split(' > '); x = up.pop(); if (up.length && !(e.parentElement && e.parentElement.matches && e.parentElement.matches(up.join(' > ')))) return false; const m = /^(\w+)?(?:#([\w-]+))?(?:\[([\w-]+)(?:="([^"]*)")?\])?(?:\.([\w-]+))?$/.exec(x); return !!m && (!m[1] || m[1].toUpperCase() === e.tagName) && (!m[2] || m[2] === e.id) && (!m[3] || (e.hasAttribute(m[3]) && (m[4] == null || e.getAttribute(m[3]) === m[4]))) && (!m[5] || e.className.split(' ').includes(m[5])) && !!(m[1] || m[2] || m[3] || m[5]); });
+    e.matches = is; e.closest = s => { for (let a = e; a; a = a.parentElement) if (a.matches && a.matches(s)) return a; return null; }; e.contains = x => { for (; x; x = x.parentElement) if (x === e) return true; return false; };
+    e.querySelectorAll = s => { const out = []; const go = n => n.children.forEach(k => { if (k.matches(s)) out.push(k); go(k); }); go(e); return out; }; e.querySelector = s => e.querySelectorAll(s)[0] || null; e.compareDocumentPosition = () => 4; return e; };
+  const save = E('BUTTON', { id: 'ae-save', className: 'btn', textContent: 'Save fix' }), main = E('INPUT', { id: 'ae-main', attrs: { 'aria-label': 'Main ticker' }, value: 'SECRET' }), bigTap = E('DIV', { attrs: { onclick: 'x' }, textContent: 'A whole card that can be tapped, with far more words on it than any button ever has' });
+  const dialog = E('DIV', { attrs: { role: 'dialog', 'aria-label': 'Edit article', 'data-article': 'https://n/1' }, fixed: true, rect: [0, 0, 390, 800] }, [main, save, bigTap]);
+  const yes = E('BUTTON', { textContent: '✓ All correct' }), card = E('DIV', { className: 'company-card', attrs: { 'data-rev': 'rev-news-1' } }, [E('H4', { textContent: 'News ticker check' }), yes]), panel = E('DIV', { className: 'tab-panel' }, [card]), body = E('BODY', {}, [panel, dialog]);
+  const doc = { readyState: 'complete', body, documentElement: E('HTML'), getElementById: () => null, createElement: () => E('DIV'), querySelector: s => body.querySelector(s), querySelectorAll: s => { try { return body.querySelectorAll(s); } catch (e) { return []; } }, addEventListener: (k, f) => { (hear[k] = hear[k] || []).push(f); }, removeEventListener() {} };
+  const sb = { window: {}, document: doc, console, JSON, Date, Math, String, Array, Object, Error, RegExp, Set, Map, parseFloat, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, encodeURIComponent, innerWidth: 390, innerHeight: 800, getComputedStyle: e => ({ position: e.fixed ? 'fixed' : 'static', zIndex: '1', pointerEvents: 'auto' }),
+    localStorage: { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; }, removeItem: k => { delete store[k]; } }, portAuthSignedIn: () => sb.owner !== false, loadReviewQueue: () => q };
+  const vm = require('vm'); vm.createContext(sb); vm.runInContext(src('feedback.js'), sb);
+  const F = sb.window.AdminFeedback, J = x => JSON.parse(JSON.stringify(x));
+  assert.strictEqual(F.nameOf(save), '“Save fix” button › Edit article (pop-up)'); assert.strictEqual(F.nameOf(main), '“Main ticker” field › Edit article (pop-up)'); assert.strictEqual(F.nameOf(yes), '“All correct” button › News ticker check');
+  assert.ok(!/button/.test(F.nameOf(bigTap)), 'a whole card is not called a button');
+  let t = J(F.targetOf(save)); assert.deepStrictEqual([t.path, t.words, t.item.link, t.item.words], ['#ae-save', 'Save fix', 'https://n/1', 'Biggest AI takeaways']); assert.ok(!JSON.stringify(J(F.targetOf(main))).includes('SECRET'), 'what is typed in a field is never sent');
+  t = J(F.targetOf(yes)); assert.deepStrictEqual([t.path, t.item.id], ['[data-rev="rev-news-1"] > button', 'rev-news-1']);
+  const press = e => hear.click[0]({ target: e }); press(yes); press(save); press(save); press(main); assert.deepStrictEqual(J(F.steps()), ['All correct', 'Save fix'], 'labels, a double tap once, no field');
+  sb.owner = false; press(yes); assert.strictEqual(F.steps().length, 2, 'nothing is kept for a visitor');
+  const s = src('feedback.js'); assert.ok(/z-index:100010/.test(s) && /fb-point-glass/.test(s) && /touch-action:pan-x pan-y/.test(s) && /safe-area-inset-bottom/.test(s));
 });
 
 // ------------------------------------------------------------------------------------------------ Z404 ---

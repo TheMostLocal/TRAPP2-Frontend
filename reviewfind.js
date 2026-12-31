@@ -284,7 +284,7 @@
   function company(t) { try { if (typeof openTickerInValuation === 'function') openTickerInValuation(t); } catch (e) {} }
 
   // ---------------------------------------------------------------- is this tab older than the site? ----
-  const ours = /(?:^|\/)(app|reviewlog|reviewundo|reviewfind|datareview|newtickers)\.js\?v=([\w.-]+)/;
+  const ours = /(?:^|\/)(app|reviewlog|reviewundo|reviewfind|datareview|newtickers|newsfix)\.js\?v=([\w.-]+)/;
   const versions = list => { const o = {}; for (const s of list) { const m = ours.exec(s || ''); if (m) o[m[1]] = m[2]; } return o; };
   async function newer() {                      // at most every 15 minutes, while Review is open, on the owner's device
     if (!L.owner() || st.stale || Date.now() - st.checked < 9e5) return st.stale;
