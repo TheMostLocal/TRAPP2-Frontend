@@ -33,6 +33,10 @@
        around it. "This tool" shows the feedback box itself, so its own parts can be pointed at.
      · the note carries the exact place: the element's address on the page, its words, the Review item or article it belongs to,
        and the last buttons he pressed before it (their labels, never what he typed), so the same steps can be repeated.
+
+   z416 (Opus) - EVERY NOTE STAYS (Collin 12-31 1623 ET: "Never erase the fixes. I'm going to keep them to reflect on ... I can just tell
+   you to read the updated fixes and status and build from there"): "Your notes" holds all of them, not the last 25: To build (in the order
+   they get built), Built, All, and a search. A note that waits on the device says why, goes once, and is never pushed out by newer ones.
    ========================================================================== */
 (function () {
   'use strict';
@@ -41,7 +45,7 @@
   const CATS = [['bug', 'Bug'], ['change', 'Change'], ['idea', 'Idea'], ['data', 'Data'], ['question', 'Question']];
   const PRI = [['now', 'Now'], ['soon', 'Soon'], ['later', 'Later']];
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const S = { cat: 'change', pri: 'soon', spot: null, rows: null, err: null, sending: false, picking: false, target: null };
+  const S = { cat: 'change', pri: 'soon', spot: null, rows: null, err: null, sending: false, picking: false, target: null, show: 'all', all: false, q: '', stuck: null };
 
   // ---------------- where he is looking ----------------
   const txt = el => (el ? String(el.textContent || '').replace(/\s+/g, ' ').trim() : '');
@@ -205,41 +209,69 @@
   async function load() {
     const u = base();
     if (!u || !owner()) return null;
-    const r = await fetch(`${u}/rest/v1/admin_feedback?select=id,created_at,page,spot,category,priority,note,status,filed_path,resolution,resolved_at&order=created_at.desc&limit=25`, { headers: await headers(), cache: 'no-store' });
+    const r = await fetch(`${u}/rest/v1/admin_feedback?select=id,created_at,page,spot,category,priority,note,status,filed_path,resolution,resolved_at&order=created_at.desc&limit=1000`, { headers: await headers(), cache: 'no-store' });
     const t = await r.text().catch(() => '');
     if (!r.ok) throw new Error(why(r.status, t));
     return JSON.parse(t || '[]');
   }
   const queue = () => { try { return JSON.parse(localStorage.getItem(QUEUE) || '[]') || []; } catch (e) { return []; } };
-  const setQueue = q => { try { localStorage.setItem(QUEUE, JSON.stringify(q.slice(-50))); } catch (e) {} };
-  async function flush() {                               // the notes that waited on this device go first, oldest first
+  const setQueue = q => { try { localStorage.setItem(QUEUE, JSON.stringify(q)); return true; } catch (e) { return false; } };       // z416: nothing is cut off; false = the device has no room
+  let going = null;
+  function flush() { return going || (going = flushOnce().finally(() => { going = null; })); }       // z416: opening the panel and Send at the same moment sent a waiting note twice
+  async function flushOnce() {                           // the notes that waited on this device go first, oldest first
     const q = queue(), left = [];
     let sent = 0;
+    S.stuck = null;
     for (const row of q) {
-      try { await send(row); sent++; } catch (e) { left.push(row); if (e.status === 404) break; }
+      try { await send(row); sent++; } catch (e) { left.push(row); S.stuck = e.message; if (e.status === 404) break; }
     }
-    setQueue(left.concat(q.slice(left.length + sent)));
+    if (q.length) setQueue(left.concat(q.slice(left.length + sent), queue().slice(q.length)));       // and what was added meanwhile
     return { sent, left: queue().length };
   }
 
   // ---------------- the panel ----------------
   const chip = (k, v, label, on) => `<button type="button" class="seg-btn ${on ? 'active' : ''}" data-fb-${k}="${v}" style="font-size:10px">${esc(label)}</button>`;
   const stCol = s => (s === 'done' ? 'var(--pos)' : s === 'dropped' ? 'var(--ink-faint)' : s === 'filed' || s === 'in_progress' ? 'var(--amber)' : 'var(--ink)');
+  const WAITS = r => r.status !== 'done' && r.status !== 'dropped';
+  const rank = (list, v) => (i => (i < 0 ? 9 : i))(list.indexOf(v)), HOW = ['now', 'soon', 'later'], KIND = ['question', 'bug', 'data', 'change', 'idea'];       // the build order, as FIX/INDEX.md has it
+  const et = iso => { const t = Date.parse(iso); return isFinite(t) ? new Date(t).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET' : ''; };
+  function shown() {                                     // the notes the list shows, in its order
+    const rows = S.rows || [], q = S.q.trim().toLowerCase();
+    const r = S.show === 'open' ? rows.filter(WAITS).sort((a, b) => rank(HOW, a.priority) - rank(HOW, b.priority) || rank(KIND, a.category) - rank(KIND, b.category) || String(a.created_at).localeCompare(String(b.created_at)))
+      : S.show === 'built' ? rows.filter(x => !WAITS(x)) : rows;
+    return q ? r.filter(x => [`#${x.id}`, x.note, x.page, x.spot, x.category, x.resolution].some(v => String(v || '').toLowerCase().includes(q))) : r;
+  }
+  function toolsHtml() {
+    const rows = S.rows || [];
+    if (!rows.length) return '';
+    const n = rows.filter(WAITS).length, b = (k, w) => `<button type="button" class="seg-btn ${S.show === k ? 'active' : ''}" data-fb-show="${k}" aria-pressed="${S.show === k}" style="font-size:10px">${w}</button>`;
+    return `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0"><span class="seg-control">${b('all', `All ${rows.length}`)}${b('open', `To build ${n}`)}${b('built', `Built ${rows.length - n}`)}</span>
+      ${rows.length > 8 ? `<input type="search" data-fb-find aria-label="Find in your notes" placeholder="Find in your notes" value="${esc(S.q)}" style="flex:1;min-width:130px;font-size:13px;padding:5px 8px;background:var(--bg-elev,#1b1f26);color:var(--ink,#eee);border:1px solid var(--rule,#444);border-radius:4px">` : ''}</div>`;
+  }
   function listHtml() {
-    const q = queue();
-    const waiting = q.length ? `<div style="font-family:var(--mono);font-size:10px;color:var(--amber);margin:6px 0">${q.length} note${q.length === 1 ? '' : 's'} waiting on this device - they go with the next Send</div>` : '';
+    const q = queue(), dim = t => `<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">${t}</div>`;
+    const waiting = q.length ? `<div style="font-family:var(--mono);font-size:10px;color:var(--amber);margin:6px 0">${q.length} note${q.length === 1 ? '' : 's'} waiting on this device${S.stuck ? `: ${esc(S.stuck)}` : ' - they go with the next Send'}</div>` : '';
     if (S.err) return waiting + `<div style="font-family:var(--mono);font-size:10px;color:var(--neg)">${esc(S.err)}</div>`;
-    if (!S.rows) return waiting + '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">loading your notes…</div>';
-    if (!S.rows.length) return waiting + '<div style="font-family:var(--mono);font-size:10px;color:var(--ink-faint)">No notes yet.</div>';
-    return waiting + S.rows.map(r => `<div style="border-top:1px solid var(--rule);padding:6px 0;font-size:12px">
+    if (!S.rows) return waiting + dim('loading your notes…');
+    if (!S.rows.length) return waiting + dim('No notes yet.');
+    const rows = shown(), cut = S.all ? rows : rows.slice(0, 15);
+    if (!rows.length) return waiting + dim(S.q.trim() ? 'No note says that.' : S.show === 'open' ? 'Nothing waits: every note is built.' : 'Nothing built yet.');
+    return waiting + cut.map((r, i) => `<div style="border-top:1px solid var(--rule);padding:6px 0;font-size:12px;overflow-wrap:anywhere">
         <div style="display:flex;justify-content:space-between;gap:8px;font-family:var(--mono);font-size:9.5px;color:var(--ink-dim)">
-          <span>#${esc(r.id)} · ${esc(String(r.created_at || '').slice(0, 16).replace('T', ' '))} · ${esc(r.category)} · ${esc(r.priority)}</span>
-          <span style="color:${stCol(r.status)};font-weight:700">${esc(String(r.status || 'new').toUpperCase())}</span></div>
+          <span>${S.show === 'open' && !S.q.trim() ? `<strong style="color:var(--amber)">${i + 1}.</strong> ` : ''}#${esc(r.id)} · ${esc(et(r.created_at))} · ${esc(r.category)} · ${esc(r.priority)}</span>
+          <span style="color:${stCol(r.status)};font-weight:700;white-space:nowrap">${esc(String(r.status || 'new').replace('_', ' ').toUpperCase())}</span></div>
         <div style="font-family:var(--mono);font-size:9.5px;color:var(--amber);margin:2px 0">${esc(r.page)}${r.spot ? ' › ' + esc(r.spot) : ''}</div>
         <div style="white-space:pre-wrap">${esc(r.note)}</div>
         ${r.filed_path ? `<div style="font-family:var(--mono);font-size:9.5px;color:var(--ink-faint)">TRAPP2-FIRM / ${esc(r.filed_path)}</div>` : ''}
-        ${r.resolution ? `<div style="font-family:var(--mono);font-size:10px;color:var(--pos)">✓ ${esc(r.resolution)}</div>` : ''}
-      </div>`).join('');
+        ${r.resolution ? `<div style="font-family:var(--mono);font-size:10px;color:${r.status === 'done' ? 'var(--pos)' : 'var(--ink-dim)'}">${r.status === 'done' ? '✓ ' : ''}${esc(r.resolution)}</div>` : ''}
+      </div>`).join('') + (cut.length < rows.length ? `<button type="button" class="btn btn-ghost" data-fb-all style="font-size:10px;margin-top:6px">Show all ${rows.length}</button>` : '');
+  }
+  function list(m) {                                     // the list alone: the search field keeps its cursor
+    const box = m && m.querySelector('[data-fb-list]');
+    if (!box) return;
+    box.innerHTML = listHtml();
+    const all = box.querySelector('[data-fb-all]');
+    if (all) all.onclick = () => { S.all = true; list(m); };
   }
   function render() {
     const m = document.getElementById('fb-modal');
@@ -265,9 +297,10 @@
         <button type="button" class="btn" data-fb-send ${S.sending ? 'disabled' : ''}>${S.sending ? 'Sending…' : 'Send to TRAPP2-FIRM'}</button>
         <span data-fb-msg style="font-family:var(--mono);font-size:10px;color:var(--ink-dim)"></span>
       </div>
-      <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);line-height:1.6;margin-top:6px">It goes to Supabase with your sign-in, then into TRAPP2-FIRM / FIX by the Feedback intake (four times a day, or at once: GitHub → TRAPP2-FIRM → Actions → Feedback intake → Run). Claude reads FIX, ranks it into STATUS, builds the fix and marks it done here.</div>
+      <div style="font-family:var(--mono);font-size:9px;color:var(--ink-faint);line-height:1.6;margin-top:6px">It goes to Supabase with your sign-in. Tell Claude "read the fixes": it files what waits into TRAPP2-FIRM / FIX, ranks it into STATUS and builds from the top. GitHub files it by itself too, four times a day. No note is ever erased.</div>
       <div style="font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:var(--ink-faint);text-transform:uppercase;margin-top:14px">Your notes</div>
-      <div data-fb-list>${listHtml()}</div>`;
+      ${toolsHtml()}<div data-fb-list></div>`;
+    list(m);
     wire(m);
   }
   function wire(m) {
@@ -279,6 +312,9 @@
     if (pt) pt.onclick = () => { keepDraft(m); point(); };
     const un = m.querySelector('[data-fb-unpoint]');
     if (un) un.onclick = () => { keepDraft(m); S.spot = null; S.target = null; render(); };
+    m.querySelectorAll('[data-fb-show]').forEach(b => b.onclick = () => { keepDraft(m); S.show = b.dataset.fbShow; S.all = false; render(); });       // z416
+    const find = m.querySelector('[data-fb-find]');
+    if (find) find.oninput = () => { S.q = find.value || ''; S.all = false; list(m); };
     const go = m.querySelector('[data-fb-send]');
     if (go) go.onclick = () => submit(m);
   }
@@ -304,14 +340,15 @@
       S.sending = false;
       await refresh();
       const mm = document.querySelector('#fb-modal [data-fb-msg]');
-      if (mm) { mm.style.color = 'var(--pos)'; mm.textContent = `Sent${got && got.id ? ' - #' + got.id : ''}. It is filed into TRAPP2-FIRM / FIX on the next intake.`; }
+      if (mm) { mm.style.color = 'var(--pos)'; mm.textContent = `Sent${got && got.id ? ' - #' + got.id : ''}. Tell Claude "read the fixes" when you want it built.`; }
     } catch (e) {
-      setQueue(queue().concat([row]));                  // kept on this device, sent with the next Send or open
-      try { localStorage.removeItem(DRAFT); } catch (x) {}
-      S.sending = false;
+      const kept = setQueue(queue().concat([row]));     // kept on this device, sent with the next Send or open
+      if (kept) try { localStorage.removeItem(DRAFT); } catch (x) {}
+      S.sending = false; S.stuck = kept ? e.message : S.stuck;
       render();
       const mm = document.querySelector('#fb-modal [data-fb-msg]');
-      if (mm) { mm.style.color = 'var(--neg)'; mm.textContent = `Not sent: ${e.message}. Kept on this device - it goes with the next Send.`; }
+      if (mm) { mm.style.color = 'var(--neg)'; mm.textContent = kept ? `Not sent: ${e.message}. Kept on this device - it goes with the next Send.` : `Not sent: ${e.message}. This device has no room to keep it: copy your note before you close this.`; }
+      if (!kept) { const n_ = document.querySelector('#fb-modal [data-fb-note]'); if (n_) n_.value = note; }
     }
   }
   // "Point at it" (z412): the panel steps aside, a sheet of glass takes the taps, a bar says what to do. Three states:
@@ -476,5 +513,5 @@
     if (typeof window.addEventListener === 'function') { window.addEventListener('scroll', later, { passive: true }); window.addEventListener('resize', later); }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-  window.AdminFeedback = { open, close, where, pageLine, spotOf, nameOf, targetOf, pathOf, point, steps: recent, _P: () => P, send, load, flush, queue, _S: S };
+  window.AdminFeedback = { open, close, where, pageLine, spotOf, nameOf, targetOf, pathOf, point, steps: recent, _P: () => P, send, load, flush, queue, shown, listHtml, toolsHtml, _S: S };
 })();

@@ -7489,6 +7489,38 @@ test('Z412 the feedback tool names what he points at: the control, its card, the
   const s = src('feedback.js'); assert.ok(/z-index:100010/.test(s) && /fb-point-glass/.test(s) && /touch-action:pan-x pan-y/.test(s) && /safe-area-inset-bottom/.test(s));
 });
 
+// ------------------------------------------------------------------------------------------------ Z416 ---
+test('Z416 every note stays in the app: all of them, to build in the order they get built, a search; a waiting note goes once, says why it waits and is never pushed out', async () => {
+  const store = {}, posts = [], K = 'valuatio.feedback.queue.v1';
+  let answer = () => ({ ok: true, status: 201, text: async () => '[{"id":7}]' });
+  const el = () => ({ dataset: {}, style: {}, querySelector: () => null, querySelectorAll: () => [], closest: () => null, setAttribute() {} });
+  const sb = { window: {}, document: { readyState: 'complete', body: el(), getElementById: () => null, createElement: el, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} },
+    localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } }, console, JSON, Date, Math, String, Array, Object, Error, setTimeout, setInterval: () => 0,
+    getAnalyticsSupabaseUrl: () => 'https://x.supabase.co', portAuthSignedIn: () => true, portAuthEnsureFresh: async () => true, _analyticsWriteHeaders: h => h || {}, fetch: async (u, o) => { posts.push({ u, o }); return answer(u, o); } };
+  const vm = require('vm'); vm.createContext(sb); vm.runInContext(src('feedback.js'), sb);
+  const F = sb.window.AdminFeedback, S = F._S, ids = () => F.shown().map(r => r.id).join(' ');
+  const n = (id, category, priority, status, at, o) => Object.assign({ id, category, priority, status, created_at: at, page: 'Home', spot: null, note: `note ${id}` }, o || {});
+  S.rows = [n(6, 'idea', 'later', 'new', '2026-12-31T23:30:00Z'), n(5, 'bug', 'soon', 'filed', '2026-12-31T20:00:00Z'), n(4, 'bug', 'now', 'done', '2026-12-31T19:00:00Z', { resolution: 'z1 - fixed <b>' }), n(3, 'question', 'soon', 'new', '2026-12-31T21:00:00Z'),
+    n(2, 'change', 'now', 'in_progress', '2026-12-31T04:30:00.5+00:00', { spot: 'Pending Review' }), n(1, 'bug', 'soon', 'dropped', '2026-07-01T03:00:00Z')];
+  assert.strictEqual(ids(), '6 5 4 3 2 1', 'all, the newest first'); assert.ok(/All 6<.*To build 4<.*Built 2</s.test(F.toolsHtml()) && !/data-fb-find/.test(F.toolsHtml()), 'the counts; no search for a handful');
+  S.show = 'open'; assert.strictEqual(ids(), '2 3 5 6', 'now, soon, later; a question, a bug, a change, an idea'); assert.ok(/>1\.<\/strong> #2 /.test(F.listHtml()) && />4\.<\/strong> #6 /.test(F.listHtml()), 'numbered as they get built');
+  S.show = 'built'; assert.strictEqual(ids(), '4 1');
+  let h = F.listHtml(); assert.ok(h.includes('✓ z1 - fixed &lt;b&gt;') && h.includes('Jun 30, 2026, 11:00 PM ET') && !h.includes('Show all'), 'what was done; New York time, not the server\'s');
+  S.show = 'all'; assert.ok(F.listHtml().includes('Dec 30, 2026, 11:30 PM ET') && F.listHtml().includes('IN PROGRESS'));
+  S.q = 'PENDING'; assert.strictEqual(ids(), '2'); S.q = '#4'; assert.strictEqual(ids(), '4'); S.q = 'nowhere'; assert.ok(F.listHtml().includes('No note says that.')); S.q = '';
+  S.rows = S.rows.filter(r => r.status === 'done'); S.show = 'open'; assert.ok(F.listHtml().includes('Nothing waits: every note is built.')); S.show = 'all';
+  S.rows = Array.from({ length: 40 }, (_, i) => n(40 - i, 'idea', 'soon', 'new', '2026-12-31T20:00:00Z')); assert.ok(F.listHtml().includes('Show all 40') && (F.listHtml().match(/#\d+ ·/g) || []).length === 15 && /data-fb-find/.test(F.toolsHtml()));
+  S.all = true; assert.strictEqual((F.listHtml().match(/#\d+ ·/g) || []).length, 40, 'and all of them on one press');
+  answer = () => ({ ok: true, status: 200, text: async () => '[]' }); await F.load(); assert.ok(/limit=1000/.test(posts.pop().u), 'the last 25 only, once');
+  // waiting notes: 60 stay 60, and say why
+  answer = () => ({ ok: false, status: 403, text: async () => 'permission denied' }); store[K] = JSON.stringify(Array.from({ length: 60 }, (_, i) => ({ note: `w${i}` })));
+  await F.flush(); assert.strictEqual(F.queue().length, 60); assert.strictEqual(F.queue()[0].note, 'w0'); assert.ok(/60 notes waiting on this device: Supabase refused it - sign in/.test(F.listHtml()));
+  // two at the same moment: each goes once, and one written meanwhile is kept
+  posts.length = 0; store[K] = JSON.stringify([{ note: 'a' }, { note: 'b' }]); answer = (u, o) => { if (/"b"/.test(o.body)) store[K] = JSON.stringify(JSON.parse(store[K]).concat({ note: 'c' })); return { ok: true, status: 201, text: async () => '[]' }; };
+  await Promise.all([F.flush(), F.flush()]); assert.deepStrictEqual([posts.length, F.queue().map(x => x.note).join('')], [2, 'c']); assert.strictEqual(S.stuck, null);
+  await F.flush(); assert.deepStrictEqual([posts.length, F.queue().length], [3, 0]);
+});
+
 // ------------------------------------------------------------------------------------------------ Z404 ---
 test('Z404 Home: the list of tickers a book lacks is the owner\'s, for every way it can read', () => {
   const vm = require('vm'), made = [];
