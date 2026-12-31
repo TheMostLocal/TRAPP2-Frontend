@@ -29983,6 +29983,7 @@ function _reviewNewId(kind, q) { let t = Date.now(); while (q.some(x => x && x.i
 function queueArticleForReview(article, by) { queueArticlesForReview([article], by); }
 function queueArticlesForReview(list, by) {
   if (typeof loadReviewQueue !== 'function' || !list.length) return;
+  if (by !== 'you' && typeof isOwnerDevice === 'function' && !isOwnerDevice()) return;   // z411: a visitor has no Review page; 600 cards were kept in his browser for nobody
   const q = loadReviewQueue(), have = new Set(q.map(x => x && x.articleKey)), ids = new Set(q.map(x => x && x.id));
   let t = Date.now(), n = 0;
   for (const article of list) {
@@ -30112,35 +30113,9 @@ function queueThesisForReview(thesis, parsed) {
 //   Event keywords are grouped — earnings beats/misses, bankruptcies, M&A,
 //   leadership shakeups, major regulatory actions, large pre-/post-market moves.
 // ============================================================
-const BREAKING_KEYWORDS = {
-  bankruptcy: ['bankruptcy', 'chapter 11', 'chapter 7', 'insolvency', 'liquidation', 'files for protection', 'delisted'],
-  earnings:   ['earnings beat', 'earnings miss', 'crushed estimates', 'tops estimates', 'falls short', 'guidance cut', 'lowers guidance', 'raises guidance', 'profit warning', 'preannounce'],
-  ma:         ['acquires', 'acquisition', 'merger', 'buyout', 'takeover', 'agrees to acquire', 'agreed to be acquired', 'all-cash deal'],
-  leadership: ['ceo steps down', 'ceo resigns', 'ceo fired', 'ceo terminated', 'cfo resigns', 'chairman resigns', 'replaces ceo', 'names new ceo'],
-  regulatory: ['sec charges', 'doj charges', 'fraud', 'investigation', 'settlement', 'restatement', 'going concern', 'auditor resigns'],
-  marketShock:['halted', 'circuit breaker', 'plunges', 'soars', 'crashes', 'surges', 'tumbles', 'limit down', 'limit up'],
-};
-
-function detectBreaking(article) {
-  if (!article) return null;
-  const headline = (article.headline || '').toLowerCase();
-  const summary  = (article.summary || '').toLowerCase();
-  const text = headline + ' ' + summary;
-  // Must be a real ticker with market cap
-  if (!article.marketCap || article.marketCap < 10e9) return null;
-  // Must be recent (< 6h)
-  const hoursAgo = (Date.now() - article.datetime) / 3600000;
-  if (hoursAgo > 6) return null;
-  // Must match one of the keyword categories
-  for (const [category, kws] of Object.entries(BREAKING_KEYWORDS)) {
-    for (const kw of kws) {
-      if (text.includes(kw)) {
-        return { category, matchedKeyword: kw, severity: article.marketCap >= 200e9 ? 'critical' : 'high' };
-      }
-    }
-  }
-  return null;
-}
+// What is breaking news is decided in newsevents.js (z399), which puts its own reader in this one's place. The old list of words is gone (z411):
+// without that file nothing is marked, where it would have called Carvana bankrupt again.
+function detectBreaking() { return null; }
 
 function pickBreakingForBanner(items) {
   // Score: market cap × recency × severity, return single highest-scoring article

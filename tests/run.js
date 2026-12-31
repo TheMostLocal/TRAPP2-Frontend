@@ -4973,10 +4973,10 @@ test('Z399 the Carvana story of 12-30 gets no BANKRUPTCY, no legal chip and no $
     escapeHtml: s => String(s), document: { getElementById: node, head: { appendChild() {} }, createElement: () => ({}) }, getStockbookRow: t => (NAMES[t] ? { ticker: t, name: NAMES[t] } : null) };
   sb.window = sb; vm.createContext(sb);
   const clock = `{ const D = Date; Date = class extends D { constructor(...a) { a.length ? super(...a) : super(${AT} + 3600e3); } static now() { return ${AT} + 3600e3; } }; }`;
-  vm.runInContext(`${clock}\nconst state = { news: { items: [] }, stockbook: { rows: ${JSON.stringify(Z399.rows)} } };\n${app.slice(app.indexOf('const BREAKING_KEYWORDS'), app.indexOf('function detectBreaking('))}\n`
+  vm.runInContext(`${clock}\nconst state = { news: { items: [] }, stockbook: { rows: ${JSON.stringify(Z399.rows)} } };\n`
     + ['detectBreaking', 'pickBreakingForBanner', 'renderBreakingBanner', '_newsMs'].map(n => extract(n)).join('\n'), sb);
   const show = items => { sb.__i = items; vm.runInContext('state.news.items = __i; renderBreakingBanner();', sb); return el['breaking-banner'].style.display === 'none' ? null : el['breaking-banner-content'].innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); };
-  assert.ok(/^CVNA BANKRUPTCY · \$86B An Analyst Gave Carvana/.test(show([CVNA_1230])), 'the old rule: what every page showed on 12-30');
+  assert.strictEqual(show([CVNA_1230]), null, 'without newsevents.js nothing is marked (z411)');
   vm.runInContext(src('newsevents.js'), sb); vm.runInContext(src('newsread.js'), sb);          // as index.html loads them
   assert.strictEqual(show([CVNA_1230]), null);
   assert.strictEqual(show([CVNA_1230, art('CVNA', 'Carvana files for Chapter 11 bankruptcy protection')]), 'CVNA BANKRUPTCY · $86B Carvana files for Chapter 11 bankruptcy protection');
@@ -7413,6 +7413,7 @@ test('Z411 loading the news: a story without a ticker goes to Review before any 
   d.tick(); many.forEach(a => d.validateAndFixTicker(a, later)); assert.deepStrictEqual([hits, later.length, writes], [0, 300, 0]);
   d.queueArticlesForReview(later); const q = d.q(); assert.deepStrictEqual([writes, q.length, new Set(q).size], [1, 300, 300], 'one write, an id each');
   d.queueArticlesForReview(later); assert.deepStrictEqual([writes, d.q().length], [1, 300], 'nothing new, nothing written');
+  { const v = newsDevice(); v.isOwnerDevice = () => false; v.queueArticlesForReview(later); assert.strictEqual(v.q().length, 0, 'a visitor keeps no cards'); }
   const a = d.validateAndFixTicker({ url: 'https://g/x', headline: 'Chevron strikes oil', ticker: 'AAPL', _tickerConfident: false }); assert.deepStrictEqual([a.ticker, a._tickerConfidence], ['CVX', 'retagged']); assert.ok(hits > 0);
   assert.ok(/deduped = deduped\.map\(a => \(a\._tickerConfident === true && a\.ticker\) \? a : validateAndFixTicker\(a, unsure\)\);\s*queueArticlesForReview\(unsure\);/.test(src('app.js')));
 });
