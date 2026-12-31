@@ -2566,7 +2566,7 @@ test('Z382 the Floor with everyone off: status, field and rules; no book is aske
   assert.ok(h.includes('4 rules, as the bot reads them') && h.includes('$50M') && h.includes('least traded in a day') && h.includes('approved') && h.includes('VAL&#39;s guard'));
   assert.ok(!h.includes('not set') && !h.includes('which books'));                         // an empty date and the field itself aren't rows
   assert.ok(h.includes('color:coral'));                                                     // botmirror.js has the colours
-  assert.deepStrictEqual([...new Set(paths())].sort(), ['config/floor/mandates.json', 'data/floor/floor.json']);
+  assert.deepStrictEqual([...new Set(paths())].sort(), ['config/floor/mandates.json', 'data/floor/floor.json', 'data/floor/meeting.json', 'data/floor/views.json']);      // z414: the meeting's two
   assert.ok(asked.every(a => a[0].startsWith('https://raw.githubusercontent.com/TheMostLocal/TRAPP2-BOT/main/') && !(a[1].headers) && !a[1].method));
   assert.ok(!/getGitHubToken|Authorization|localStorage|method:|supabase/i.test(src('floordesk.js')), 'reads public files only, writes nowhere');
 });
@@ -2607,7 +2607,7 @@ test('Z382 the Floor with a book: what it holds and why, what it closed, what is
   for (const file of ['../../secret.json', 'data/floor/books/../x.json', 'data/bot_training_data.json', null]) {
     const o = floorDesk({ 'data/floor/floor.json': FLOOR382([MEM382('VITO', { trading: true, money: { file } })]), 'config/floor/mandates.json': RULES382 });
     o.D._state.sel = 'VITO'; o.D.mount(); await new Promise(r => setTimeout(r, 5));
-    assert.ok(o.paths().every(x => x === 'data/floor/floor.json' || x === 'config/floor/mandates.json'), String(file));
+    assert.ok(o.paths().every(x => /^(?:data\/floor\/(?:floor|meeting|views)|config\/floor\/mandates)\.json$/.test(x)), String(file));
     assert.ok(o.el.innerHTML.includes('Its book can’t be read right now.'));
   }
   const none = floorDesk({}); none.D.mount(); await new Promise(r => setTimeout(r, 5)); assert.ok(none.el.innerHTML.includes('The floor file can’t be read right now.'));
@@ -2655,6 +2655,52 @@ test('Z382 the Floor is a third button on Bets, put there after app.js has drawn
   assert.ok(h.indexOf('src="floordesk.js?v=20260615z') > h.indexOf('src="botmirror.js?v=20260615z') && h.indexOf('src="botmirror.js?v=') > h.indexOf('src="app.js?v='));
   assert.ok(/colors: WHO_COL \};/.test(src('botmirror.js')));
   for (const id of ['VAL', 'VANCE', 'VITO', 'VAN', 'VEX', 'VIO', 'VON', 'VIK', 'VERA', 'VINCE', 'VIRGIL']) assert.ok(new RegExp(`\\b${id}: '(#[0-9a-f]{6}|var\\(--amber\\))'`).test(src('botmirror.js')), id);
+});
+
+// ------------------------------------------------------------------------------------------------ Z414 ---
+const V414 = (who, stance, text, facts) => ({ who, stance, text, facts });
+const P414 = (tk, views, x) => Object.assign({ id: `${tk}-1`, who: 'VAL', ticker: tk, name: `${tk} Inc.`, up: true, what: 'long 10 shares', since: '2026-12-01', price: 10, move: 5.5, pct: 2, holder: { decision: 'hold', reason: 'thesis intact' }, views }, x || {});
+const MEET414 = x => Object.assign({ schema: 'valuatio-floor-meeting/v1', asOf: '2026-12-31T15:06:00Z', openedAt: '2026-12-31T15:05:00Z', date: '2026-12-31', before: '2026-12-30', waiting: 0, patterns: null, counts: { positions: 4, for: 4, against: 3, careful: 1 },
+  market: [V414('VIRGIL', 'careful', 'Under its average.', [{ what: 'against its average', value: '-1.1 %', kind: 'fact', asOf: '2026-12-30' }]), V414('VAN', 'none', 'The floor has 46 % in stocks.'), V414('VERA', 'careful', 'It would lose about $1,709.')],
+  stress: { note: 'model estimate: by beta', left: ['ZC=F'], shocks: [{ spx: -10, dollars: -1709, pct: -1.6, most: [{ who: 'VAL', ticker: 'NUE', dollars: -344 }] }, { spx: 10, dollars: 1850, pct: 1.73, most: [{ who: 'VAL', ticker: 'NUE', dollars: 344 }] }] },
+  positions: [P414('AAA', [V414('VIO', 'for', 'Cheap.'), V414('VITO', 'for', 'Rising.')], { pct: 9 }), P414('BBB', [V414('VANCE', 'none', 'Nothing new.'), V414('VIO', 'against', 'Dear: 40 against 20.', [{ what: 'price to earnings', value: '40', kind: 'model estimate', asOf: '2026-12-31' }]), V414('VON', 'against', 'Two warning signs.')]),
+    P414('CCC', [V414('VIO', 'against', 'Dear.'), V414('VIK', 'careful', 'A bigger move than usual.'), V414('VITO', 'for', 'Rising.')], { up: false, what: 'short 3 shares', failed: ['VEX (KeyError)'] }), P414('GC=F', [], { note: 'nobody else trades this kind of thing' })],
+  changes: [{ id: 'BBB-1', who: 'VIO', was: 'for', now: 'against', text: 'Dear: 40 against 20.', ticker: 'BBB', holder: 'VAL', up: true }, { id: 'CCC-1', who: 'VEX', was: 'for', now: null, text: 'nothing to say any more', ticker: 'CCC', holder: 'VAL', up: false }] }, x || {});
+const text414 = h => h.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
+
+test('Z414 the meeting is the first page of the Floor once there is one: who is for and against each position, most argued first, and three ways to list them', async () => {
+  const { D, el, paths } = floorDesk({ 'data/floor/floor.json': FLOOR382([MEM382('VITO'), MEM382('VIO')]), 'config/floor/mandates.json': RULES382, 'data/floor/meeting.json': MEET414(), 'data/floor/views.json': { score: { VON: { against: { said: 5, right: 4 } }, VIO: { for: { said: 3, right: 2 }, against: { said: 7, right: 4 } } } } });
+  D.mount(); await new Promise(r => setTimeout(r, 20));
+  const rows = () => [...el.innerHTML.matchAll(/data-fd-pos="([^"]+)"/g)].map(m => m[1]).join(' '), tap = (k, v) => el.on.click({ target: { closest: s => (s === `[${k}]` ? { getAttribute: () => v } : null) }, preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(D._state.sel, 'MEETING'); let h = text414(el.innerHTML);
+  assert.ok(/◉ The meeting/.test(h) && /The meeting Dec 31, 10:05 AM ET/.test(h) && /Positions 4 Views for ▲ 4 Views against ▼ 3 Careful ! 1/.test(h) && /Nobody trades here, and VAL decides by her own rules/.test(h), h.slice(0, 1200));
+  assert.strictEqual(rows(), 'BBB-1 CCC-1', 'two against stand before one'); tap('data-fd-show', 'backed'); assert.strictEqual(rows(), 'AAA-1'); tap('data-fd-show', 'all'); assert.strictEqual(rows(), 'BBB-1 CCC-1 AAA-1 GC=F-1');
+  h = text414(el.innerHTML);
+  assert.ok(/BBB long ▼2 · VAL , 2\.0% of the book BBB Inc\.: long 10 shares since Dec 1, the price \+5\.5% since\. VAL decides: hold \. Thesis intact/.test(h), h.slice(h.indexOf('BBB long'), h.indexOf('BBB long') + 400));
+  assert.ok(h.indexOf('▼ VIO against it') < h.indexOf('▼ VON against it') && h.indexOf('▼ VON against it') < h.indexOf('· VANCE : Nothing new.'), 'against first, "nothing" last');
+  assert.ok(/price to earnings \(model estimate, Dec 31\)/.test(h) && /CCC short ▼1 ▲1 !1/.test(h) && /Not heard this time: VEX \(KeyError\)\./.test(h) && /nobody else trades this kind of thing\./.test(h));
+  assert.ok(/New since Dec 30 · 2 VIO on BBB , VAL ’s long: for it → against it Dear: 40 against 20\. VEX on CCC , VAL ’s short: for it → nothing to say any more/.test(h), h.slice(h.indexOf('New since'), h.indexOf('New since') + 300));
+  assert.ok(/S&P 500 −10% at once −\$1,709 −1\.6% most from NUE −\$344/.test(h) && /Not in it: ZC=F\./.test(h) && /VIO : 2 of 3 when for it, 4 of 7 when against it/.test(h) && /VON : 4 of 5 when against it/.test(h));
+  assert.ok(!paths().some(p => /books\//.test(p)), 'no book is read for it'); tap('data-fd-id', 'VITO'); await new Promise(r => setTimeout(r, 20)); assert.ok(/VITO Role/.test(text414(el.innerHTML)) && !/Position by position/.test(el.innerHTML));
+});
+
+test('Z414 the first meeting has nothing "new"; a waiting rest and an unheard VEX are said; every word is text; without a meeting the page is as before', async () => {
+  const bad = '<img src=x onerror=alert(1)>', files = { 'data/floor/floor.json': FLOOR382([]), 'data/floor/meeting.json': MEET414({ before: null, waiting: 7, patterns: 'the signal library can’t be read', positions: [P414('AAA', [V414(bad, 'against', bad, [{ what: bad, value: bad }]), V414('VIO', bad, 'x')], { name: bad, what: bad, who: bad, id: '"' + bad, holder: { decision: bad, reason: bad }, note: bad })] }) };
+  let x = floorDesk(files); x.D.mount(); await new Promise(r => setTimeout(r, 20));
+  assert.ok(!/<img/.test(x.el.innerHTML) && !/New since/.test(x.el.innerHTML) && /7 more wait for the bot’s next pass/.test(x.el.innerHTML) && /VEX was not heard: the signal library/.test(x.el.innerHTML));
+  x = floorDesk({ 'data/floor/floor.json': FLOOR382([MEM382('VITO')]) }); x.D.mount(); await new Promise(r => setTimeout(r, 20));
+  assert.ok(x.D._state.sel === 'VAL' && !/The meeting/.test(x.el.innerHTML));
+});
+
+test('Z414 a trader\'s own position shows what the others said, and the line in the Ledger names them; nobody\'s name becomes a stock link', async () => {
+  const t = { id: 'AAA-1', ticker: 'AAA', status: 'open', instrument: 'shares', direction: 'long', entryDate: '2026-12-01', entryPrice: 9, lastPrice: 10, notional: 900, pnl: 100 };
+  const { D, el } = floorDesk({ 'data/floor/floor.json': FLOOR382([MEM382('VITO', { trading: true, money: { file: 'data/floor/books/VITO.json', asOf: 'a' } })]), 'data/floor/meeting.json': MEET414({ positions: [P414('AAA', [V414('VON', 'careful', 'One warning sign.')], { who: 'VITO' })] }),
+    'data/floor/books/VITO.json': { trader: 'VITO', asOf: 'a', value: 1000, trades: [t] } });
+  D._state.sel = 'VITO'; D.mount(); await new Promise(r => setTimeout(r, 20));
+  assert.ok(/What the others say \(Dec 31\): ! VON careful \. One warning sign\./.test(text414(el.innerHTML)), text414(el.innerHTML).slice(-700));
+  const s = src('floordesk.js'); assert.ok((el.innerHTML.match(/class="tk-nolink"[^>]*>VON</g) || []).length === 1); assert.ok(/tr\.bot-receipt-row/.test(s) && /class="bot-receipt-row" data-ticker=/.test(src('app.js')) && /<h4>Open Positions/.test(src('app.js')), 'the rows it writes under are still drawn that way');
+  assert.ok(!D._meet.SHOW.backed[1](P414('X', [V414('VIO', 'for', ''), V414('VON', 'for', ''), V414('VITO', 'against', '')])), 'backed = nobody against'); assert.ok(/load\(\)\.then\(\(\) => \{ drawMarks\(\); paint\(\); \}/.test(s), 'the Floor opened while the Ledger was reading is drawn when the reading ends');
+  assert.deepStrictEqual([D._meet.count(MEET414().positions[1], 'against'), MEET414().positions.sort(D._meet.argued).map(p => p.ticker).join()], [2, 'BBB,CCC,AAA,GC=F']);
 });
 
 test('z295 the decision log on the trade receipt: the desk\'s record as first written, its review against the market', async () => {

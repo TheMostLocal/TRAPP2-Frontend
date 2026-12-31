@@ -6,6 +6,10 @@
    data/floor/books/<ID>.json (a trader's own book, read when that trader is opened). VAL's book is the bot's journal: the other
    two views show it. Nothing here trades or switches anything. Money is in US dollars, as the bot keeps it.
    app.js draws the Bets tab as before; attach() adds the button after each drawing, as botmirror.js does with its strip.
+   z414 - THE MEETING, the first page of The Floor: once a session the bot puts every open position to the other traders, switched on or
+   not (TRAPP2-BOT pipeline/floor_meeting.py), and each answers from the rules he trades by. Read from data/floor/meeting.json, with
+   data/floor/views.json for who was right. The same words stand under a trader's own positions, and as a line under VAL's open
+   positions in ▤ Ledger. Nobody trades in it and VAL's decisions don't read it.
    ========================================================================== */
 (function () {
   'use strict';
@@ -20,7 +24,8 @@
   const at = iso => { const d = new Date(iso); return iso && isFinite(d) ? d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET' : '—'; };
   const colour = id => ((window.BotMirror || {}).colors || {})[id] || 'var(--ink)';
   const MONO = 'font-family:var(--mono);', FAINT = 'color:var(--ink-faint);';
-  const S = { sel: null, floor: null, rules: null, books: {}, at: 0, busy: false, err: null, open: {} };
+  const MEET = 'MEETING';
+  const S = { meet: null, views: null, show: 'against', sel: null, floor: null, rules: null, books: {}, at: 0, busy: false, err: null, open: {} };
 
   // ------------------------------------------------------------------------------------------------ words (pure, tested)
   const FIELD = { 'Banks - Regional': 'regional banks', Technology: 'technology companies' };
@@ -87,11 +92,15 @@
   }
   async function read(force) {
     if (force || !S.floor || Date.now() - S.at > 115000) {
-      const [f, r] = await Promise.all([get('data/floor/floor.json'), S.rules ? S.rules : get('config/floor/mandates.json', 3600000)]);
+      const [f, r, t, v] = await Promise.all([get('data/floor/floor.json'), S.rules ? S.rules : get('config/floor/mandates.json', 3600000), get('data/floor/meeting.json'), get('data/floor/views.json')]);
+      if (t && Array.isArray(t.positions)) S.meet = t;
+      if (v && v.score) S.views = v;
       S.err = f && Array.isArray(f.members) ? null : 'The floor file can’t be read right now.';
       if (!S.err) { S.floor = f; S.at = Date.now(); }
       if (r && r.traders) S.rules = r;
     }
+    if (!S.sel && S.meet) S.sel = MEET;                          // the meeting is the first page once there is one
+    if (S.sel === MEET && S.meet) return;
     const m = member(S.sel) || (S.floor && S.floor.members[0]);
     if (!m) return;
     S.sel = m.id;
@@ -130,7 +139,8 @@
     return fold(`${t.id}`, head, `<div style="${MONO}font-size:10.5px;color:var(--ink-dim);line-height:1.6;padding:4px 0 6px 14px">${esc(t.name && t.name !== t.ticker ? t.name + ': ' : '')}${px}`
       + (!done && still ? `<div style="margin-top:4px;color:var(--amber)">${esc(still)}</div>` : '') + (!done && deal ? `<div style="margin-top:4px;color:var(--amber)">A deal is announced: ${esc(deal)}</div>` : '')
       + lines(c.see) + (Array.isArray(c.wrongIf) && c.wrongIf.length ? `<div style="margin-top:4px"><strong>What would prove it wrong:</strong> ${esc(c.wrongIf.join('; '))}</div>` : '')
-      + (done && t.exitNote ? `<div style="margin-top:4px"><strong>Why it was closed:</strong> ${esc(t.exitNote)}</div>` : '') + '</div>');
+      + (done && t.exitNote ? `<div style="margin-top:4px"><strong>Why it was closed:</strong> ${esc(t.exitNote)}</div>` : '')
+      + (!done && saidOf(t.id) ? `<div style="margin-top:8px"><strong>What the others say</strong> (${esc(day(S.meet.date))}):${viewsOf(saidOf(t.id))}</div>` : '') + '</div>');
   }
   // closed trades: what each kind of reason has made so far (the trader's own record), the newest ten, the rest folded
   function closedCard(b, done) {
@@ -163,6 +173,66 @@
     }
     return h;
   }
+  // ------------------------------------------------------------------------------------------------ the meeting (z414)
+  const STANCE = { for: ['▲', 'var(--pos)', 'for it'], against: ['▼', 'var(--neg)', 'against it'], careful: ['!', 'var(--amber)', 'careful'], none: ['·', 'var(--ink-faint)', 'nothing to add'] };
+  const stance = k => STANCE[k] || STANCE.none;
+  const who = id => `<strong class="tk-nolink" style="color:${colour(id)}">${esc(id)}</strong>`;     // VAL and VIK are also companies: no link on a trader's name
+  const count = (p, k) => (p.views || []).filter(v => v.stance === k).length;
+  // most argued first: how many are against, then who is careful, then its size
+  const argued = (a, b) => count(b, 'against') - count(a, 'against') || count(b, 'careful') - count(a, 'careful') || (num(b.pct) || 0) - (num(a.pct) || 0);
+  const SHOW = { against: ['Someone is against it', p => count(p, 'against') > 0], backed: ['Backed by two or more', p => count(p, 'for') > 1 && !count(p, 'against')], all: ['All', () => true] };
+  const tallyHtml = p => ['against', 'for', 'careful'].filter(k => count(p, k)).map(k => `<span style="color:${stance(k)[1]};font-weight:700;white-space:nowrap" title="${count(p, k)} ${stance(k)[2]}">${stance(k)[0]}${count(p, k)}</span>`).join(' ') || `<span style="${FAINT}">no objection</span>`;
+  function viewLine(v) {
+    const [sign, c, words] = stance(v.stance), f = (v.facts || []).filter(x => x && x.value).slice(0, 4);
+    return `<div style="border-left:2px solid ${c};padding:2px 0 2px 9px;margin-top:7px;${MONO}font-size:10.5px;line-height:1.6;color:${v.stance === 'none' ? 'var(--ink-faint)' : 'var(--ink-dim)'};overflow-wrap:anywhere"><span style="color:${c};font-weight:700">${sign}</span> ${who(v.who)}${v.stance === 'none' ? ':' : ` <span style="color:${c}">${words}</span>.`} ${esc(v.text)}`
+      + (f.length && v.stance !== 'none' ? `<div style="${FAINT}font-size:9.5px">${f.map(x => `${esc(x.what)}${x.asOf ? ` (${esc(x.kind || 'fact')}, ${esc(day(x.asOf))})` : ''}`).join(' · ')}</div>` : '') + '</div>';
+  }
+  const ORDER = { against: 0, careful: 1, for: 2, none: 3 };
+  const viewsOf = p => (p.views || []).slice().sort((a, b) => (ORDER[a.stance] ?? 3) - (ORDER[b.stance] ?? 3)).map(viewLine).join('') + (p.note ? say(esc(p.note) + '.') : '') + ((p.failed || []).length ? say(`Not heard this time: ${esc(p.failed.join(', '))}.`) : '');
+  function meetRow(p) {
+    const h = p.holder || {}, mv = num(p.move);
+    const head = `${link(p.ticker)} <span style="color:${p.up ? 'var(--pos)' : 'var(--neg)'}">${p.up ? 'long' : 'short'}</span> ${tallyHtml(p)} <span style="${FAINT}">· <span class="tk-nolink">${esc(p.who)}</span>${num(p.pct) == null ? '' : `, ${(+p.pct).toFixed(1)}% of the book`}</span>`;
+    return `<div data-fd-pos="${esc(p.id)}">` + fold(`mt-${p.id}`, head, `<div style="padding:2px 0 8px 14px"><div style="${MONO}font-size:10.5px;color:var(--ink-dim);line-height:1.6">${esc(p.name && p.name !== p.ticker ? p.name + ': ' : '')}${esc(p.what || '')} since ${esc(day(p.since))}${mv == null ? '' : `, the price ${pct(mv)} since`}.`
+      + (h.decision ? `<br>${who(p.who)} decides: <strong>${esc(h.decision)}</strong>${h.reason ? `. ${esc(cap1(h.reason))}` : ''}` : '') + `</div>${viewsOf(p)}</div>`) + '</div>';
+  }
+  const cap1 = t => String(t || '').replace(/^./, c => c.toUpperCase());
+  function stressCard(x) {
+    const a = x && Array.isArray(x.shocks) ? x.shocks : [];
+    if (!a.length) return '';
+    const top = Math.max(...a.map(z => Math.abs(num(z.pct) || 0)), 0.01);
+    return card('What a move of the market would cost', a.map(z => { const v = num(z.dollars) || 0, c = v < 0 ? 'var(--neg)' : 'var(--pos)';
+      return `<div style="${MONO}font-size:10.5px;margin:8px 0;line-height:1.5"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>S&amp;P 500 ${z.spx < 0 ? '−' : '+'}${Math.abs(z.spx)}% at once</span><span>${signed(v, 0)} ${pct(z.pct)}</span></div>`
+        + `<div style="height:5px;background:var(--bg-elev);border-radius:3px;margin:3px 0"><div style="height:100%;width:${(100 * Math.abs(num(z.pct) || 0) / top).toFixed(1)}%;background:${c};border-radius:3px"></div></div>`
+        + `<div style="${FAINT}font-size:9.5px">most from ${(z.most || []).slice(0, 4).map(q => `${esc(q.ticker)} ${$(q.dollars, 0)}`).join(', ')}</div></div>`; }).join('')
+      + say(`${esc(cap1(x.note || ''))}.${(x.left || []).length ? ` Not in it: ${esc(x.left.slice(0, 8).join(', '))}.` : ''}`));
+  }
+  function changesCard(d) {
+    if (!d.before) return '';                                     // the first meeting: everything is new
+    const a = (d.changes || []).filter(c => c.now !== 'none' || (c.was && c.was !== 'none'));
+    const one = c => `<div style="${MONO}font-size:10.5px;line-height:1.6;padding:5px 0;border-bottom:1px dotted var(--rule);overflow-wrap:anywhere">${who(c.who)} on ${link(c.ticker)}, <span class="tk-nolink">${esc(c.holder)}</span>’s ${c.up ? 'long' : 'short'}: `
+      + `<span style="${FAINT}">${c.was ? esc(stance(c.was)[2]) : 'not asked'}</span> → <span style="color:${stance(c.now)[1]}">${c.now ? esc(stance(c.now)[2]) : 'nothing to say any more'}</span><div style="${FAINT}">${esc(c.text)}</div></div>`;
+    return card(`New since ${esc(day(d.before))} · ${a.length}`, a.length ? a.slice(0, 6).map(one).join('') + (a.length > 6 ? fold('mt-changes', `${a.length - 6} more`, a.slice(6, 80).map(one).join('')) : '') : say('Everyone says what he said the last time.'));
+  }
+  function scoreCard() {
+    const s = (S.views || {}).score || {}, ids = Object.keys(s);
+    if (!ids.length) return '';
+    const bit = (w, x) => (x ? `${x.right} of ${x.said} ${w}` : '');
+    return card('Who was right', ids.map(id => `<div style="${MONO}font-size:10.5px;line-height:1.7">${who(id)}: ${[bit('when for it', s[id].for), bit('when against it', s[id].against)].filter(Boolean).join(', ')}</div>`).join('')
+      + say('On closed trades, by the first thing each said about it: right when the price then went the way he said.'));
+  }
+  function meeting() {
+    const d = S.meet, n = d.counts || {}, f = SHOW[S.show] ? S.show : 'against', rows = d.positions.filter(SHOW[f][1]).sort(argued);
+    const chip = k => `<button type="button" data-fd-show="${k}" aria-pressed="${k === f}" style="${MONO}font-size:10.5px;padding:6px 10px;border-radius:12px;cursor:pointer;border:1px solid ${k === f ? 'var(--amber)' : 'var(--rule)'};background:${k === f ? 'var(--amber)' : 'transparent'};color:${k === f ? '#000' : 'var(--ink-dim)'}">${SHOW[k][0]} · ${d.positions.filter(SHOW[k][1]).length}</button>`;
+    return `<div class="company-card" style="margin:0 0 14px;border-left:3px solid var(--amber)"><div style="font-family:var(--serif);font-size:20px;font-style:italic">The meeting <span style="${MONO}font-size:11px;font-style:normal;color:var(--ink-dim)">${esc(at(d.openedAt || d.asOf))}</span></div>`
+      + `<div style="${MONO}font-size:11px;color:var(--ink-dim);line-height:1.65;margin-top:4px">Once a session every open position is put to the other traders, switched on or not. Each answers from the rules he trades by. Nobody trades here, and <span class="tk-nolink">VAL</span> decides by her own rules.</div>`
+      + `<div style="display:flex;flex-wrap:wrap;gap:10px 14px;margin-top:12px">${tile('Positions', esc(d.positions.length))}${tile('Views for', `<span style="color:var(--pos)">▲ ${num(n.for) || 0}</span>`)}${tile('Views against', `<span style="color:var(--neg)">▼ ${num(n.against) || 0}</span>`)}${tile('Careful', `<span style="color:var(--amber)">! ${num(n.careful) || 0}</span>`)}</div>`
+      + (d.waiting ? say(`${esc(d.waiting)} more wait for the bot’s next pass.`) : '') + (d.patterns ? say(`VEX was not heard: ${esc(d.patterns)}.`) : '') + '</div>'
+      + ((d.market || []).length ? card('The market and the floor', d.market.map(v => viewLine(v)).join('')) : '')
+      + card('Position by position', `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${Object.keys(SHOW).map(chip).join('')}</div>` + (rows.length ? rows.map(meetRow).join('') : say('None.')))
+      + changesCard(d) + stressCard(d.stress) + scoreCard();
+  }
+  // what the others said about one position, under it on its trader's page
+  const saidOf = id => (S.meet ? S.meet.positions.find(p => p.id === id) : null) || null;
   function rulesCard(m) {
     const r = S.rules && S.rules.traders && S.rules.traders[m.id];
     if (!r) return '';
@@ -200,7 +270,7 @@
     return `<div class="company-card" style="margin:0 0 14px"><div style="font-family:var(--serif);font-size:18px;font-style:italic">The Trading Floor</div>`
       + `<div style="${MONO}font-size:11px;color:var(--ink-dim);line-height:1.65;margin-top:4px">${F.members.length} traders, ${on} trading. Each has its own $100,000 of paper money and its own book. Every ticker book is open to all of them, and each trades only in its own field. Collin switches them on and off.</div>`
       + (f.trades != null ? `<div style="${MONO}font-size:11px;line-height:1.65;margin-top:4px">All books together: ${esc(f.trades)} trades, ${esc(f.open)} open${num(f.winRate) == null ? '' : `, ${Math.round(100 * f.winRate)}% won`}, realized ${signed(f.realizedPnl)}</div>` : '')
-      + `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px">${F.members.map(chip).join('')}</div>${S.err ? say(`${esc(S.err)} This is the last copy, ${esc(at(F.asOf))}.`) : ''}</div>` + (member(S.sel) ? trader(member(S.sel)) : '');
+      + `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px">${S.meet ? `<button type="button" data-fd-id="${MEET}" aria-pressed="${S.sel === MEET}" title="What the traders say about each other’s positions" style="${MONO}font-size:11px;padding:6px 11px;border-radius:14px;cursor:pointer;border:1px solid var(--amber);background:${S.sel === MEET ? 'var(--amber)' : 'transparent'};color:${S.sel === MEET ? '#000' : 'var(--ink)'};font-weight:${S.sel === MEET ? 700 : 400}">◉ The meeting</button>` : ''}${F.members.map(chip).join('')}</div>${S.err ? say(`${esc(S.err)} This is the last copy, ${esc(at(F.asOf))}.`) : ''}</div>` + (S.sel === MEET && S.meet ? meeting() : member(S.sel) ? trader(member(S.sel)) : '');
   }
   const html = () => `<div id="floor-desk" data-floor-desk="1">${inner()}</div>`;
   function paint() { const el = document.getElementById('floor-desk'); if (el) el.innerHTML = inner(); }
@@ -209,7 +279,8 @@
     const el = document.getElementById('floor-desk');
     if (!el) return;
     el.addEventListener('click', e => {
-      const to = sel => (e.target && e.target.closest ? e.target.closest(sel) : null), id = to('[data-fd-id]'), tk = to('[data-fd-tk]');
+      const to = sel => (e.target && e.target.closest ? e.target.closest(sel) : null), id = to('[data-fd-id]'), tk = to('[data-fd-tk]'), sh = to('[data-fd-show]');
+      if (sh) { S.show = sh.getAttribute('data-fd-show'); paint(); return; }
       if (id) { S.sel = id.getAttribute('data-fd-id'); paint(); refresh(); return; }
       if (tk) { e.preventDefault(); e.stopPropagation(); if (typeof window.executeCommand === 'function') window.executeCommand(tk.getAttribute('data-fd-tk')); }
     });
@@ -230,11 +301,41 @@
       mine.addEventListener('click', () => { if (!S.on) { S.on = true; attach(); } });
       bar.addEventListener('click', e => { const b = e.target && e.target.closest ? e.target.closest('.bets-view-btn') : null; if (b && b !== mine) S.on = false; }, true);   // first, then app.js draws that view
     }
-    if (!S.on || document.getElementById('floor-desk')) return;
+    if (!S.on) { marks(); return; }
+    if (document.getElementById('floor-desk')) return;
     bar.querySelectorAll('.bets-view-btn').forEach(b => lit(b, b === mine));
     for (let n = bar.nextElementSibling; n; n = n.nextElementSibling) n.style.display = 'none';
     bar.insertAdjacentHTML('afterend', html());
     mount();
+  }
+  // ▤ Ledger, VAL's open positions: a line under each with what the others said; a tap opens it in the meeting
+  function drawMarks() {
+    const body = document.getElementById('bets-body');
+    if (!body || S.on || !S.meet) return;
+    const box = [...body.querySelectorAll('.company-card')].find(c => { const h = c.querySelector('h4'); return h && /^\s*Open Positions/.test(h.textContent || ''); });
+    if (!box || box.querySelector('.fd-said')) return;
+    for (const tr of box.querySelectorAll('tr.bot-receipt-row')) {
+      const tk = tr.getAttribute('data-ticker'), up = !/SHORT/.test((tr.children[1] || {}).textContent || '');
+      const p = S.meet.positions.filter(x => x.who === 'VAL' && x.ticker === tk && x.up === up)[0];
+      if (!p || !(p.views || []).length) continue;
+      const next = tr.nextElementSibling, after = next && !next.classList.contains('bot-receipt-row') ? next : tr, ids = k => p.views.filter(v => v.stance === k).map(v => v.who).join(', ');
+      const words = ['against', 'careful', 'for'].filter(ids).map(k => `<span class="tk-nolink" style="color:${stance(k)[1]}">${stance(k)[0]} ${esc(ids(k))}</span>`).join(' · ') || 'nobody objects';
+      after.insertAdjacentHTML('afterend', `<tr class="fd-said"><td colspan="7" style="padding-top:0"><button type="button" data-fd-open="${esc(p.id)}" title="${esc(p.views.filter(v => v.stance !== 'none').map(v => `${v.who}: ${v.text}`).join('\n') || 'Nobody objects')}" style="background:none;border:none;padding:2px 0;cursor:pointer;text-align:left;${MONO}font-size:9.5px;color:var(--ink-dim)">The floor on ${esc(day(S.meet.date))}: ${words} <span style="${FAINT}">· read it</span></button></td></tr>`);
+    }
+    if (!body._fdOpen) { body._fdOpen = true; body.addEventListener('click', e => { const b = e.target && e.target.closest ? e.target.closest('[data-fd-open]') : null; if (b) { e.stopPropagation(); openMeeting(b.getAttribute('data-fd-open')); } }, true); }
+  }
+  let marking = null;
+  function marks() {
+    if (!document.querySelector('#bets-body .bot-receipt-row')) return;                // ◆ Portfolio has no such rows: nothing is read for it
+    drawMarks();
+    if (!marking && Date.now() - S.at > 115000) marking = load().then(() => { drawMarks(); paint(); }, () => {}).then(() => { marking = null; });   // paint: the Floor was opened while this was reading
+  }
+  function openMeeting(id) {
+    Object.assign(S, { on: true, sel: MEET, show: 'all' });
+    if (id) S.open[`mt-${id}`] = true;
+    attach(); paint();
+    const el = id && [...document.querySelectorAll('[data-fd-pos]')].find(x => x.getAttribute('data-fd-pos') === id);
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
   }
   function hook() {
     const orig = window.renderBetsTab;
@@ -246,6 +347,6 @@
     attach();
     return true;
   }
-  window.FloorDesk = { html, mount, attach, refresh, load, fieldWords, ruleValue, positionWords, factWords, _state: S };
+  window.FloorDesk = { html, mount, attach, refresh, load, fieldWords, ruleValue, positionWords, factWords, openMeeting, _meet: { argued, SHOW, count, viewLine, meeting, meetRow, changesCard, stressCard, scoreCard }, _state: S };
   if (!hook()) document.addEventListener('DOMContentLoaded', hook);
 })();
